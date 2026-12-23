@@ -6,10 +6,12 @@ on:
     branches: [main, master, develop]
   # The gate also runs on what a merge queue is about to merge, so main is never red.
   merge_group:
+  schedule:
+    - cron: '34 3 * * *'
   workflow_dispatch:
     inputs:
       full_matrix:
-        description: Also test on macOS and Windows (automatic on public repos)
+        description: Also test on native macOS and Windows
         type: boolean
         default: false
 
@@ -46,12 +48,12 @@ jobs:
     name: test (${{ matrix.os }})
     # A private repo pays 10x for macOS and 2x for Windows minutes: there this
     # runs only when dispatched with full_matrix.
-    if: ${{ !github.event.repository.private || inputs.full_matrix }}
+    if: ${{ github.event_name == 'schedule' || !github.event.repository.private || inputs.full_matrix }}
     runs-on: ${{ matrix.os }}
     strategy:
       fail-fast: false
       matrix:
-        os: [macos-latest, windows-latest]
+        os: ${{ fromJSON((github.event_name == 'schedule' || inputs.full_matrix) && '["macos-latest","windows-latest"]' || '["windows-latest"]') }}
     steps:
       - uses: actions/checkout@v7
       - uses: dtolnay/rust-toolchain@stable
@@ -61,6 +63,34 @@ jobs:
       - name: fusuma-doctor runs on this system
         run: cargo run -p fusuma-doctor -- core --json
 
+
+  # Intel Mach-O CPU tests on Linux. Native AppKit, Apple Silicon and Metal stay nightly.
+  test-darling:
+    name: test (Darling x86_64 CPU)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    env:
+      CARGO_PROFILE_DEV_DEBUG: '0'
+    steps:
+      - uses: actions/checkout@v7
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: x86_64-apple-darwin
+      - uses: hustcer/setup-nu@v3
+        with:
+          version: '0.116.1'
+      - uses: mlugg/setup-zig@v2
+        with:
+          version: '0.15.2'
+      - name: Install cargo-zigbuild
+        run: cargo install cargo-zigbuild --locked --version 0.22.1
+      - name: Run Intel Mach-O tests under Darling
+        run: nu scripts/ci/darling_cpu.nu '${{ runner.temp }}/fusuma-darling'
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with:
+          name: darling-x86_64-cpu
+          path: ${{ runner.temp }}/fusuma-darling
 
   # The design files (OpenPencil / Figma): the .fig is built from the tracked tokens and must carry them, by name and value.
   design:

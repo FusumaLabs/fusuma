@@ -154,7 +154,8 @@ def "test workflows: every linux job that compiles installs the system packages 
                 let on = $job.job.runs-on? | default "" | into string
                 let matrix = $job.job.strategy?.matrix?
                 let oses = if ($matrix | describe | str starts-with "record") { $matrix.os? | default [] } else { [] }
-                let linux = ($on | str contains "ubuntu") or ($on | str contains "matrix.runner") or ($oses | any {|o| $o | str contains "ubuntu" })
+                let matrix_uses_ubuntu = if ($oses | describe) == 'string' { $oses | str contains 'ubuntu' } else { $oses | any {|o| $o | str contains 'ubuntu' } }
+                let linux = ($on | str contains "ubuntu") or ($on | str contains "matrix.runner") or $matrix_uses_ubuntu
                 let runs = $job.job.steps? | default [] | each {|s| $s.run? | default "" }
                 let first = $runs | enumerate | where {|r| $r.item =~ $compiles } | get -o index.0
                 if not $linux or $first == null { continue }
@@ -185,10 +186,15 @@ def "test workflows: justfile recipes run in nushell" [] {
     assert not ($just =~ '#!/usr/bin/env (sh|bash)') "no sh/bash shebang recipes"
 }
 
-def "test workflows: private repos test macOS and Windows on demand" [] {
+def "test workflows: Darling replaces routine native macOS CI" [] {
     let ci = open (root | path join ".github" "workflows" "ci.yml")
-    assert equal $ci.jobs.test.if '${{ !github.event.repository.private || inputs.full_matrix }}'
+    assert equal $ci.jobs.test.if "${{ github.event_name == 'schedule' || !github.event.repository.private || inputs.full_matrix }}"
+    let matrix = $ci.jobs.test.strategy.matrix.os
+    assert ($matrix | str contains "github.event_name == 'schedule' || inputs.full_matrix")
+    assert ($matrix | str contains "|| '[\"windows-latest\"]'")
+    assert equal ($ci.on.schedule | length) 1
     assert equal ($ci.on.workflow_dispatch.inputs.full_matrix.type) "boolean"
+    assert equal $ci.jobs.test-darling.runs-on 'ubuntu-24.04'
 }
 
 def "test workflows: manual github CI runs do not cancel evidence runs" [] {
