@@ -15,22 +15,26 @@ def main [output: path] {
     let packages = if ($env.FUSUMA_DARLING_SCOPE? | default 'tsubo') == 'expanded' {
         [tsubo sumie fusuma-ui fusuma]
     } else { [tsubo] }
-    let package_args = ($packages | each {|package| ['-p' $package] } | flatten)
-    let build = (do { ^cargo zigbuild --target $target --locked ...$package_args --no-default-features --lib --tests --message-format=json } | complete)
-    $build.stdout | save ($out | path join 'build.jsonl')
-    $build.stderr | save ($out | path join 'build.stderr')
-    if $build.exit_code != 0 {
-        print --stderr $build.stderr
-        $build.stdout | lines | each {|line| try { $line | from json | get -o message.rendered } } | compact | each {|msg| print --stderr $msg } | ignore
-        error make {msg: 'Darling Mach-O cross-build failed'}
-    }
-    let candidates = (test_executables ($build.stdout | lines))
-    let bins = ($packages | each {|package|
-        let prefix = $'($package | str replace --all "-" "_")-'
-        let matches = ($candidates | where {|exe| ($exe | path basename) | str starts-with $prefix })
-        if ($matches | length) != 1 { error make {msg: $'expected one unit-test executable for ($package)'} }
-        $matches.0
+    let builds = ($packages | each {|package|
+        let features = match $package {
+            fusuma => [] # Default headless toolkit and CPU renderer.
+            'fusuma-ui' => ['--no-default-features' '--features' 'box-model']
+            _ => ['--no-default-features']
+        }
+        let build = (do { ^cargo zigbuild --target $target --locked -p $package ...$features --lib --message-format=json } | complete)
+        $build.stdout | save ($out | path join $'($package)-build.jsonl')
+        $build.stderr | save ($out | path join $'($package)-build.stderr')
+        let bins = (test_executables ($build.stdout | lines))
+        if $build.exit_code != 0 or ($bins | length) != 1 {
+            print --stderr $'Darling Mach-O unit-test build failed for ($package); see artifacts'
+            {package: $package, executable: null}
+        } else {
+            {package: $package, executable: $bins.0}
+        }
     })
+    $builds | to json | save ($out | path join 'builds.json')
+    let bins = ($builds | get executable | compact)
+    if ($bins | is-empty) { error make {msg: 'No Mach-O test binaries built'} }
     $bins | str join "\n" | save ($out | path join 'executables.txt')
     let archive = ($out | path join 'darling.zip')
     try {
@@ -65,7 +69,9 @@ def main [output: path] {
         })
         $results | to json | save ($out | path join 'results.json')
         print $results
-        if ($results | any {|r| not $r.passed}) { error make {msg: 'Darling unit-test failure; see artifacts'} }
+        if ($bins | length) != ($packages | length) or ($results | any {|r| not $r.passed}) {
+            error make {msg: 'Darling build or unit-test failure; see artifacts'}
+        }
     } catch {|err|
         do { ^timeout --kill-after=10 30 darling shutdown } | complete | ignore
         error make {msg: $err.msg}
