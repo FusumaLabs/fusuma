@@ -1,0 +1,31 @@
+#!/usr/bin/env nu
+use std/assert
+use runner.nu *
+use ../ci/shuttle_editor.nu [guard require-tests]
+const ROOT = (path self | path dirname | path join '..' '..')
+
+def 'test shuttle: exact clean source required' [] {
+    let sha = 'aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa'
+    guard $sha $sha ''
+    assert error {|| guard main $sha '' }
+    assert error {|| guard $sha 'bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb' '' }
+    assert error {|| guard $sha $sha ' M source' }
+}
+def 'test shuttle: all schedules tests must actually run' [] {
+    require-tests {exit_code: 0, stdout: 'test result: ok. 4 passed; 0 failed; 0 ignored;'} 4 'model'
+    assert error {|| require-tests {exit_code: 0, stdout: 'test result: ok. 0 passed; 0 failed;'} 4 'model' }
+    assert error {|| require-tests {exit_code: 1, stdout: 'test result: ok. 4 passed; 0 failed; 0 ignored;'} 4 'model' }
+    assert error {|| require-tests {exit_code: 0, stdout: 'test result: ok. 3 passed; 0 failed; 1 ignored;'} 4 'model' }
+}
+def 'test shuttle: hosted only and real source included' [] {
+    let w = (open --raw ($ROOT | path join '.github' 'workflows' 'shuttle-editor.yml'))
+    let g = (open --raw ($ROOT | path join '.gitea' 'workflows' 'shuttle-editor.yml'))
+    let h = (open --raw ($ROOT | path join 'scripts' 'concurrency' 'shuttle-editor' 'src' 'lib.rs'))
+    assert ($w | str contains 'runs-on: ubuntu-24.04')
+    assert ($w | str contains 'cargo fetch --locked')
+    assert ($w | str contains 'persist-credentials: false')
+    assert ($g | str contains 'ENVIRONMENT UNAVAILABLE')
+    assert ($h | str contains 'crates/fusuma-platform-desktop/src/editor_bridge/atomic_state.rs')
+    assert ($h | str contains 'shuttle::check_random')
+}
+def main [] { run-tests }

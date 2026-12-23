@@ -1,0 +1,15 @@
+name: Shuttle editor atomic schedules (unavailable on this forge)
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  unavailable:
+    runs-on: ubuntu-latest
+    steps:
+      - name: No qualified isolated Shuttle runner
+        run: >-
+          nu -c 'error make {msg: "ENVIRONMENT UNAVAILABLE: use the GitHub-hosted Shuttle editor lane."}'

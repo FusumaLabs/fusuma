@@ -1,0 +1,39 @@
+name: Shuttle editor atomic schedules (manual)
+
+on:
+  workflow_dispatch:
+    inputs:
+      expected_sha:
+        description: Full commit SHA of dispatched ref
+        required: true
+        type: string
+
+permissions:
+  contents: read
+
+jobs:
+  shuttle-editor:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    env:
+      CARGO_BUILD_JOBS: '2'
+      CARGO_TERM_COLOR: never
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: hustcer/setup-nu@v3
+        with:
+          version: '0.116.1'
+      - name: Validate workflow controls
+        run: nu scripts/tests/test_shuttle_editor.nu
+      - name: Fetch locked harness and workspace inputs
+        run: |
+          cargo fetch --locked --manifest-path scripts/concurrency/shuttle-editor/Cargo.toml
+          cargo fetch --locked
+      - name: Schedule actual transport atomic transitions and run native bridge tests
+        env:
+          EXPECTED_SHA: ${{ inputs.expected_sha }}
+        run: nu scripts/ci/shuttle_editor.nu "$EXPECTED_SHA"

@@ -12,7 +12,10 @@ pub mod android;
 
 use std::ops::Range;
 use std::sync::Arc;
-use std::sync::atomic::{AtomicU8, Ordering};
+use std::sync::atomic::AtomicU8;
+
+mod atomic_state;
+use atomic_state::{QUEUED, SESSION_IDLE};
 use std::sync::mpsc::{self, Receiver, SyncSender, TrySendError};
 use std::task::Waker;
 
@@ -131,22 +134,12 @@ pub enum SubmitError {
     Closed,
 }
 
-const QUEUED: u8 = 0;
-const RUNNING: u8 = 1;
-const CANCELLED: u8 = 2;
-
 struct Envelope {
     request: Request,
     reply: mpsc::Sender<Response>,
     state: Arc<AtomicU8>,
     admission: Option<Arc<Admission>>,
 }
-
-const SESSION_IDLE: u8 = 0;
-const SESSION_QUEUED: u8 = 1;
-const SESSION_RUNNING: u8 = 2;
-const SESSION_CLOSED: u8 = 3;
-const SESSION_CLOSING: u8 = 4;
 
 /// One native editor session. Close and app-thread execution linearize through
 /// the same atomic state: once close wins, queued work cannot mutate the app.
@@ -169,84 +162,32 @@ impl Admission {
     /// Invalidate future and queued work without waiting for a running edit.
     /// A running edit must still be resolved by its worker.
     pub fn close(&self) {
-        let mut state = self.0.load(Ordering::Acquire);
-        loop {
-            let next = match state {
-                SESSION_IDLE | SESSION_QUEUED => SESSION_CLOSED,
-                SESSION_RUNNING => SESSION_CLOSING,
-                _ => return,
-            };
-            match self
-                .0
-                .compare_exchange_weak(state, next, Ordering::AcqRel, Ordering::Acquire)
-            {
-                Ok(_) => return,
-                Err(actual) => state = actual,
-            }
-        }
+        atomic_state::close(&self.0);
     }
 
     /// Whether a closed session has no running app-thread operation left.
     #[must_use]
     pub fn settled(&self) -> bool {
-        self.0.load(Ordering::Acquire) == SESSION_CLOSED
+        atomic_state::settled(&self.0)
     }
 
     /// Whether this session is still open for the current or a later request.
     #[must_use]
     pub fn is_open(&self) -> bool {
-        matches!(
-            self.0.load(Ordering::Acquire),
-            SESSION_IDLE | SESSION_QUEUED | SESSION_RUNNING
-        )
+        atomic_state::is_open(&self.0)
     }
 
     fn queue(&self) -> bool {
-        self.0
-            .compare_exchange(
-                SESSION_IDLE,
-                SESSION_QUEUED,
-                Ordering::AcqRel,
-                Ordering::Acquire,
-            )
-            .is_ok()
+        atomic_state::queue(&self.0)
     }
     fn start(&self) -> bool {
-        self.0
-            .compare_exchange(
-                SESSION_QUEUED,
-                SESSION_RUNNING,
-                Ordering::AcqRel,
-                Ordering::Acquire,
-            )
-            .is_ok()
+        atomic_state::start(&self.0)
     }
     fn unqueue(&self) {
-        let _ = self.0.compare_exchange(
-            SESSION_QUEUED,
-            SESSION_IDLE,
-            Ordering::AcqRel,
-            Ordering::Acquire,
-        );
+        atomic_state::unqueue(&self.0);
     }
     fn finish(&self) {
-        if self
-            .0
-            .compare_exchange(
-                SESSION_RUNNING,
-                SESSION_IDLE,
-                Ordering::AcqRel,
-                Ordering::Acquire,
-            )
-            .is_err()
-        {
-            let _ = self.0.compare_exchange(
-                SESSION_CLOSING,
-                SESSION_CLOSED,
-                Ordering::AcqRel,
-                Ordering::Acquire,
-            );
-        }
+        atomic_state::finish(&self.0);
     }
 }
 
@@ -277,12 +218,10 @@ impl Cancellation {
     /// Cancel only if execution has not started; otherwise resolve the reply.
     #[must_use]
     pub fn cancel(&self) -> CancelOutcome {
-        match self
-            .state
-            .compare_exchange(QUEUED, CANCELLED, Ordering::AcqRel, Ordering::Acquire)
-        {
-            Ok(_) | Err(CANCELLED) => CancelOutcome::Cancelled,
-            Err(_) => CancelOutcome::AlreadyRunning,
+        if atomic_state::cancel_request(&*self.state) {
+            CancelOutcome::Cancelled
+        } else {
+            CancelOutcome::AlreadyRunning
         }
     }
 }
@@ -466,11 +405,7 @@ impl Host {
         } else {
             None
         };
-        if envelope
-            .state
-            .compare_exchange(QUEUED, RUNNING, Ordering::AcqRel, Ordering::Acquire)
-            .is_err()
-        {
+        if !atomic_state::start_request(&*envelope.state) {
             // Cancelled before the app acquired ownership: do not touch the editor.
             return true;
         }
