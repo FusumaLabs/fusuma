@@ -8,6 +8,5 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - name: Explicitly report missing trusted hosted runner contract
-        run: |
-          echo 'UNAVAILABLE: Tsubo and Sumie mutation qualification runs only on GitHub-hosted throwaway runners; no Gitea result is implied.'
-          exit 1
+        run: >-
+          nu -c 'error make {msg: "ENVIRONMENT UNAVAILABLE: use the GitHub-hosted Tsubo and Sumie mutation lane."}'
