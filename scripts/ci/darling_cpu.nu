@@ -21,7 +21,7 @@ def main [output: path] {
             'fusuma-ui' => ['--no-default-features' '--features' 'box-model']
             _ => ['--no-default-features']
         }
-        let build = (do { ^cargo zigbuild --target $target --locked -p $package ...$features --lib --message-format=json } | complete)
+        let build = (do { ^cargo zigbuild --target $target --locked -p $package ...$features --lib --tests --message-format=json } | complete)
         $build.stdout | save ($out | path join $'($package)-build.jsonl')
         $build.stderr | save ($out | path join $'($package)-build.stderr')
         let bins = (test_executables ($build.stdout | lines))
