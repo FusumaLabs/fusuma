@@ -8,6 +8,20 @@ Keep the [retained-ink findings](REPORT-TASKS.md#astra-follow-up), physical evid
 release and mobile qualifications separately tracked. Astra reanalyzes the source directly;
 this plan does not require an evidence handoff.
 
+## Fusuma 0.5.0 priorities
+
+- **Tsubo: close CSS semantics gaps first.** Tsubo was faster than Taffy on the measured
+  flex workloads; that is not a claim about all layouts. Prioritize intrinsic grid sizing,
+  extended tracks, and independent row templates, followed by wrapping, logical edges,
+  and the remaining CSS milestones below. Keep the integer-first, dependency-free,
+  `no_std`/no-alloc core and existing compact storage budgets. Require agreement across
+  both walks and storage modes, plus independent browser and Taffy checks where applicable.
+- **Sumie: improve measured workloads, not the renderer wholesale.** The measured UI
+  workloads show Sumie is competitive with Vello and often faster, not universally faster.
+  Expand workload coverage, equalize GPU output and presentation boundaries, measure
+  completed-frame p50/p95/p99, and track retained repaint damage alongside pixel correctness.
+  Profile and fix demonstrated losses and GPU fallbacks before considering broader changes.
+
 ## Reported baseline and limits
 
 - Astra's typography recheck reports 105 targeted passes, 3 ignored and 0 failures; 25
