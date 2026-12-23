@@ -64,9 +64,9 @@ jobs:
         run: cargo run -p fusuma-doctor -- core --json
 
 
-  # Intel Mach-O CPU tests on Linux. Native AppKit, Apple Silicon and Metal stay nightly.
+  # Intel Mach-O layout tests on Linux. Sumie and native platform tests stay in the native matrix.
   test-darling:
-    name: test (Darling x86_64 CPU)
+    name: test (Darling x86_64 Tsubo)
     runs-on: ubuntu-24.04
     timeout-minutes: 20
     env:

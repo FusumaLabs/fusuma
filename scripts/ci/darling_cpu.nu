@@ -11,7 +11,9 @@ def main [output: path] {
     mkdir $output
     let out = ($output | path expand)
     let target = 'x86_64-apple-darwin'
-    let build = (do { ^cargo zigbuild --target $target --locked -p tsubo -p sumie --no-default-features --lib --tests --message-format=json } | complete)
+    # Sumie stays in native CI. Darling reproduced an RGBA8 shadow conformance
+    # failure; do not treat that run as native or renderer coverage.
+    let build = (do { ^cargo zigbuild --target $target --locked -p tsubo --no-default-features --lib --tests --message-format=json } | complete)
     $build.stdout | save ($out | path join 'build.jsonl')
     $build.stderr | save ($out | path join 'build.stderr')
     if $build.exit_code != 0 {
@@ -19,8 +21,8 @@ def main [output: path] {
         $build.stdout | lines | each {|line| try { $line | from json | get -o message.rendered } } | compact | each {|msg| print --stderr $msg } | ignore
         error make {msg: 'Darling Mach-O cross-build failed'}
     }
-    let bins = (test_executables ($build.stdout | lines) | where {|exe| ($exe | path basename) =~ '^(tsubo|sumie)-' })
-    if ($bins | length) != 2 { error make {msg: 'expected Tsubo and Sumie unit-test executables'} }
+    let bins = (test_executables ($build.stdout | lines) | where {|exe| ($exe | path basename) =~ '^tsubo-' })
+    if ($bins | length) != 1 { error make {msg: 'expected one Tsubo unit-test executable'} }
     $bins | str join "\n" | save ($out | path join 'executables.txt')
     let archive = ($out | path join 'darling.zip')
     try {
