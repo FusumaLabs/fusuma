@@ -53,7 +53,9 @@ impl Nodes for Corpus {
 
 /// The toolkit walk and the generic walk place the same tree at the same rectangles.
 fn walks_agree(name: &str, fixed: u16, weight: u16, first: (u32, u8), second: (u32, u8)) {
-    let tracks = [Track::fixed(fixed), Track::fill(weight), Track::AUTO];
+    let mut tracks = [Track::AUTO; 8];
+    tracks[0] = Track::fixed(fixed);
+    tracks[1] = Track::fill(weight);
     let child = |(width, span): (u32, u8)| Plain {
         width: Length::Fixed(width),
         height: Length::Fixed(10),
@@ -93,7 +95,7 @@ fn walks_agree(name: &str, fixed: u16, weight: u16, first: (u32, u8), second: (u
         )
         .unwrap();
     let grid = tree
-        .grid_tracks(Some(root), &tracks, Style::new().gap(9))
+        .grid_tracks(Some(root), &tracks[..3], Style::new().gap(9))
         .unwrap();
     let a = tree
         .spacer(
