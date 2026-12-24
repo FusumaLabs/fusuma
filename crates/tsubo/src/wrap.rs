@@ -1594,14 +1594,19 @@ impl Wrap {
     /// columns would be narrower than the ones it was measured with.
     pub fn size<K: Cells>(&self, kids: &K, avail: u32, natural: bool) -> Size {
         let grid = self.cols(kids, avail, natural, None);
+        self.size_in(kids, avail, GridView::compact(&grid))
+    }
+
+    /// Measures with the same resolved track view used for slot placement.
+    /// A nonempty grid includes all declared columns, even unused ones.
+    pub fn size_in<K: Cells>(&self, kids: &K, avail: u32, view: GridView<'_>) -> Size {
         let mut cur = Cursor::new();
-        self.lines(kids, avail, &grid, &mut cur);
+        self.lines_in(kids, avail, view, &mut cur);
         let size = cur.size();
-        // (One with nothing in it has no size, as any box with nothing in it.)
-        if grid.count() == 0 || !cur.started {
+        if view.cols.count() == 0 || !cur.started {
             return size;
         }
-        Size::new(grid.span(0, grid.count(), self.gap), size.h)
+        Size::new(view.widths.span(0, view.cols.count(), self.gap), size.h)
     }
 
     /// How far down each line of a wrapping flow is moved by `how` (its `align-content`): the room it has left under the lines
@@ -1613,11 +1618,22 @@ impl Wrap {
         grid: &Cols,
         how: Justify,
     ) -> LineShifts {
+        self.shifts_in(kids, (width, height), GridView::compact(grid), how)
+    }
+
+    /// Computes line alignment using the same resolved tracks as measurement and placement.
+    pub fn shifts_in<K: Cells>(
+        &self,
+        kids: &K,
+        (width, height): (u32, u32),
+        view: GridView<'_>,
+        how: Justify,
+    ) -> LineShifts {
         if how == Justify::Start {
             return LineShifts::NONE;
         }
         let mut cur = Cursor::new();
-        self.lines(kids, width, grid, &mut cur);
+        self.lines_in(kids, width, view, &mut cur);
         LineShifts {
             how,
             free: height.saturating_sub(cur.size().h),
@@ -2126,6 +2142,9 @@ mod tests {
         }
         assert!(wrap.next_in(&kids, 100, view, &mut cur).is_none());
         assert_eq!(cur.size(), Size::new(100, 10));
+        let partial = Kids(&cells[..2]);
+        assert_eq!(wrap.size_in(&partial, 100, view), Size::new(100, 10));
+        assert_eq!(wrap.size_in(&Kids(&[]), 100, view), Size::new(0, 0));
     }
 
     #[test]
