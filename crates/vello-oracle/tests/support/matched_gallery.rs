@@ -123,7 +123,7 @@ fn pixels(
         .slice(..)
         .get_mapped_range()
         .expect("mapped readback");
-    let formats: Vec<wgpu::TextureFormat> = textures.iter().map(wgpu::Texture::format).collect();
+    let formats: Vec<wgpu::TextureFormat> = textures.iter().map(|t| t.format()).collect();
     let result = mapped
         .chunks_exact(bytes as usize)
         .enumerate()
