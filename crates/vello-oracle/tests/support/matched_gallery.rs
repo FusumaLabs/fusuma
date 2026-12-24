@@ -123,19 +123,37 @@ fn pixels(
         .slice(..)
         .get_mapped_range()
         .expect("mapped readback");
+    let formats: Vec<wgpu::TextureFormat> = textures.iter().map(wgpu::Texture::format).collect();
     let result = mapped
         .chunks_exact(bytes as usize)
-        .map(|image| {
-            // Both readbacks describe the same colors; compare them as RGBA in every case.
-            image
-                .chunks_exact(stride as usize)
-                .flat_map(|row| row[..WIDTH as usize * 4].iter().copied())
-                .collect::<Vec<_>>()
-        })
+        .enumerate()
+        .map(|(i, image)| as_rgba(image, stride as usize, formats[i]))
         .collect();
     drop(mapped);
     buffer.unmap();
     result
+}
+
+/// Present a copied image as RGBA for comparison.
+///
+/// A `Bgra8Unorm` copy reports its channels as B, G, R, A; the pixel gate compares every
+/// engine's bytes as R, G, B, A, so those two channels swap on the way out and nothing else
+/// changes. Reading a BGRA copy as if it were RGBA is what made earlier matched runs disagree
+/// on color while agreeing on layout.
+fn as_rgba(image: &[u8], stride: usize, format: wgpu::TextureFormat) -> Vec<u8> {
+    let bgra = format == wgpu::TextureFormat::Bgra8Unorm;
+    let row_bytes = WIDTH as usize * 4;
+    let mut out = Vec::with_capacity(row_bytes * HEIGHT as usize);
+    for row in image.chunks_exact(stride) {
+        for pixel in row[..row_bytes].as_chunks::<4>().0 {
+            if bgra {
+                out.extend_from_slice(&[pixel[2], pixel[1], pixel[0], pixel[3]]);
+            } else {
+                out.extend_from_slice(pixel);
+            }
+        }
+    }
+    out
 }
 
 fn gate(images: &[Vec<u8>], case: &str) {
@@ -327,4 +345,45 @@ fn matched_gallery_native_and_external_copy() {
     }
     assert!(cases > 0, "no gallery case selected");
     eprintln!("PERF02_RESULT=PASS cases={cases}");
+}
+
+#[cfg(test)]
+mod readback_tests {
+    use super::{HEIGHT, WIDTH, as_rgba};
+    use wgpu::TextureFormat;
+
+    fn one_row(image: &[u8]) -> Vec<u8> {
+        let stride = WIDTH as usize * 4;
+        let mut padded = vec![0u8; stride * HEIGHT as usize];
+        padded[..image.len()].copy_from_slice(image);
+        padded
+    }
+
+    #[test]
+    fn a_bgra_copy_reads_back_red_when_it_wrote_red() {
+        // A red pixel written through a BGRA target is stored as B=0, G=0, R=255.
+        let stored = [0u8, 0, 255, 255];
+        let rgba = as_rgba(&one_row(&stored), WIDTH as usize * 4, TextureFormat::Bgra8Unorm);
+        assert_eq!(&rgba[..4], &[255, 0, 0, 255], "BGRA red must compare as RGBA red");
+    }
+
+    #[test]
+    fn an_rgba_copy_is_copied_through_unchanged() {
+        let stored = [255u8, 0, 0, 255];
+        let rgba = as_rgba(&one_row(&stored), WIDTH as usize * 4, TextureFormat::Rgba8Unorm);
+        assert_eq!(&rgba[..4], &[255, 0, 0, 255], "RGBA red must not be swapped");
+    }
+
+    #[test]
+    fn rows_are_unpadded_to_the_image_width() {
+        // The copy stride is 256-byte aligned; the compare width is not.
+        let stride = (WIDTH as usize * 4).div_ceil(256) * 256;
+        let mut padded = vec![0u8; stride * HEIGHT as usize];
+        padded[0..4].copy_from_slice(&[1, 2, 3, 255]);
+        padded[stride..stride + 4].copy_from_slice(&[4, 5, 6, 255]);
+        let rgba = as_rgba(&padded, stride, TextureFormat::Rgba8Unorm);
+        assert_eq!(rgba.len(), WIDTH as usize * HEIGHT as usize * 4);
+        assert_eq!(&rgba[..4], &[1, 2, 3, 255]);
+        assert_eq!(&rgba[WIDTH as usize * 4..WIDTH as usize * 4 + 4], &[4, 5, 6, 255]);
+    }
 }
