@@ -86,11 +86,14 @@ and source-level API breadth are independent of timing.
 The definite-axis primitive also supports all-or-nothing batch preflight and
 sizing of independently definite axis requests. This validates every supplied
 track list and the total output, scratch and extent capacities before changing
-buffers. It is not tree traversal or a whole-tree layout preflight: descendants
+buffers. `tsubo::tree::layout_extended` is the first tree consumer: an opt-in
+fixed-size root grid with borrowed column and row templates, column and row
+spans, and nested compact subtrees. It recomputes its subtree and rejects
+extended templates on descendants and non-start `align-content`. The toolkit
+walk in `fusuma-ui` is still unchanged, so CSS-06 remains open; descendants
 whose definite size depends on layout cannot be supplied until their sizes are
-known. Neither walk consumes the batch API yet, and intrinsic tracks and row
-placement remain open. The standalone tests check failure atomicity; hosted
-feature, tree, browser, and performance gates remain required.
+known. The standalone tests check failure atomicity; hosted feature, tree,
+browser, and performance gates remain required.
 
 ### API milestones and acceptance fixtures
 
