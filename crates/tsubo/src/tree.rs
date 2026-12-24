@@ -35,8 +35,13 @@
 //! it to find it).
 
 use crate::dense::Packer;
+use crate::extended_grid::{
+    self, Axis as GridAxis, BatchError, Extent as GridExtent, Scratch, Track as GridTrack,
+};
 use crate::flex::{Child, Cross, Extent, Item, Line, Stick, Sums, by_ratio};
-use crate::wrap::{AdaptivePair, Cell, Cells, ColumnCells, Cursor, Wrap, in_cell, in_line};
+use crate::wrap::{
+    AdaptivePair, Cell, Cells, ColumnCells, Cursor, GridView, Wrap, in_cell, in_line,
+};
 use crate::{Axis, CrossAlign, Justify, Length, Pin, Rect, SelfAlign, Size, Track};
 use core::cell::Cell as Slot;
 
@@ -987,6 +992,134 @@ fn root_rect<T: Nodes>(tree: &T, root: T::Id, bounds: Rect) -> Rect {
 /// Measures the tree under `root` and places it: `root` gets `bounds` where it fills or asks for a percent, its own size
 /// otherwise, at the corner of `bounds`. Only what changed is looked at, in a tree that says what did ([`mark`]).
 pub fn layout<T: Nodes>(tree: &mut T, root: T::Id, bounds: Rect) {
+    layout_with_resolved(tree, root, bounds, None);
+}
+
+/// Why an opt-in definite root-grid layout could not begin.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ExtendedLayoutError {
+    /// This initial API requires a fixed-width and fixed-height root grid whose
+    /// column count matches the template, without dense or distributed rows.
+    UnsupportedRoot,
+    /// Row-spanning items are not yet supported by this tree integration.
+    RowSpan,
+    /// Axis validation or caller-owned workspace capacity failed.
+    Workspace(BatchError),
+}
+
+/// Borrowed track templates for an opt-in root grid.
+#[derive(Clone, Copy, Debug)]
+pub struct ExtendedTracks<'a> {
+    /// Column tracks; their count must equal the root style's `cols`.
+    pub columns: &'a [GridTrack],
+    /// Explicit row tracks; at least one is required.
+    pub rows: &'a [GridTrack],
+}
+
+/// Caller-owned sizing storage; each slice needs one entry per track.
+#[derive(Debug)]
+pub struct ExtendedWorkspace<'a> {
+    /// Column widths followed by row heights.
+    pub output: &'a mut [u32],
+    /// Scratch slots used to resolve the track descriptions.
+    pub scratch: &'a mut [Scratch],
+}
+
+#[derive(Clone, Copy)]
+struct ResolvedRoot<'a> {
+    columns: &'a [u32],
+    rows: &'a [u32],
+}
+
+/// Lay out a definite root grid using borrowed track templates and workspace.
+///
+/// This first tree integration accepts one root grid with fixed width and
+/// height, a nonempty explicit row template, source-order placement, and
+/// start-aligned rows. Column spans and nested compact layouts are supported;
+/// row spans and extended templates on descendants are rejected/not supported.
+/// It recomputes the whole subtree on each call (including text settling), so
+/// template changes need no extra dirty marking. Compact [`layout`] is unchanged.
+///
+/// Every root/child constraint, axis and buffer capacity is validated before
+/// any node's measured size, rectangle or dirty marks are modified. A failure
+/// from the axis batch also leaves `output` and `scratch` untouched. The
+/// output holds the column widths followed by row heights; extra slots are not
+/// changed. `bounds` supplies the root's position, not its fixed dimensions.
+///
+/// # Errors
+/// Returns [`ExtendedLayoutError`] before modifying tree geometry or workspace
+/// when the supported root configuration or storage preflight fails.
+pub fn layout_extended<T: Nodes>(
+    tree: &mut T,
+    root: T::Id,
+    bounds: Rect,
+    tracks: ExtendedTracks<'_>,
+    workspace: ExtendedWorkspace<'_>,
+) -> Result<(), ExtendedLayoutError> {
+    let ExtendedTracks { columns, rows } = tracks;
+    let ExtendedWorkspace { output, scratch } = workspace;
+    let st = tree.style(root);
+    let (Length::Fixed(w), Length::Fixed(h)) = (st.width, st.height) else {
+        return Err(ExtendedLayoutError::UnsupportedRoot);
+    };
+    if st.cols == 0
+        || columns.len() != usize::from(st.cols)
+        || rows.is_empty()
+        || st.dense
+        || st.align_content != Justify::Start
+    {
+        return Err(ExtendedLayoutError::UnsupportedRoot);
+    }
+    let mut child = tree.first_child(root);
+    while let Some(id) = child {
+        if tree.style(id).pin == Pin::Flow && tree.style(id).row_span > 1 {
+            return Err(ExtendedLayoutError::RowSpan);
+        }
+        child = tree.next_sibling(id);
+    }
+    let [l, t, r, b] = st.padding;
+    let size = st.clamp(Size::new(
+        w.max(l.saturating_add(r)),
+        h.max(t.saturating_add(b)),
+    ));
+    let inner = st.inner(Rect::new(bounds.x, bounds.y, size.w, size.h));
+    let axes = [
+        GridAxis {
+            tracks: columns,
+            available: inner.w,
+            gap: st.gap,
+        },
+        GridAxis {
+            tracks: rows,
+            available: inner.h,
+            gap: st.row_gap.unwrap_or(st.gap),
+        },
+    ];
+    let mut extents = [GridExtent {
+        occupied: 0,
+        unused: 0,
+    }; 2];
+    extended_grid::size_axes(&axes, output, scratch, &mut extents)
+        .map_err(ExtendedLayoutError::Workspace)?;
+    let (columns, rest) = output.split_at(columns.len());
+    let rows = &rest[..rows.len()];
+    let mut node = Some(root);
+    while let Some(id) = node {
+        tree.set_dirty(id, tree.dirty(id).with(Dirty::ALL));
+        node = tree
+            .first_child(id)
+            .or_else(|| after_subtree(tree, id, root));
+    }
+    layout_with_resolved(tree, root, bounds, Some(ResolvedRoot { columns, rows }));
+    Ok(())
+}
+
+fn layout_with_resolved<T: Nodes>(
+    tree: &mut T,
+    root: T::Id,
+    bounds: Rect,
+    resolved: Option<ResolvedRoot<'_>>,
+) {
     // Nothing marked and the same bounds: everything is where it was put.
     if !tree.dirty(root).any(Dirty::WORK) && root_rect(tree, root, bounds) == tree.rect(root) {
         return;
@@ -996,7 +1129,7 @@ pub fn layout<T: Nodes>(tree: &mut T, root: T::Id, bounds: Rect) {
     let met = measure_walk(tree, root, false, Some(bounds.w), turned);
     put(tree, root, root_rect(tree, root, bounds));
     // With no wrapping row waiting for its width, this is the last walk: it clears the marks as it goes.
-    place_walk(tree, root, !met.soft);
+    place_walk_resolved(tree, root, !met.soft, resolved);
     if !met.soft {
         return;
     }
@@ -1008,7 +1141,7 @@ pub fn layout<T: Nodes>(tree: &mut T, root: T::Id, bounds: Rect) {
             break;
         }
         put(tree, root, root_rect(tree, root, bounds));
-        place_walk(tree, root, false);
+        place_walk_resolved(tree, root, false, resolved);
     }
     clear(tree, root);
 }
@@ -1398,6 +1531,15 @@ pub fn place<T: Nodes>(tree: &mut T, id: T::Id, rect: Rect) {
 /// Places the children of every box under `top` (which has its rectangle) that is marked for it, parents before children.
 /// `last` clears the marks on the way.
 fn place_walk<T: Nodes>(tree: &mut T, top: T::Id, last: bool) {
+    place_walk_resolved(tree, top, last, None);
+}
+
+fn place_walk_resolved<T: Nodes>(
+    tree: &mut T,
+    top: T::Id,
+    last: bool,
+    resolved: Option<ResolvedRoot<'_>>,
+) {
     let mut cur = Some(top);
     while let Some(id) = cur {
         let d = tree.dirty(id);
@@ -1407,7 +1549,7 @@ fn place_walk<T: Nodes>(tree: &mut T, top: T::Id, last: bool) {
             continue;
         }
         if d.any(Dirty::PLACE) {
-            place_children(tree, id);
+            place_children_resolved(tree, id, if id == top { resolved } else { None });
         }
         if last && d.any(Dirty::WORK) {
             tree.set_dirty(id, d.without(Dirty::WORK));
@@ -1420,7 +1562,7 @@ fn place_walk<T: Nodes>(tree: &mut T, top: T::Id, last: bool) {
 }
 
 /// Gives every child of `id` its rectangle inside the one `id` has: those in the flow, then those pinned to a corner.
-fn place_children<T: Nodes>(tree: &mut T, id: T::Id) {
+fn place_children_resolved<T: Nodes>(tree: &mut T, id: T::Id, resolved: Option<ResolvedRoot<'_>>) {
     if tree.first_child(id).is_none() {
         return;
     }
@@ -1430,7 +1572,7 @@ fn place_children<T: Nodes>(tree: &mut T, id: T::Id) {
         if st.wraps_column() {
             place_column_wrap(tree, id, &st, inner);
         } else if st.wraps() {
-            place_wrapped(tree, id, &st, inner);
+            place_wrapped_resolved(tree, id, &st, inner, resolved);
         } else {
             place_line(tree, first, &st, inner);
         }
@@ -1692,7 +1834,18 @@ pub fn grid_explicit_cell_with_auto(
 }
 
 /// Puts the children of a wrapping row or a grid inside `inner`, line by line.
+#[cfg(test)]
 fn place_wrapped<T: Nodes>(tree: &mut T, id: T::Id, st: &Style, inner: Rect) {
+    place_wrapped_resolved(tree, id, st, inner, None);
+}
+
+fn place_wrapped_resolved<T: Nodes>(
+    tree: &mut T,
+    id: T::Id,
+    st: &Style,
+    inner: Rect,
+    resolved: Option<ResolvedRoot<'_>>,
+) {
     let dense = packed(&*tree, id, st);
     let batch = Batch::new();
     let wrap = st.wrapping(dense);
@@ -1707,8 +1860,20 @@ fn place_wrapped<T: Nodes>(tree: &mut T, id: T::Id, st: &Style, inner: Rect) {
         // as they are and moves them (CSS: `stretch` is what stretches).
         let room = (st.align_content == Justify::Start).then_some(inner.h);
         let grid = wrap.cols(&kids, inner.w, false, room);
-        let lines = wrap.shifts(&kids, (inner.w, inner.h), &grid, st.align_content);
+        let view = match resolved {
+            Some(r) => GridView::borrowed(&grid, r.columns)
+                .expect("preflighted columns")
+                .with_rows(r.rows),
+            None => GridView::compact(&grid),
+        };
+        let lines = wrap.shifts_in(&kids, (inner.w, inner.h), view, st.align_content);
         (grid, lines)
+    };
+    let view = match resolved {
+        Some(r) => GridView::borrowed(&grid, r.columns)
+            .expect("preflighted columns")
+            .with_rows(r.rows),
+        None => GridView::compact(&grid),
     };
     let mut cur = Cursor::new();
     let mut flow = None;
@@ -1721,7 +1886,7 @@ fn place_wrapped<T: Nodes>(tree: &mut T, id: T::Id, st: &Style, inner: Rect) {
                 dense,
                 batch: &batch,
             };
-            wrap.next(&kids, inner.w, &grid, &mut cur)
+            wrap.next_in(&kids, inner.w, view, &mut cur)
         };
         while let Some((kid, bottom)) = cur.take_ended() {
             if let Some(shift) = lines.span_end_shift(&grid, bottom, wrap.row_gap) {
@@ -1847,7 +2012,7 @@ fn place_wrapped<T: Nodes>(tree: &mut T, id: T::Id, st: &Style, inner: Rect) {
         {
             let mut ahead = cur;
             'ahead: loop {
-                let more = wrap.next(&kids, inner.w, &grid, &mut ahead).is_some();
+                let more = wrap.next_in(&kids, inner.w, view, &mut ahead).is_some();
                 while let Some((kid, bottom)) = ahead.take_ended() {
                     if kid == slot.id {
                         h = h.max(bottom.saturating_sub(slot.y).saturating_sub(m2h));
@@ -2736,5 +2901,303 @@ mod dirty_tests {
         }
         assert!(Dirty::ALL.any(Dirty::OWN) && Dirty::ALL.any(Dirty::PLACE));
         assert!(!Dirty::CLEAN.any(Dirty::OWN));
+    }
+}
+
+#[cfg(test)]
+mod extended_tree_tests {
+    use super::{
+        Dirty, ExtendedLayoutError, ExtendedTracks, ExtendedWorkspace, Nodes, Style,
+        layout_extended,
+    };
+    use crate::extended_grid::{BatchError, Scratch, Track};
+    use crate::{CrossAlign, Length, Rect, Size};
+
+    #[derive(Clone)]
+    struct Example {
+        styles: [Style; 14],
+        sizes: [Size; 14],
+        rects: [Rect; 14],
+        marks: [Dirty; 14],
+    }
+    impl Example {
+        fn new() -> Self {
+            let mut styles = [Style::DEFAULT; 14];
+            styles[0] = Style {
+                width: Length::Fixed(1202),
+                height: Length::Fixed(300),
+                cols: 12,
+                gap: 10,
+                row_gap: Some(8),
+                align: CrossAlign::Stretch,
+                ..Style::DEFAULT
+            };
+            styles[1].span = 2;
+            styles[1].align = CrossAlign::Stretch;
+            Self {
+                styles,
+                sizes: [Size::new(0, 0); 14],
+                rects: [Rect::new(0, 0, 0, 0); 14],
+                marks: [Dirty::CLEAN; 14],
+            }
+        }
+    }
+    impl Nodes for Example {
+        type Id = usize;
+        fn style(&self, id: usize) -> Style {
+            self.styles[id]
+        }
+        fn parent(&self, id: usize) -> Option<usize> {
+            match id {
+                0 => None,
+                13 => Some(1),
+                _ => Some(0),
+            }
+        }
+        fn first_child(&self, id: usize) -> Option<usize> {
+            match id {
+                0 => Some(1),
+                1 => Some(13),
+                _ => None,
+            }
+        }
+        fn next_sibling(&self, id: usize) -> Option<usize> {
+            if (1..12).contains(&id) {
+                Some(id + 1)
+            } else {
+                None
+            }
+        }
+        fn measured(&self, id: usize) -> Size {
+            self.sizes[id]
+        }
+        fn set_measured(&mut self, id: usize, s: Size) {
+            self.sizes[id] = s;
+        }
+        fn rect(&self, id: usize) -> Rect {
+            self.rects[id]
+        }
+        fn set_rect(&mut self, id: usize, r: Rect) {
+            self.rects[id] = r;
+        }
+        fn dirty(&self, id: usize) -> Dirty {
+            self.marks[id]
+        }
+        fn set_dirty(&mut self, id: usize, d: Dirty) {
+            self.marks[id] = d;
+        }
+        fn content_at(&self, id: usize, width: u32) -> Option<Size> {
+            (id == 13).then_some(Size::new(width, if width < 180 { 20 } else { 10 }))
+        }
+    }
+
+    #[test]
+    fn root_extended_grid_places_nested_span_and_reflows_on_template_change() {
+        let mut tree = Example::new();
+        let mut columns = [Track::Fixed(91); 12];
+        let rows = [Track::Fixed(40), Track::Fixed(180), Track::Fixed(64)];
+        let mut output = [0; 15];
+        let mut scratch = [Scratch::default(); 15];
+        let bounds = Rect::new(3, 5, 1202, 300);
+        layout_extended(
+            &mut tree,
+            0,
+            bounds,
+            ExtendedTracks {
+                columns: &columns,
+                rows: &rows,
+            },
+            ExtendedWorkspace {
+                output: &mut output,
+                scratch: &mut scratch,
+            },
+        )
+        .unwrap();
+        assert_eq!(tree.rects[1], Rect::new(3, 5, 192, 40));
+        assert_eq!(tree.rects[2], Rect::new(205, 5, 91, 40));
+        assert_eq!(tree.rects[12], Rect::new(3, 53, 91, 180));
+        assert_eq!(tree.rects[13].w, 192);
+        assert_eq!(tree.sizes[13].h, 10);
+        columns[0] = Track::Fixed(50);
+        layout_extended(
+            &mut tree,
+            0,
+            bounds,
+            ExtendedTracks {
+                columns: &columns,
+                rows: &rows,
+            },
+            ExtendedWorkspace {
+                output: &mut output,
+                scratch: &mut scratch,
+            },
+        )
+        .unwrap();
+        assert_eq!(tree.rects[1].w, 151);
+        assert_eq!(tree.rects[13].w, 151);
+        assert_eq!(tree.sizes[13].h, 20);
+        let mut fresh = Example::new();
+        layout_extended(
+            &mut fresh,
+            0,
+            bounds,
+            ExtendedTracks {
+                columns: &columns,
+                rows: &rows,
+            },
+            ExtendedWorkspace {
+                output: &mut output,
+                scratch: &mut scratch,
+            },
+        )
+        .unwrap();
+        assert_eq!(tree.rects, fresh.rects);
+        assert_eq!(tree.sizes, fresh.sizes);
+    }
+
+    #[test]
+    fn fractional_tracks_use_the_fixed_roots_inner_size() {
+        let mut tree = Example::new();
+        tree.styles[0].padding = [10, 5, 10, 5];
+        let mut columns = [Track::Fixed(91); 12];
+        columns[0] = Track::Fraction { min: 20, weight: 1 };
+        let rows = [
+            Track::Fixed(40),
+            Track::Fraction { min: 0, weight: 1 },
+            Track::Fixed(64),
+        ];
+        let mut output = [0; 17];
+        output[15..].fill(123);
+        let mut scratch = [Scratch::default(); 17];
+        layout_extended(
+            &mut tree,
+            0,
+            Rect::new(3, 5, 3, 3),
+            ExtendedTracks {
+                columns: &columns,
+                rows: &rows,
+            },
+            ExtendedWorkspace {
+                output: &mut output,
+                scratch: &mut scratch,
+            },
+        )
+        .unwrap();
+        assert_eq!(output[0], 71);
+        assert_eq!(output[13], 170);
+        assert_eq!(&output[15..], &[123, 123]);
+        assert_eq!(tree.rects[1], Rect::new(13, 10, 172, 40));
+        assert_eq!(tree.rects[12], Rect::new(13, 58, 71, 170));
+    }
+
+    #[test]
+    fn preflight_failure_does_not_change_tree_or_buffers() {
+        let mut tree = Example::new();
+        let snapshot = tree.clone();
+        let columns = [Track::Fixed(91); 12];
+        let rows = [Track::Fixed(40), Track::Fixed(180), Track::Fixed(64)];
+        let mut output = [77; 14];
+        let mut scratch = [Scratch::default(); 15];
+        let before = scratch;
+        let error = layout_extended(
+            &mut tree,
+            0,
+            Rect::new(0, 0, 1202, 300),
+            ExtendedTracks {
+                columns: &columns,
+                rows: &rows,
+            },
+            ExtendedWorkspace {
+                output: &mut output,
+                scratch: &mut scratch,
+            },
+        )
+        .unwrap_err();
+        assert_eq!(
+            error,
+            ExtendedLayoutError::Workspace(BatchError::OutputTooShort)
+        );
+        assert_eq!(output, [77; 14]);
+        assert_eq!(scratch, before);
+        assert_eq!(tree.sizes, snapshot.sizes);
+        assert_eq!(tree.rects, snapshot.rects);
+        assert_eq!(tree.marks, snapshot.marks);
+        tree.styles[1].row_span = 2;
+        let error = layout_extended(
+            &mut tree,
+            0,
+            Rect::new(0, 0, 1202, 300),
+            ExtendedTracks {
+                columns: &columns,
+                rows: &rows,
+            },
+            ExtendedWorkspace {
+                output: &mut output,
+                scratch: &mut scratch,
+            },
+        )
+        .unwrap_err();
+        assert_eq!(error, ExtendedLayoutError::RowSpan);
+        assert_eq!(tree.sizes, snapshot.sizes);
+        assert_eq!(tree.rects, snapshot.rects);
+        assert_eq!(tree.marks, snapshot.marks);
+        assert_eq!(output, [77; 14]);
+    }
+
+    #[test]
+    fn invalid_second_axis_and_short_scratch_are_atomic() {
+        let mut tree = Example::new();
+        let snapshot = tree.clone();
+        let columns = [Track::Fixed(91); 12];
+        let mut rows = [Track::Fixed(40), Track::Fixed(180), Track::Fixed(64)];
+        let mut output = [77; 15];
+        let mut scratch = [Scratch::default(); 15];
+        let before = scratch;
+        let bounds = Rect::new(0, 0, 1202, 300);
+        rows[1] = Track::Fraction { min: 0, weight: 0 };
+        let err = layout_extended(
+            &mut tree,
+            0,
+            bounds,
+            ExtendedTracks {
+                columns: &columns,
+                rows: &rows,
+            },
+            ExtendedWorkspace {
+                output: &mut output,
+                scratch: &mut scratch,
+            },
+        )
+        .unwrap_err();
+        assert!(matches!(
+            err,
+            ExtendedLayoutError::Workspace(BatchError::InvalidAxis { index: 1, .. })
+        ));
+        assert_eq!(output, [77; 15]);
+        assert_eq!(scratch, before);
+        rows[1] = Track::Fixed(180);
+        let err = layout_extended(
+            &mut tree,
+            0,
+            bounds,
+            ExtendedTracks {
+                columns: &columns,
+                rows: &rows,
+            },
+            ExtendedWorkspace {
+                output: &mut output,
+                scratch: &mut scratch[..14],
+            },
+        )
+        .unwrap_err();
+        assert_eq!(
+            err,
+            ExtendedLayoutError::Workspace(BatchError::ScratchTooShort)
+        );
+        assert_eq!(output, [77; 15]);
+        assert_eq!(scratch, before);
+        assert_eq!(tree.rects, snapshot.rects);
+        assert_eq!(tree.sizes, snapshot.sizes);
+        assert_eq!(tree.marks, snapshot.marks);
     }
 }
