@@ -188,6 +188,10 @@ fn matched_gallery_native_and_external_copy() {
     let mut g = Gpu::new(WIDTH, HEIGHT).expect("GPU adapter and device required");
     let device = g.device().clone();
     let queue = g.queue().clone();
+    // Each copy target keeps the format of the surface it receives: Sumie's external
+    // target is BGRA and Vello's is RGBA, so a fixed format would refuse the copy.
+    let sumie_format = g.texture().format();
+    let vello_format = v.with_scene(|scene| scene.texture().format());
     eprintln!(
         "PERF02_ADAPTER={:?} targets=sumie:{sumie_format:?},vello:{vello_format:?} extent={WIDTH}x{HEIGHT} samples={samples} warm={WARM}",
         device.adapter_info()
@@ -199,10 +203,6 @@ fn matched_gallery_native_and_external_copy() {
     let mut v = vello_oracle::gpu::from_device(device.clone(), queue.clone(), WIDTH, HEIGHT)
         .expect("Vello oracle on the same device and queue");
     v.set_fonts(fusuma_fonts::FontSet::default());
-    // Each copy target keeps the format of the surface it receives: Sumie's external
-    // target is BGRA and Vello's is RGBA, so a fixed format would refuse the copy.
-    let sumie_format = g.texture().format();
-    let vello_format = v.with_scene(|scene| scene.texture().format());
     let sumie_shown = shown(&device, sumie_format);
     let vello_shown = shown(&device, vello_format);
     let mut cases = 0;
