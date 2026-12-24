@@ -1952,14 +1952,26 @@ fn place_wrapped_resolved<T: Nodes>(
             let placed = run.place(&kids.flow_child(slot.id, &kids.cell(slot.id), &line));
             (placed.main, placed.at)
         };
+        // A child over several explicit rows sits across all of them: its percentage height and
+        // its alignment both use the whole spanned area, not the row it starts in.
+        let cross_span = if cs.row_span > 1 && grid.count() > 0 && cur.tracked_grid_span() {
+            view.explicit_row_span(
+                cur.lines().saturating_sub(1),
+                u32::from(cs.row_span),
+                wrap.row_gap,
+            )
+            .unwrap_or(slot.line_h)
+        } else {
+            slot.line_h
+        };
         let fixed = match cs.height {
             Length::Fixed(f) => Some(f),
             height @ (Length::Percent(_) | Length::PercentBasisPoints(_))
-                if grid.count() > 0 && cs.row_span <= 1 =>
+                if grid.count() > 0 =>
             {
                 crate::wrap::grid_percent_height(
                     height,
-                    slot.line_h,
+                    cross_span,
                     cs.bounds(Axis::Column),
                     cs.padding[1].saturating_add(cs.padding[3]),
                 )
@@ -1979,18 +1991,18 @@ fn place_wrapped_resolved<T: Nodes>(
                 wrap.row_gap,
             );
         let (mut h, dy) = if span_auto {
-            in_line(CrossAlign::Start, fixed, size.h, slot.line_h, m2h)
+            in_line(CrossAlign::Start, fixed, size.h, cross_span, m2h)
         } else if grid.count() > 0 && cs.row_span <= 1 {
             crate::wrap::grid_block_with_auto(
                 align,
                 fixed,
                 size.h,
-                slot.line_h,
+                cross_span,
                 m2h,
                 (cs.auto_margin[1], cs.auto_margin[3]),
             )
         } else {
-            in_line(align, fixed, size.h, slot.line_h, m2h)
+            in_line(align, fixed, size.h, cross_span, m2h)
         };
         // A stretched child over several rows reaches down to the bottom of its last one: a copy of the walk goes on until
         // that row is known.
@@ -3074,6 +3086,57 @@ mod extended_tree_tests {
         assert_eq!(tree.rects[3], Rect::new(303, 0, 91, 40));
         // Child 12 is the first that fits beside the span, in row 1.
         assert_eq!(tree.rects[12], Rect::new(0, 48, 91, 180));
+    }
+
+    #[test]
+    fn a_row_span_uses_every_explicit_row_it_lies_over() {
+        let columns = [Track::Fixed(91); 12];
+        let rows = [Track::Fixed(40), Track::Fixed(180), Track::Fixed(64)];
+        let span = |tree: &mut Example| {
+            let mut output = [0; 15];
+            let mut scratch = [Scratch::default(); 15];
+            layout_extended(
+                tree,
+                0,
+                Rect::new(0, 0, 1202, 300),
+                ExtendedTracks {
+                    columns: &columns,
+                    rows: &rows,
+                },
+                ExtendedWorkspace {
+                    output: &mut output,
+                    scratch: &mut scratch,
+                },
+            )
+            .unwrap();
+        };
+
+        // Two rows of 40 and 180 with an 8 px gap: a span over both is 228 px tall.
+        let mut half = Example::new();
+        half.styles[2].row_span = 2;
+        half.styles[2].height = Length::Percent(50);
+        span(&mut half);
+        assert_eq!(half.rects[2].h, 114, "half of the spanned 228 px, not of row 0");
+
+        let mut centre = Example::new();
+        centre.styles[2].row_span = 2;
+        centre.styles[2].align_self = crate::SelfAlign::Center;
+        centre.styles[2].height = Length::Fixed(20);
+        span(&mut centre);
+        assert_eq!(centre.rects[2], Rect::new(202, 104, 91, 20));
+
+        let mut end = Example::new();
+        end.styles[2].row_span = 2;
+        end.styles[2].align_self = crate::SelfAlign::End;
+        end.styles[2].height = Length::Fixed(20);
+        span(&mut end);
+        assert_eq!(end.rects[2], Rect::new(202, 208, 91, 20));
+
+        // A single-row child still takes its percentage of the row it sits in.
+        let mut single = Example::new();
+        single.styles[2].height = Length::Percent(50);
+        span(&mut single);
+        assert_eq!(single.rects[2].h, 20);
     }
 
     #[test]
