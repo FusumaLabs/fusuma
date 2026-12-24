@@ -88,8 +88,13 @@ sizing of independently definite axis requests. This validates every supplied
 track list and the total output, scratch and extent capacities before changing
 buffers. `tsubo::tree::layout_extended` is the first tree consumer: an opt-in
 fixed-size root grid with borrowed column and row templates, column and row
-spans, and nested compact subtrees. It recomputes its subtree and rejects
-extended templates on descendants and non-start `align-content`. The toolkit
+spans, and nested compact subtrees. `tsubo::tree::layout_extended_many` takes
+the same templates for any number of named grids in one subtree, so a twelve-column
+grid can sit below the root: each entry names a node and its borrowed tracks, the
+sum of every entry's columns and rows has to fit the caller's output and scratch,
+and duplicate or missing entries are rejected before any geometry changes. It
+recomputes its subtree and rejects non-start `align-content`, dense placement and
+templates on nodes outside the subtree. The toolkit
 walk in `fusuma-ui` is still unchanged, so CSS-06 remains open; descendants
 whose definite size depends on layout cannot be supplied until their sizes are
 known. The standalone tests check failure atomicity; hosted feature, tree,
