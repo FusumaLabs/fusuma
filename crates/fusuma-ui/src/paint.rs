@@ -222,10 +222,39 @@ impl<const N: usize> Tree<N> {
         }
     }
 
+    /// Whether a layer that the paint pass draws over the tree is really there: an open
+    /// dialog, a shown toast or, in host mode, a surface the host fills. Registered but
+    /// closed layers take no room and cover nothing, so they must not send labels down
+    /// the clipped path.
+    #[cfg(feature = "alloc")]
+    fn covers_screen(&self) -> bool {
+        if self.overlays == 0 && !self.host_surfaces {
+            return false;
+        }
+        let Some(root) = self.root.map(usize::from) else {
+            return false;
+        };
+        let mut cur = Some(root);
+        while let Some(i) = cur {
+            cur = self.preorder_next(i, root);
+            let n = &self.nodes[i];
+            let over = match &n.kind {
+                Kind::Dialog { open, .. } => *open,
+                Kind::Toast { .. } => !n.hidden(),
+                Kind::Surface { .. } => self.host_surfaces && !n.hidden(),
+                _ => false,
+            };
+            if over && !self.in_hidden(i) {
+                return true;
+            }
+        }
+        false
+    }
+
     /// Prepare label extents using the renderer at its actual host placement, before taking damage.
     /// A candidate must fit all ancestor rectangles and not enter another branch's allocation.
-    /// A scroll ancestor, hosted surface, overlays and fade passes keep their clipped path. A
-    /// disjoint scroll sibling does not affect a label outside that viewport.
+    /// A scroll ancestor, hosted surface, open dialog or shown toast and fade passes keep their
+    /// clipped path. A disjoint scroll sibling does not affect a label outside that viewport.
     #[cfg(feature = "alloc")]
     pub(crate) fn prepare_label_ink<R: Renderer>(
         &mut self,
@@ -239,11 +268,7 @@ impl<const N: usize> Tree<N> {
         }
         let mut candidates = core::mem::take(&mut self.label_ink_candidate);
         candidates.clear();
-        if let Some(root) = self
-            .root
-            .map(usize::from)
-            .filter(|_| self.overlays == 0 && !self.host_surfaces)
-        {
+        if let Some(root) = self.root.map(usize::from).filter(|_| !self.covers_screen()) {
             let mut cur = Some(root);
             while let Some(i) = cur {
                 cur = self.preorder_next(i, root);

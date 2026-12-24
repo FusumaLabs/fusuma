@@ -24,7 +24,7 @@ fn showcase(design: u8, dark: bool, page: &str) -> Showcase {
     scene
 }
 
-fn shown(device: &wgpu::Device) -> wgpu::Texture {
+fn shown(device: &wgpu::Device, format: wgpu::TextureFormat) -> wgpu::Texture {
     device.create_texture(&wgpu::TextureDescriptor {
         label: Some("matched gallery presentation copy"),
         size: wgpu::Extent3d {
@@ -35,7 +35,7 @@ fn shown(device: &wgpu::Device) -> wgpu::Texture {
         mip_level_count: 1,
         sample_count: 1,
         dimension: wgpu::TextureDimension::D2,
-        format: wgpu::TextureFormat::Rgba8Unorm,
+        format,
         usage: wgpu::TextureUsages::COPY_DST | wgpu::TextureUsages::COPY_SRC,
         view_formats: &[],
     })
@@ -82,8 +82,15 @@ fn pixels(
     let mut encoder = device.create_command_encoder(&wgpu::CommandEncoderDescriptor {
         label: Some("matched gallery readback"),
     });
-    for (i, texture) in textures.into_iter().enumerate() {
-        assert_eq!(texture.format(), wgpu::TextureFormat::Rgba8Unorm);
+    for (i, texture) in textures.iter().enumerate() {
+        assert!(
+            matches!(
+                texture.format(),
+                wgpu::TextureFormat::Rgba8Unorm | wgpu::TextureFormat::Bgra8Unorm
+            ),
+            "unexpected presentation format {:?}",
+            texture.format()
+        );
         assert_eq!((texture.width(), texture.height()), (WIDTH, HEIGHT));
         encoder.copy_texture_to_buffer(
             texture.as_image_copy(),
@@ -119,6 +126,7 @@ fn pixels(
     let result = mapped
         .chunks_exact(bytes as usize)
         .map(|image| {
+            // Both readbacks describe the same colors; compare them as RGBA in every case.
             image
                 .chunks_exact(stride as usize)
                 .flat_map(|row| row[..WIDTH as usize * 4].iter().copied())
@@ -181,7 +189,7 @@ fn matched_gallery_native_and_external_copy() {
     let device = g.device().clone();
     let queue = g.queue().clone();
     eprintln!(
-        "PERF02_ADAPTER={:?} target=Rgba8Unorm extent={WIDTH}x{HEIGHT} samples={samples} warm={WARM}",
+        "PERF02_ADAPTER={:?} targets=sumie:{sumie_format:?},vello:{vello_format:?} extent={WIDTH}x{HEIGHT} samples={samples} warm={WARM}",
         device.adapter_info()
     );
     eprintln!(
@@ -191,8 +199,12 @@ fn matched_gallery_native_and_external_copy() {
     let mut v = vello_oracle::gpu::from_device(device.clone(), queue.clone(), WIDTH, HEIGHT)
         .expect("Vello oracle on the same device and queue");
     v.set_fonts(fusuma_fonts::FontSet::default());
-    let sumie_shown = shown(&device);
-    let vello_shown = shown(&device);
+    // Each copy target keeps the format of the surface it receives: Sumie's external
+    // target is BGRA and Vello's is RGBA, so a fixed format would refuse the copy.
+    let sumie_format = g.texture().format();
+    let vello_format = v.with_scene(|scene| scene.texture().format());
+    let sumie_shown = shown(&device, sumie_format);
+    let vello_shown = shown(&device, vello_format);
     let mut cases = 0;
     for design in [0u8, 1] {
         for dark in [true, false] {

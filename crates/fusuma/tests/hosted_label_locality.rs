@@ -64,6 +64,46 @@ fn sibling_scene(scroll: bool) -> (Tree<8>, NodeId) {
 }
 
 #[test]
+fn registered_but_inactive_layers_cannot_clip_title_ink() {
+    let theme = Theme::FUSUMA.scaled(150);
+    let (mut plain, label) = sibling_scene(false);
+    let mut left = surface();
+    let mut right = surface();
+    plain.update(&left, &theme, SCREEN);
+    let title = plain.rect(label).unwrap();
+    plain.paint_frame(&mut left, &theme, SCREEN).unwrap();
+
+    // A closed dialog, a hidden toast and host mode without a surface each sit over
+    // nothing, so they must leave a label's ink alone.
+    for case in [0, 1, 2] {
+        let mut tree = plain.clone();
+        let root = tree.root().unwrap();
+        match case {
+            0 => {
+                tree.dialog(Some(root), Style::new()).unwrap();
+            }
+            1 => {
+                tree.toast(Some(root)).unwrap();
+            }
+            _ => {
+                tree.surface(Some(root), 1, Style::new()).unwrap();
+                tree.set_host_surfaces(true);
+            }
+        }
+        let mut right = surface();
+        tree.invalidate();
+        tree.update(&right, &theme, SCREEN);
+        assert_eq!(
+            tree.rect(label).unwrap(),
+            title,
+            "case {case} moved the title"
+        );
+        tree.paint_frame(&mut right, &theme, SCREEN).unwrap();
+        assert_pixels(&left, &right, "inactive layer");
+    }
+}
+
+#[test]
 fn unrelated_scroll_sibling_cannot_clip_title_ink() {
     let theme = Theme::FUSUMA.scaled(150);
     let (mut regular, regular_label) = sibling_scene(false);
