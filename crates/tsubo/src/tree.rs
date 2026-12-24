@@ -999,10 +999,8 @@ pub fn layout<T: Nodes>(tree: &mut T, root: T::Id, bounds: Rect) {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum ExtendedLayoutError {
     /// This initial API requires a fixed-width and fixed-height root grid whose
-    /// column count matches the template, without dense or distributed rows.
+    /// column count matches the template, without dense rows.
     UnsupportedRoot,
-    /// Row-spanning items are not yet supported by this tree integration.
-    RowSpan,
     /// Axis validation or caller-owned workspace capacity failed.
     Workspace(BatchError),
 }
@@ -1035,8 +1033,8 @@ struct ResolvedRoot<'a> {
 ///
 /// This first tree integration accepts one root grid with fixed width and
 /// height, a nonempty explicit row template, source-order placement, and
-/// start-aligned rows. Column spans and nested compact layouts are supported;
-/// row spans and extended templates on descendants are rejected/not supported.
+/// start-aligned rows. Column and row spans and nested compact layouts are
+/// supported; extended templates on descendants are not.
 /// It recomputes the whole subtree on each call (including text settling), so
 /// template changes need no extra dirty marking. Compact [`layout`] is unchanged.
 ///
@@ -1069,13 +1067,6 @@ pub fn layout_extended<T: Nodes>(
         || st.align_content != Justify::Start
     {
         return Err(ExtendedLayoutError::UnsupportedRoot);
-    }
-    let mut child = tree.first_child(root);
-    while let Some(id) = child {
-        if tree.style(id).pin == Pin::Flow && tree.style(id).row_span > 1 {
-            return Err(ExtendedLayoutError::RowSpan);
-        }
-        child = tree.next_sibling(id);
     }
     let [l, t, r, b] = st.padding;
     let size = st.clamp(Size::new(
@@ -3056,6 +3047,36 @@ mod extended_tree_tests {
     }
 
     #[test]
+    fn extended_rows_size_a_stretched_row_span_to_its_explicit_tracks() {
+        let mut tree = Example::new();
+        let columns = [Track::Fixed(91); 12];
+        let rows = [Track::Fixed(40), Track::Fixed(180), Track::Fixed(64)];
+        let mut output = [0; 15];
+        let mut scratch = [Scratch::default(); 15];
+        tree.styles[2].row_span = 2;
+        tree.styles[2].align = CrossAlign::Stretch;
+        layout_extended(
+            &mut tree,
+            0,
+            Rect::new(0, 0, 1202, 300),
+            ExtendedTracks {
+                columns: &columns,
+                rows: &rows,
+            },
+            ExtendedWorkspace {
+                output: &mut output,
+                scratch: &mut scratch,
+            },
+        )
+        .unwrap();
+        // The third column of row 0 reaches down through the 180 px second row.
+        assert_eq!(tree.rects[2], Rect::new(202, 0, 91, 228));
+        assert_eq!(tree.rects[3], Rect::new(303, 0, 91, 40));
+        // Child 12 is the first that fits beside the span, in row 1.
+        assert_eq!(tree.rects[12], Rect::new(0, 48, 91, 180));
+    }
+
+    #[test]
     fn fractional_tracks_use_the_fixed_roots_inner_size() {
         let mut tree = Example::new();
         tree.styles[0].padding = [10, 5, 10, 5];
@@ -3122,26 +3143,6 @@ mod extended_tree_tests {
         assert_eq!(tree.sizes, snapshot.sizes);
         assert_eq!(tree.rects, snapshot.rects);
         assert_eq!(tree.marks, snapshot.marks);
-        tree.styles[1].row_span = 2;
-        let error = layout_extended(
-            &mut tree,
-            0,
-            Rect::new(0, 0, 1202, 300),
-            ExtendedTracks {
-                columns: &columns,
-                rows: &rows,
-            },
-            ExtendedWorkspace {
-                output: &mut output,
-                scratch: &mut scratch,
-            },
-        )
-        .unwrap_err();
-        assert_eq!(error, ExtendedLayoutError::RowSpan);
-        assert_eq!(tree.sizes, snapshot.sizes);
-        assert_eq!(tree.rects, snapshot.rects);
-        assert_eq!(tree.marks, snapshot.marks);
-        assert_eq!(output, [77; 14]);
     }
 
     #[test]
