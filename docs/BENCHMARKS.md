@@ -1,6 +1,6 @@
 # Fusuma performance: rendering and layout
 
-Across seven runs on an Apple M4 Pro, **Sumie completed the CPU gallery sweep in 43–45 ms versus Vello’s 72–77 ms**. **Tsubo resized a 600-box wrapping row in 17–18 µs versus Taffy’s 47–49 µs**. GPU throughput varied more: Sumie delivered 1.71–1.77× Vello’s queued throughput in the first session and 2.56–2.81× in the repeat, with no change to the code.
+Across seven runs on an Apple M4 Pro, **Sumie completed the CPU gallery sweep in 43–45 ms versus Vello’s 72–77 ms**. **Tsubo resized a 600-box wrapping row in 17–18 µs versus Taffy’s 47–49 µs**. GPU throughput varied more: Sumie delivered 1.71–1.77× Vello’s queued throughput in the first session and 2.56–2.81× in the repeat, with no change to the code. Those GPU figures were measured before both engines drew the same styled text; with matched styled text the queued comparison is about 1.6× (see [matched styled text](#sumie-vs-vello-040)).
 
 The tables show run 1 of the four-run repeat and the range of paired speedups across both sessions (three runs, then four). Lower time is better. Speedup is the other engine’s time divided by Fusuma’s time in the same run. These are UI workloads, not a ranking of every renderer or CSS layout engine.
 
@@ -17,6 +17,8 @@ The gallery benchmark redraws 126 page and theme combinations at 1024 × 600, co
 **Why Sumie fits UI rendering.** Buttons, icons and text often reuse the same shapes in different positions or colors. Sumie can reuse a path’s pixel coverage rather than rasterizing it again. Its GPU atlas keeps glyphs and pictures available across frames. On the CPU, the rasterizer can replay a row of coverage when the same vertical edges continue down a panel. These optimizations fit repeated UI geometry. The benchmark measures their combined result, not the contribution of each one.
 
 **What the GPU numbers mean.** Waiting after every frame measures how quickly a draw finishes. Queuing 20 frames lets CPU and GPU work overlap, which measures sustained throughput, not input latency. In this integration Vello also copies the result for presentation, while Sumie draws directly to its target. Neither timing includes pixel readback. The comparison captures that integration advantage; it does not isolate GPU rasterization speed.
+
+**Matched styled text.** The queued-GPU range above was measured while the Vello oracle still drew unstyled text, so the two engines were not doing equal work. An external recheck at `2768197f` forwarded the same typography to both and measured 25.3 ms against 41.1 ms (1.60×), and the CPU gallery 45.1 ms against 71.3 ms (1.58×). Matched present totals are still missing: the harness refused the copy because Sumie's external target is BGRA and the copy target was RGBA. That is fixed, and the numbers need a run on an exclusive GPU.
 
 **CPU timing correction.** The original benchmark stopped before Vello finished rasterizing. Both engines now read a pixel inside the timer to force completion. Sumie won 123–125 of 126 pages per run at printed precision. Cyberdeck’s light List was the most consistent exception: six Vello wins and one tie.
 

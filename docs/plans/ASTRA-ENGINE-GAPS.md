@@ -163,6 +163,28 @@ browser, and performance gates remain required.
    replacing anything with GPU execution. General vector scenes and multilingual cache
    pressure need their own matched cases; no feature-wide victory follows from UI gallery.
 
+### Independent audit findings
+
+QUALITY-02 is fixed: labels keep their overhang when a dialog is closed, a toast is still
+in its hidden phase, or host mode is on with no surface, since `prepare_label_ink` now asks
+what the paint pass really draws instead of counting registered layers.
+
+PERF-02 is unblocked but unmeasured: the matched harness copied into a fixed RGBA target
+while Sumie's external target is BGRA, so the copy was refused. Each copy target now keeps
+its own engine's format and both readbacks normalize to RGBA. No matched present total exists until an exclusive GPU run.
+
+LAY-07 remains open. Two of 160 generated two-child cases in the external corpus kept their
+children right but clamped the grid box to the parent (257 and 203 px against 200) where
+Chromium overflowed it; Taffy over-widened on 81 of the same 160. That corpus is not in the
+repository, so the two inputs cannot be replayed from our manifest: keep the finding open
+and re-derive the fixtures from an external capture before changing intrinsic minimum
+handling.
+
+PERF-08 remains open. With patterns on, Cyberdeck List costs Sumie 284 µs more than
+without them and Vello 95 µs, so Sumie loses at both p50 and p99; without patterns Sumie
+is faster. Profile hatch and dot emission as their own workload before changing either
+engine's raster path.
+
 ### Promotion gates for each claimed workload
 
 Keep a named loss open until **the actual workload** passes image/geometry and functional
