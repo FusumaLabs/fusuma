@@ -68,7 +68,6 @@ fn registered_but_inactive_layers_cannot_clip_title_ink() {
     let theme = Theme::FUSUMA.scaled(150);
     let (mut plain, label) = sibling_scene(false);
     let mut left = surface();
-    let mut right = surface();
     plain.update(&left, &theme, SCREEN);
     let title = plain.rect(label).unwrap();
     plain.paint_frame(&mut left, &theme, SCREEN).unwrap();
