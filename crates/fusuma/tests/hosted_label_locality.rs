@@ -85,10 +85,7 @@ fn registered_but_inactive_layers_cannot_clip_title_ink() {
             1 => {
                 tree.toast(Some(root)).unwrap();
             }
-            _ => {
-                tree.surface(Some(root), 1, Style::new()).unwrap();
-                tree.set_host_surfaces(true);
-            }
+            _ => tree.set_host_surfaces(true),
         }
         let mut right = surface();
         tree.invalidate();

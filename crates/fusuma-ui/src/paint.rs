@@ -4,6 +4,7 @@ use fusuma_anim::{Easing, Fx};
 use fusuma_render::{Color, Point, Rect, Renderer, Size};
 
 use crate::theme::{ButtonState, ButtonStyle, Theme};
+use crate::toast::Phase;
 use crate::tree::{Flags, Kind, Tree};
 
 fn contains(outer: &Rect, inner: &Rect) -> bool {
@@ -240,7 +241,7 @@ impl<const N: usize> Tree<N> {
             let n = &self.nodes[i];
             let over = match &n.kind {
                 Kind::Dialog { open, .. } => *open,
-                Kind::Toast { .. } => !n.hidden(),
+                Kind::Toast { phase, .. } => !matches!(phase, Phase::Hidden),
                 Kind::Surface { .. } => self.host_surfaces && !n.hidden(),
                 _ => false,
             };
