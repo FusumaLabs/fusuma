@@ -541,6 +541,7 @@ impl Cols {
 pub struct GridView<'a> {
     cols: &'a Cols,
     widths: TrackGeometry<'a>,
+    rows: &'a [u32],
 }
 
 /// The supplied track widths cannot represent the grid.
@@ -559,6 +560,7 @@ impl<'a> GridView<'a> {
         Self {
             cols,
             widths: cols.geometry(),
+            rows: &[],
         }
     }
 
@@ -575,7 +577,37 @@ impl<'a> GridView<'a> {
         Ok(Self {
             cols,
             widths: TrackGeometry::Borrowed(widths),
+            rows: &[],
         })
+    }
+
+    /// Use independently resolved heights for the explicit rows. Later rows
+    /// are implicit and use their content height, not the compact row policy.
+    /// An empty slice leaves the compact row policy intact.
+    #[must_use]
+    pub fn with_rows(mut self, heights: &'a [u32]) -> Self {
+        if self.cols.n != 0 {
+            self.rows = heights;
+        }
+        self
+    }
+
+    /// Combined height of a span wholly inside the explicit row template.
+    /// The caller can use the implicit-row path when the span crosses its end.
+    #[must_use]
+    pub fn explicit_row_span(self, first: u32, count: u32, gap: u32) -> Option<u32> {
+        let first = usize::try_from(first).ok()?;
+        let end = first.checked_add(usize::try_from(count).ok()?)?;
+        let rows = self.rows.get(first..end)?;
+        if rows.is_empty() {
+            return None;
+        }
+        Some(
+            rows.iter()
+                .fold(gap.saturating_mul(count - 1), |sum, &row| {
+                    sum.saturating_add(row)
+                }),
+        )
     }
 }
 
@@ -1430,6 +1462,9 @@ impl Wrap {
                 at(k + 1) - at(k)
             };
             cur.line_h = match (grid.head, grid.row_h, grid.share) {
+                _ if !view.rows.is_empty() => {
+                    view.rows.get(cur.row as usize).copied().unwrap_or(height)
+                }
                 (Some(h), ..) if cur.row == 0 => h,
                 (_, Some(h), _) => h,
                 // Equal rows: the cumulative share, so they add up to the room exactly.
@@ -1606,7 +1641,19 @@ impl Wrap {
         if view.cols.count() == 0 || !cur.started {
             return size;
         }
-        Size::new(view.widths.span(0, view.cols.count(), self.gap), size.h)
+        Size::new(
+            view.widths.span(0, view.cols.count(), self.gap),
+            self.grid_height(view, size.h),
+        )
+    }
+
+    fn grid_height(&self, view: GridView<'_>, used: u32) -> u32 {
+        let explicit = view
+            .rows
+            .iter()
+            .fold(0u32, |sum, &row| sum.saturating_add(row));
+        let gaps = u32::try_from(view.rows.len().saturating_sub(1)).unwrap_or(u32::MAX);
+        used.max(explicit.saturating_add(self.row_gap.saturating_mul(gaps)))
     }
 
     /// How far down each line of a wrapping flow is moved by `how` (its `align-content`): the room it has left under the lines
@@ -1636,8 +1683,10 @@ impl Wrap {
         self.lines_in(kids, width, view, &mut cur);
         LineShifts {
             how,
-            free: height.saturating_sub(cur.size().h),
-            lines: cur.row,
+            free: height.saturating_sub(self.grid_height(view, cur.size().h)),
+            lines: cur
+                .row
+                .max(u32::try_from(view.rows.len()).unwrap_or(u32::MAX)),
         }
     }
 }
@@ -2145,6 +2194,33 @@ mod tests {
         let partial = Kids(&cells[..2]);
         assert_eq!(wrap.size_in(&partial, 100, view), Size::new(100, 10));
         assert_eq!(wrap.size_in(&Kids(&[]), 100, view), Size::new(0, 0));
+    }
+
+    #[test]
+    fn borrowed_grid_measures_and_places_independent_explicit_rows() {
+        let cells = [cell(10, 12); 4];
+        let kids = Kids(&cells);
+        let wrap = Wrap::grid(1, 8);
+        let grid = wrap.cols(&kids, 100, false, None);
+        let view = GridView::borrowed(&grid, &[100])
+            .unwrap()
+            .with_rows(&[40, 180, 64]);
+        assert_eq!(view.explicit_row_span(0, 3, 8), Some(300));
+        assert_eq!(view.explicit_row_span(1, 2, 8), Some(252));
+        assert_eq!(view.explicit_row_span(2, 2, 8), None);
+        assert_eq!(
+            wrap.size_in(&Kids(&cells[..1]), 100, view),
+            Size::new(100, 300)
+        );
+        assert_eq!(wrap.size_in(&kids, 100, view), Size::new(100, 320));
+        let shifts = wrap.shifts_in(&Kids(&cells[..1]), (100, 350), view, Justify::End);
+        assert_eq!((shifts.free, shifts.lines), (50, 3));
+        let mut cur = Cursor::new();
+        for (y, line_h) in [(0, 40), (48, 180), (236, 64), (308, 12)] {
+            let slot = wrap.next_in(&kids, 100, view, &mut cur).unwrap();
+            assert_eq!((slot.y, slot.line_h), (y, line_h));
+        }
+        assert!(wrap.next_in(&kids, 100, view, &mut cur).is_none());
     }
 
     #[test]
