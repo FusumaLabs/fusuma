@@ -54,7 +54,7 @@ fn generic_and_toolkit_agree_for_both_wrap_axes() {
         #[cfg(feature = "box-model")]
         (true, true, true),
     ] {
-        let (w, h) = if column { (100, 50) } else { (50, 100) };
+        let (w, h): (u16, u16) = if column { (100, 50) } else { (50, 100) };
         let (a, b) = if column {
             ((10, 30), (20, 40))
         } else {
@@ -66,7 +66,7 @@ fn generic_and_toolkit_agree_for_both_wrap_axes() {
                 .height(Length::Fixed(h))
         };
         let mut tree = Tree::<8>::new();
-        let root_style = style(w, h).gap(7);
+        let root_style = style(u32::from(w), u32::from(h)).gap(7);
         #[cfg(feature = "box-model")]
         let root_style = if capped {
             root_style.height(Length::Content).max_size(w, h)
@@ -76,12 +76,13 @@ fn generic_and_toolkit_agree_for_both_wrap_axes() {
         let flow = if column {
             tree.column_flow(None, root_style)
         } else {
-            tree.flow(None, style(w, h).gap(7))
+            tree.flow(None, root_style)
         }
         .unwrap();
         let first = tree.spacer(Some(flow), style(a.0, a.1)).unwrap();
         let second = tree.spacer(Some(flow), style(b.0, b.1)).unwrap();
         tree.set_wrap_reverse(flow, reverse);
+        let (w, h) = (u32::from(w), u32::from(h));
         let bounds = Rect::new(3, 5, w, h);
         tree.update(&MeasureOnly, &Theme::default(), bounds);
         let mut generic = Three {
