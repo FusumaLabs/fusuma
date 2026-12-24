@@ -1624,6 +1624,20 @@ impl Wrap {
         Some(out)
     }
 
+    /// The compact grid's minimum track width, including gaps, before flexible
+    /// tracks receive space. Returns zero for a flow or an empty grid.
+    ///
+    /// Auto tracks keep their measured contributions while flexible tracks can
+    /// shrink to zero. This uses the same placement and compact-track limits as
+    /// `cols`; it is not an extended-template or complete CSS min-content solver.
+    pub fn minimum_grid_width<K: Cells>(&self, kids: &K) -> u32 {
+        if self.cols == 0 || kids.first().is_none() {
+            return 0;
+        }
+        let cols = self.cols(kids, 0, false, None);
+        cols.span(0, cols.count(), self.gap)
+    }
+
     /// The size of the flow or grid wrapped at `avail`: the widest line and the height of all lines. A grid is as wide as all
     /// its columns with the gaps between them, also the ones nothing is in when something is in another (as in CSS): else, placed at that width, its
     /// columns would be narrower than the ones it was measured with.

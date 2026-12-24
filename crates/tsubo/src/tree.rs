@@ -2119,6 +2119,23 @@ fn child_of<T: Nodes>(tree: &T, id: T::Id, parent: &Style, line: &Line) -> Optio
         Axis::Column => (pt.saturating_add(pb), pl.saturating_add(pr)),
     };
     let (cross_lo, cross_hi) = st.bounds(across(axis));
+    // A compact grid's fixed and auto track minimum can exceed its parent's
+    // cross room. Flexible tracks do not impose their max-content widths.
+    let grid_min = if axis == Axis::Column && st.cols > 0 && st.width == Length::Content {
+        let batch = Batch::new();
+        let kids = Kids {
+            tree,
+            parent: id,
+            dense: packed(tree, id, &st),
+            batch: &batch,
+        };
+        st.wrapping(kids.dense)
+            .minimum_grid_width(&kids)
+            .saturating_add(pad_across)
+    } else {
+        0
+    };
+    let cross_lo = cross_lo.max(grid_min.min(cross_hi));
     let lo = lo.max(pad.min(hi));
     Some(Child {
         item: Item {
@@ -3263,5 +3280,122 @@ mod extended_tree_tests {
         assert_eq!(tree.rects, snapshot.rects);
         assert_eq!(tree.sizes, snapshot.sizes);
         assert_eq!(tree.marks, snapshot.marks);
+    }
+
+    // Chromium 154 stress corpus: a content-sized grid in a 200px flex column.
+    struct IntrinsicGrid {
+        styles: [Style; 4],
+        sizes: [Size; 4],
+        rects: [Rect; 4],
+    }
+    impl Nodes for IntrinsicGrid {
+        type Id = usize;
+        fn style(&self, id: usize) -> Style {
+            self.styles[id]
+        }
+        fn parent(&self, id: usize) -> Option<usize> {
+            match id {
+                1 => Some(0),
+                2 | 3 => Some(1),
+                _ => None,
+            }
+        }
+        fn first_child(&self, id: usize) -> Option<usize> {
+            match id {
+                0 => Some(1),
+                1 => Some(2),
+                _ => None,
+            }
+        }
+        fn next_sibling(&self, id: usize) -> Option<usize> {
+            (id == 2).then_some(3)
+        }
+        fn measured(&self, id: usize) -> Size {
+            self.sizes[id]
+        }
+        fn set_measured(&mut self, id: usize, size: Size) {
+            self.sizes[id] = size;
+        }
+        fn rect(&self, id: usize) -> Rect {
+            self.rects[id]
+        }
+        fn set_rect(&mut self, id: usize, rect: Rect) {
+            self.rects[id] = rect;
+        }
+    }
+    fn intrinsic_grid(
+        fixed: u16,
+        weights: [u16; 2],
+        children: [(u32, u8, u32, u32); 2],
+    ) -> [Rect; 4] {
+        use crate::{Axis, Track};
+        let mut tracks = [Track::EQUAL; 8];
+        tracks[..3].copy_from_slice(&[Track::fixed(fixed), Track::fill(weights[0]), Track::AUTO]);
+        let child = |(width, span, left, right)| Style {
+            width: Length::Fixed(width),
+            height: Length::Fixed(10),
+            span,
+            margin: [left, 0, right, 0],
+            ..Style::DEFAULT
+        };
+        let mut tree = IntrinsicGrid {
+            styles: [
+                Style {
+                    axis: Axis::Column,
+                    width: Length::Fixed(200),
+                    height: Length::Fixed(100),
+                    align: CrossAlign::Start,
+                    ..Style::DEFAULT
+                },
+                Style {
+                    cols: 3,
+                    wrap: true,
+                    tracks,
+                    gap: 9,
+                    ..Style::DEFAULT
+                },
+                child(children[0]),
+                child(children[1]),
+            ],
+            sizes: [Size::new(0, 0); 4],
+            rects: [Rect::new(0, 0, 0, 0); 4],
+        };
+        super::layout(&mut tree, 0, Rect::new(0, 0, 200, 100));
+        tree.rects
+    }
+
+    #[test]
+    fn intrinsic_grid_auto_track_minimum_overflows_flex_cross_room() {
+        assert_eq!(
+            intrinsic_grid(25, [4, 3], [(227, 2, 7, 4), (213, 1, 0, 1)]),
+            [
+                Rect::new(0, 0, 200, 100),
+                Rect::new(0, 0, 257, 10),
+                Rect::new(7, 0, 227, 10),
+                Rect::new(43, 0, 213, 10),
+            ]
+        );
+        assert_eq!(
+            intrinsic_grid(45, [4, 4], [(40, 2, 9, 2), (133, 1, 4, 3)]),
+            [
+                Rect::new(0, 0, 200, 100),
+                Rect::new(0, 0, 203, 10),
+                Rect::new(9, 0, 40, 10),
+                Rect::new(67, 0, 133, 10),
+            ]
+        );
+    }
+
+    #[test]
+    fn intrinsic_grid_flexible_spans_still_shrink_to_cross_room() {
+        assert_eq!(
+            intrinsic_grid(11, [4, 4], [(218, 3, 3, 4), (93, 2, 8, 5)]),
+            [
+                Rect::new(0, 0, 200, 100),
+                Rect::new(0, 0, 200, 29),
+                Rect::new(3, 0, 218, 10),
+                Rect::new(8, 19, 93, 10),
+            ]
+        );
     }
 }
