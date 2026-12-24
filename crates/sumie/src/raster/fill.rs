@@ -1679,6 +1679,17 @@ pub(crate) fn rasterize_in(
     rows: &mut Rows,
     outline: &Outline,
     rule: Rule,
+    bounds: (i64, i64, i64, i64),
+    emit: impl FnMut(i64, i64, Run<'_>),
+) -> Result<(), TooComplex> {
+    rasterize_rows::<true>(rows, outline, rule, bounds, emit)
+}
+
+/// The uncached instantiation is retained for differential tests.
+fn rasterize_rows<const CACHE: bool>(
+    rows: &mut Rows,
+    outline: &Outline,
+    rule: Rule,
     (cx0, cy0, cx1, cy1): (i64, i64, i64, i64),
     mut emit: impl FnMut(i64, i64, Run<'_>),
 ) -> Result<(), TooComplex> {
@@ -1714,6 +1725,13 @@ pub(crate) fn rasterize_in(
         len: 0,
     };
     let mut out = [0u8; CHUNK];
+    // Cache the exact clipped endpoints already computed for the row bounds.
+    // Desktop alloc builds can afford this small scratch; leave the chip stack unchanged.
+    #[cfg(all(
+        feature = "alloc",
+        not(any(target_arch = "xtensa", target_arch = "riscv32", target_arch = "arm"))
+    ))]
+    let mut pieces = [((0i64, 0i64), (0i64, 0i64)); 32];
     // The runs of the last row whose edges were all upright and crossed it whole: the next such row with the same
     // edges has the same runs, sent again without the cells (the sides of a box, a ring, a panel).
     let mut kept = Kept::new();
@@ -1767,8 +1785,25 @@ pub(crate) fn rasterize_in(
         }
         // The columns the row's edges reach.
         let (mut lo, mut hi) = (i64::MAX, i64::MIN);
-        for &(i, slope) in active.as_slice() {
-            let ((xa, _), (xb, _)) = piece(&list[i as usize], slope, top, bottom);
+        #[cfg(all(
+            feature = "alloc",
+            not(any(target_arch = "xtensa", target_arch = "riscv32", target_arch = "arm"))
+        ))]
+        let cache = CACHE && active.len() <= pieces.len();
+        for (index, &(i, slope)) in active.as_slice().iter().enumerate() {
+            let endpoints @ ((xa, _), (xb, _)) = piece(&list[i as usize], slope, top, bottom);
+            #[cfg(all(
+                feature = "alloc",
+                not(any(target_arch = "xtensa", target_arch = "riscv32", target_arch = "arm"))
+            ))]
+            if cache {
+                pieces[index] = endpoints;
+            }
+            #[cfg(not(all(
+                feature = "alloc",
+                not(any(target_arch = "xtensa", target_arch = "riscv32", target_arch = "arm"))
+            )))]
+            let _ = (index, endpoints);
             lo = lo.min(xa.min(xb));
             hi = hi.max(xa.max(xb));
         }
@@ -1780,6 +1815,24 @@ pub(crate) fn rasterize_in(
         while c0 < row1 {
             let len = (row1 - c0).min(CHUNK as i64) as usize;
             cells.begin(c0, len);
+            #[cfg(all(
+                feature = "alloc",
+                not(any(target_arch = "xtensa", target_arch = "riscv32", target_arch = "arm"))
+            ))]
+            if cache {
+                for (&(_, slope), &(p, q)) in active.as_slice().iter().zip(&pieces) {
+                    cells.line(p, q, slope);
+                }
+            } else {
+                for &(i, slope) in active.as_slice() {
+                    let (p, q) = piece(&list[i as usize], slope, top, bottom);
+                    cells.line(p, q, slope);
+                }
+            }
+            #[cfg(not(all(
+                feature = "alloc",
+                not(any(target_arch = "xtensa", target_arch = "riscv32", target_arch = "arm"))
+            )))]
             for &(i, slope) in active.as_slice() {
                 let (p, q) = piece(&list[i as usize], slope, top, bottom);
                 cells.line(p, q, slope);
@@ -2101,6 +2154,70 @@ mod area_tests {
                 draw(&compound, bounds, &mut strips);
             }
             assert_eq!(strips, joined, "vertical={vertical}");
+        }
+    }
+
+    #[cfg(all(
+        feature = "alloc",
+        not(any(target_arch = "xtensa", target_arch = "riscv32", target_arch = "arm"))
+    ))]
+    #[test]
+    fn cached_row_endpoints_emit_the_same_runs_as_recomputed_endpoints() {
+        use alloc::vec::Vec;
+
+        fn runs<const CACHE: bool>(
+            outline: &Outline,
+            rule: Rule,
+            bounds: (i64, i64, i64, i64),
+        ) -> Vec<(i64, i64, bool, Vec<u8>)> {
+            let mut out = Vec::new();
+            rasterize_rows::<CACHE>(
+                &mut Rows::new(),
+                outline,
+                rule,
+                bounds,
+                |y, x, run| match run {
+                    Run::Solid(n) => out.push((y, x, true, alloc::vec![255; n])),
+                    Run::Edge(a) => out.push((y, x, false, a.to_vec())),
+                },
+            )
+            .unwrap();
+            out
+        }
+
+        // The small cases exercise the endpoint cache, the 40-line case its overflow
+        // fallback. The wide clip crosses CHUNK boundaries; the narrow one cuts edges.
+        for lines in [1, 8, 40] {
+            let mut path = Vec::new();
+            for k in 0..lines {
+                let x = k * 12 - 30;
+                path.push(PathCmd::MoveTo(Point::new(x, -10)));
+                let dx = match k % 4 {
+                    0 => 70,
+                    1 => 0,
+                    2 => 3,
+                    _ => 140,
+                };
+                path.push(PathCmd::LineTo(Point::new(x - dx, 60)));
+            }
+            let outline = Outline::stroke(&path, 1, (0, 0)).unwrap();
+            let active = outline
+                .segs()
+                .iter()
+                .filter(|e| {
+                    i64::from(e.ay.min(e.by)) < 21 * SUB && i64::from(e.ay.max(e.by)) > 20 * SUB
+                })
+                .count();
+            assert_eq!(active > 32, lines == 40, "lines={lines} active={active}");
+            for rule in [Rule::EvenOdd, Rule::NonZero] {
+                for bounds in [(-100, -15, 500, 70), (-25, 5, 37, 37)] {
+                    assert_eq!(
+                        runs::<true>(&outline, rule, bounds),
+                        runs::<false>(&outline, rule, bounds),
+                        "lines={lines} rule={rule:?} bounds={bounds:?}"
+                    );
+                }
+            }
         }
     }
 
