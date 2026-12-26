@@ -45,6 +45,15 @@ def main [--skip-fmt, --skip-test, --skip-nu] {
     $ok = (run_step "cargo clippy --lib --no-default-features -- -D warnings" {
         cargo clippy --lib --no-default-features --workspace --exclude vello-oracle -- -D warnings
     }) and $ok
+    # Isolate layout packages from workspace feature unification, including test targets.
+    $ok = (run_step "tsubo and toolkit: default layout targets" {
+        cargo clippy --locked -p tsubo -p fusuma-ui --all-targets -- -D warnings
+    }) and $ok
+    for f in ["box-model" "alloc" "box-model,alloc"] {
+        $ok = (run_step $"toolkit layout targets with ($f)" {
+            cargo clippy --locked -p fusuma-ui --all-targets --no-default-features --features $f -- -D warnings
+        }) and $ok
+    }
     # One step each: `complete` takes one external command, not a loop of them.
     for f in ["" "alloc" "fonts" "alloc,icons,fonts" "text" "text,icons,png" "gpu,png"] {
         $ok = (run_step $"sumie with the features '($f)' alone" {

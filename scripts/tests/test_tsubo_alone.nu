@@ -43,4 +43,11 @@ def "test tsubo alone: the quality gate runs it" [] {
     assert ($gate | str contains "tsubo_alone.nu")
 }
 
+def "test tsubo alone: layout targets compile outside workspace feature unification" [] {
+    let gate = open --raw ($env.CURRENT_FILE | path dirname | path join ".." "ci" "quality_gate.nu")
+    assert ($gate | str contains 'cargo clippy --locked -p tsubo -p fusuma-ui --all-targets -- -D warnings')
+    assert ($gate | str contains 'for f in ["box-model" "alloc" "box-model,alloc"]')
+    assert ($gate | str contains 'cargo clippy --locked -p fusuma-ui --all-targets --no-default-features --features $f -- -D warnings')
+}
+
 def main [] { run-tests }
