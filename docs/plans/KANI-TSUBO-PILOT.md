@@ -20,7 +20,7 @@ loop-free harnesses require no unwind limit. The bounded domains are:
 | `tsubo_definite_fill_conservation` | 3 weights 0–7, positive total, room 0–255 | Widths bounded by room; widths plus remainder conserve room. |
 | `tsubo_definite_fill_eight_tracks` | 8 weights 0–7, positive total, room 0–65535 | Each width bounded, conserved sum, no remainder. |
 | `tsubo_rect_intersection_membership` | Arbitrary i32 origins, u32 sizes and i32 point | Intersection membership iff membership in both inputs; nonempty overlap contained in both saturated rectangles. |
-| `tsubo_extended_batch_short_atomic` | Two valid axes with 2 and 1 tracks, all three short buffer kinds and all shorter lengths, arbitrary uniform initial slot values | The exact short-buffer error and all caller backing arrays remain unchanged. |
+| `tsubo_extended_batch_short_{output,scratch,extents}_atomic` | Two valid axes with 2 and 1 tracks; each selected proof covers one short buffer kind, with all original symbolic short lengths and arbitrary uniform initial slot values | The exact short-buffer error and all caller backing arrays remain unchanged. All three named verdicts are required. |
 | `tsubo_extended_batch_late_invalid_atomic` | Valid first axis; second axis has zero weight or overflowing fixed sum; arbitrary uniform initial slot values | The indexed late-axis error is returned before any output, scratch or extent writes. |
 | `tsubo_extended_batch_success_contract` | Two axes, each with a fixed and positive fractional track; minima 0–15, weights 1–4, available 0–63, gaps 0–3; arbitrary uniform initial slot values | Batch prefix equals separately sized production axes, tails preserved, minima and fixed values held, extents equal sums and obey available-or-minimum bound. |
 | `sumie_rgb565_mix_exact` | All u16 source and destination and u8 coverage | Real `mix565` equals a separately expressed per-channel rounded source-over reference. |
@@ -57,3 +57,17 @@ fractions, trees, spans, layout placement or all `u32` arithmetic. The atomic
 harnesses cover three-track batches with uniform-but-arbitrary initial values,
 not every batch shape. The single-axis comparison reuses production sizing and
 therefore is a batch segmentation check, not an independent CSS reference.
+
+### Short-buffer selector partition (pending hosted proof)
+
+Hosted `6c488860` timed out after 600 seconds on the unpartitioned short-buffer
+harness; late-invalid and success verified on that exact source. The independent
+damage-three proof also timed out in that run. The three required short-buffer
+harnesses call the same helper with selectors 0, 1, and 2, respectively. Since
+the original helper uses only `which % 3`, their union covers every original
+u8 selector; `short`, marker and frozen retain their original unconstrained
+symbolic inputs. Assertions and unwind 6 are unchanged, with unwinding checks
+still enabled. The original symbolic-selector harness remains available but is
+not a fourth required default verdict. This is a solver-cost experiment, not a
+verified speedup or a claim that the partitions pass: all three, and every
+other required proof, need successful hosted Kani verdicts on the exact commit.

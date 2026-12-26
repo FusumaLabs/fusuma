@@ -226,6 +226,30 @@ fn tsubo_extended_batch_short_atomic() {
     short_batch_is_atomic(kani::any(), kani::any(), kani::any(), kani::any());
 }
 
+// These three partitions specialize only `which % 3`; `short`, the marker,
+// and frozen retain the original symbolic domains and share every assertion.
+// The unpartitioned harness above remains available for direct comparison.
+#[cfg(kani)]
+#[kani::proof]
+#[kani::unwind(6)]
+fn tsubo_extended_batch_short_output_atomic() {
+    short_batch_is_atomic(0, kani::any(), kani::any(), kani::any());
+}
+
+#[cfg(kani)]
+#[kani::proof]
+#[kani::unwind(6)]
+fn tsubo_extended_batch_short_scratch_atomic() {
+    short_batch_is_atomic(1, kani::any(), kani::any(), kani::any());
+}
+
+#[cfg(kani)]
+#[kani::proof]
+#[kani::unwind(6)]
+fn tsubo_extended_batch_short_extents_atomic() {
+    short_batch_is_atomic(2, kani::any(), kani::any(), kani::any());
+}
+
 #[cfg(kani)]
 #[kani::proof]
 #[kani::unwind(6)]
@@ -238,6 +262,18 @@ fn tsubo_extended_batch_late_invalid_atomic() {
 #[kani::unwind(6)]
 fn tsubo_extended_batch_success_contract() {
     successful_batch_contract(kani::any(), kani::any(), kani::any());
+}
+
+// Exercise every selector and short byte (including residue aliases) in the
+// ordinary test runner. This checks mapping behavior, not a Kani proof.
+#[cfg(test)]
+#[test]
+fn short_partition_selector_and_length_cover_all_bytes() {
+    for which in u8::MIN..=u8::MAX {
+        for short in u8::MIN..=u8::MAX {
+            short_batch_is_atomic(which, short, u32::from(which), short & 1 != 0);
+        }
+    }
 }
 
 #[cfg(test)]
