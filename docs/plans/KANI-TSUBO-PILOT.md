@@ -42,10 +42,16 @@ run `cargo kani setup`, `cargo fetch --locked`, and invoke
 A clean checkout and full exact SHA are mandatory; retain the resulting directory.
 
 
-The three extended-axis harnesses are newly added and **not yet run by Kani**.
-The ordinary deterministic examples exercise the same assertion code; they do
-not substitute for a verifier verdict. Loops use explicit unwind 16/16/24 with
-unwinding assertions. The success harness covers a two-axis, two-track-per-axis
+Hosted run 51964573755 at `83829f8c` timed out after 600 seconds in each
+of the three extended-axis harnesses, with no verifier verdict. The existing
+three-rectangle damage harness independently timed out; the fifth-rectangle
+harness passed. The ordinary deterministic examples exercise the same extended
+assertions and do not substitute for a verifier verdict. The three extended-axis
+bounds were changed from 16/16/24 to 6/6/6 to reduce unwinding of their bounded
+arrays and two-track axes; unwinding assertions remain enabled. This is a
+runtime hypothesis, not a proof or a guarantee that 6 is sufficient. A hosted
+exact-SHA rerun must prove all assertions and demonstrate sufficient unwinding;
+a timeout or unwinding failure remains a failure. The success harness covers a two-axis, two-track-per-axis
 shape (one flexible track per axis), not arbitrary counts, multiple competing
 fractions, trees, spans, layout placement or all `u32` arithmetic. The atomic
 harnesses cover three-track batches with uniform-but-arbitrary initial values,
