@@ -1631,9 +1631,7 @@ impl Wrap {
     /// shrink to zero. This uses the same placement and compact-track limits as
     /// `cols`; it is not an extended-template or complete CSS min-content solver.
     pub fn minimum_grid_width<K: Cells>(&self, kids: &K) -> u32 {
-        if self.cols == 0 || kids.first().is_none() {
-            return 0;
-        }
+        // Fixed tracks and gaps are present even before the first child is inserted.
         let cols = self.cols(kids, 0, false, None);
         cols.span(0, cols.count(), self.gap)
     }

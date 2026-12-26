@@ -1622,6 +1622,7 @@ impl<const N: usize> Tree<N> {
             let mut child = Self::flex_child(node, style, &line, st.align, flip, room_main);
             if axis == Axis::Column
                 && style.width == Length::Content
+                && !style.is_dense()
                 && matches!(node.kind, Kind::Flow { cols: 1.., .. })
             {
                 let min = tree

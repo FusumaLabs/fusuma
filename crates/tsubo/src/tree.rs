@@ -912,8 +912,10 @@ fn width_in<T: Nodes>(
         p @ (Length::Percent(_) | Length::PercentBasisPoints(_)) => {
             p.percent_of(inner).unwrap_or(0)
         }
+        // A content-sized grid may exceed its stretch room to keep its track minimum.
         Length::Content
-            if cs.ratio == 0
+            if (cs.cols == 0 || cs.dense)
+                && cs.ratio == 0
                 && !auto_l
                 && !auto_r
                 && align_of(cs.align_self, ps.align) == CrossAlign::Stretch =>
@@ -2347,22 +2349,24 @@ fn child_of<T: Nodes>(tree: &T, id: T::Id, parent: &Style, line: &Line) -> Optio
         Axis::Column => (pt.saturating_add(pb), pl.saturating_add(pr)),
     };
     let (cross_lo, cross_hi) = st.bounds(across(axis));
-    // A compact grid's fixed and auto track minimum can exceed its parent's
-    // cross room. Flexible tracks do not impose their max-content widths.
-    let grid_min = if axis == Axis::Column && st.cols > 0 && st.width == Length::Content {
-        let batch = Batch::new();
-        let kids = Kids {
-            tree,
-            parent: id,
-            dense: packed(tree, id, &st),
-            batch: &batch,
+    // A source-order grid's track minimum can exceed the parent's cross room.
+    // Dense grids must retain their existing bound: their placement index can
+    // change between measuring and placing, so it cannot determine this minimum.
+    let grid_min =
+        if axis == Axis::Column && st.cols > 0 && !st.dense && st.width == Length::Content {
+            let batch = Batch::new();
+            let kids = Kids {
+                tree,
+                parent: id,
+                dense: false,
+                batch: &batch,
+            };
+            st.wrapping(false)
+                .minimum_grid_width(&kids)
+                .saturating_add(pad_across)
+        } else {
+            0
         };
-        st.wrapping(kids.dense)
-            .minimum_grid_width(&kids)
-            .saturating_add(pad_across)
-    } else {
-        0
-    };
     let cross_lo = cross_lo.max(grid_min.min(cross_hi));
     let lo = lo.max(pad.min(hi));
     Some(Child {
@@ -3794,8 +3798,14 @@ mod extended_tree_tests {
             sizes: [Size::new(0, 0); 4],
             rects: [Rect::new(0, 0, 0, 0); 4],
         };
-        super::layout(&mut tree, 0, Rect::new(0, 0, 200, 100));
-        tree.rects
+        let bounds = Rect::new(0, 0, 200, 100);
+        super::layout(&mut tree, 0, bounds);
+        let start = tree.rects;
+        tree.styles[0].align = CrossAlign::Stretch;
+        assert_eq!(super::width_given(&tree, 1, 0, Some(bounds.w)), None);
+        super::layout(&mut tree, 0, bounds);
+        assert_eq!(tree.rects[1].w, start[1].w.max(bounds.w));
+        start
     }
 
     #[test]

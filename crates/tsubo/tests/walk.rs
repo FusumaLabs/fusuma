@@ -594,6 +594,47 @@ fn case(r: &mut Rng) -> Tree {
 }
 
 #[test]
+fn empty_grid_already_keeps_its_fixed_track_minimum() {
+    let mut tree = Tree::new();
+    let root = tree.add(
+        None,
+        Style {
+            axis: Axis::Column,
+            align: CrossAlign::Center,
+            width: Length::Fixed(12),
+            ..Style::DEFAULT
+        },
+    );
+    let mut tracks = [Track::EQUAL; 8];
+    tracks[..2].copy_from_slice(&[Track::fixed(28), Track::fill(1)]);
+    let grid = tree.add(
+        Some(root),
+        Style {
+            cols: 2,
+            wrap: true,
+            gap: 9,
+            padding: [2, 0, 0, 0],
+            tracks,
+            ..Style::DEFAULT
+        },
+    );
+    layout(&mut tree, root, BOUNDS);
+    assert_eq!(tree.rect(grid).w, 39);
+    let _ = tree.add(
+        Some(grid),
+        Style {
+            width: Length::Fixed(22),
+            ..Style::DEFAULT
+        },
+    );
+    layout(&mut tree, root, BOUNDS);
+    let mut fresh = tree.fresh();
+    layout(&mut fresh, root, BOUNDS);
+    assert_eq!(tree.rect(grid).w, 39);
+    assert_eq!(tree.rects(), fresh.rects());
+}
+
+#[test]
 fn a_changed_tree_is_laid_out_like_one_from_scratch() {
     let (seed, cases) = plan();
     let mut r = Rng(seed);
