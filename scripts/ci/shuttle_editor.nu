@@ -17,18 +17,32 @@ export def require-tests [result: record, count: int, name: string] {
     }
 }
 
+export def require-work-tests [stdout: string] {
+    for test in [
+        'cancelled_real_job_ignores_late_wake_and_never_delivers'
+        'real_blocking_publication_races_initial_poll'
+        'real_blocking_publication_wakes_latest_registered_waker'
+        'real_jobs_wake_races_poll_without_losing_or_duplicating_completion'
+    ] {
+        if not ($stdout | str contains $'test work_tests::($test) ... ok') {
+            error make {msg: $'TEST FAILURE: missing production work schedule ($test)'}
+        }
+    }
+}
+
 def main [expected: string] {
     let head = (^git -C $ROOT rev-parse HEAD | str trim)
     let status = (^git -C $ROOT status --porcelain --untracked-files=no)
     guard $expected $head $status
     cd $ROOT
-    print $'source=($head); Shuttle=0.8.1; scheduler=random; schedules=1000 per case; source=production atomic_state.rs'
+    print $'source=($head); Shuttle=0.8.1; scheduler=random; schedules=1000 per case; work seed=7; sources=production atomic_state.rs and work.rs'
     print (^rustc -Vv)
     $env.CARGO_NET_OFFLINE = 'true'
     let modeled = (do { ^cargo test --locked --offline --manifest-path scripts/concurrency/shuttle-editor/Cargo.toml -- --nocapture --test-threads 1 } | complete)
     print --no-newline $modeled.stdout
     print --stderr --no-newline $modeled.stderr
-    require-tests $modeled 5 'Shuttle atomic admission and cancellation'
+    require-tests $modeled 9 'Shuttle admission and production async work'
+    require-work-tests $modeled.stdout
     # The native bridge regressions exercise actual mpsc replies and app ownership;
     # they are not modeled schedules or evidence for Android ArcSwap internals.
     let native = (do { ^cargo test --locked --offline -p fusuma-platform-desktop --test editor_bridge -- --nocapture } | complete)
