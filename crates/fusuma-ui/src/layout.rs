@@ -1069,7 +1069,16 @@ impl<const N: usize> Tree<N> {
         if self.column_wrap(i) {
             return self.column_flow_size(i);
         }
-        self.wrap_of(i).size(&self.kids(i), avail, natural)
+        let wrap = self.wrap_of(i);
+        let grid = wrap.cols(&self.kids(i), avail, natural, None);
+        self.flow_size_in(i, avail, GridView::compact(&grid))
+    }
+
+    /// Measure through the same resolved view as placement. The production
+    /// walk supplies compact tracks; callers of a future extended walk must
+    /// preflight the view and all templates before changing any geometry.
+    fn flow_size_in(&self, i: usize, avail: u32, view: GridView<'_>) -> Size {
+        self.wrap_of(i).size_in(&self.kids(i), avail, view)
     }
 
     /// Measures a column flow against its resolved outer block limit.
@@ -2109,9 +2118,23 @@ mod tests {
         let grid = wrap.cols(&t.kids(i), inner.w, false, Some(inner.h));
         let widths = [10; 12];
         let heights = [20, 30];
+        let measured_grid = wrap.cols(&t.kids(i), inner.w, false, None);
+        assert_eq!(
+            t.flow_size(i, inner.w, false),
+            wrap.size(&t.kids(i), inner.w, false)
+        );
+        assert_eq!(
+            t.flow_size_in(i, inner.w, GridView::compact(&measured_grid)),
+            wrap.size(&t.kids(i), inner.w, false)
+        );
+        let before = rect(&t, kids[0]);
+        assert!(GridView::borrowed(&grid, &widths[..11]).is_err());
+        assert_eq!(rect(&t, kids[0]), before);
         let view = GridView::borrowed(&grid, &widths)
             .unwrap()
             .with_rows(&heights);
+        assert_eq!(t.flow_size_in(i, inner.w, view), Size::new(142, 52));
+        assert_eq!(rect(&t, kids[0]), before);
         t.place_flow_in(i, &grid, view);
         assert_eq!(rect(&t, kids[0]), Rect::new(0, 0, 10, 6));
         assert_eq!(rect(&t, kids[11]), Rect::new(132, 0, 10, 6));
