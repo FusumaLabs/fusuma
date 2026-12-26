@@ -12,6 +12,8 @@ use std::time::Instant;
 
 #[path = "matched_stats.rs"]
 mod matched_stats;
+#[path = "matched_timestamp.rs"]
+mod matched_timestamp;
 
 const WIDTH: u32 = 1024;
 const HEIGHT: u32 = 600;
@@ -445,4 +447,240 @@ mod readback_tests {
             &[4, 5, 6, 255]
         );
     }
+}
+
+/// Separate diagnostic run: timestamp marker passes bracket the frame's submissions
+/// on the queue. They are *not* renderer pass times or a decomposition of host wait.
+/// GPU timestamps may include queue idle and have backend-dependent ordering and
+/// precision; the period is not a GPU-to-CPU clock correlation. The extra marker
+/// submissions perturb the workload: never pool this with PERF02 latency samples.
+///
+/// Run with `--features gpu-profile` to also record Sumie's draw submissions and
+/// pipeline runs (not all submissions or passes). Select `PERF02_CASE=1/false/Charts`
+/// and optionally `PERF02_TIMESTAMP_FRAMES=32` (1..=512). Unsupported timestamp
+/// adapters print `PERF02_TIMESTAMP_UNAVAILABLE` rather than claiming evidence.
+#[test]
+#[ignore = "manual timestamp diagnostic; changes queue submissions"]
+fn charts_queue_timestamps() {
+    let samples = std::env::var("PERF02_TIMESTAMP_FRAMES")
+        .unwrap_or_else(|_| "32".into())
+        .parse::<usize>()
+        .expect("PERF02_TIMESTAMP_FRAMES must be an integer");
+    let count = matched_timestamp::query_count(samples).expect("timestamp frames must be 1..=512");
+    let selected = std::env::var("PERF02_CASE").unwrap_or_else(|_| "1/false/Charts".into());
+    let (design, dark) = match selected.as_str() {
+        "0/true/Charts" => (0, true),
+        "0/false/Charts" => (0, false),
+        "1/true/Charts" => (1, true),
+        "1/false/Charts" => (1, false),
+        _ => panic!("PERF02_CASE must select a Charts case"),
+    };
+    let instance =
+        wgpu::Instance::new(wgpu::InstanceDescriptor::new_without_display_handle().with_env());
+    let adapter = pollster::block_on(instance.request_adapter(&wgpu::RequestAdapterOptions {
+        power_preference: wgpu::PowerPreference::HighPerformance,
+        ..Default::default()
+    }))
+    .expect("GPU adapter required");
+    let features = wgpu::Features::TIMESTAMP_QUERY;
+    if !adapter.features().contains(features) {
+        eprintln!(
+            "PERF02_TIMESTAMP_UNAVAILABLE adapter={:?} missing=TIMESTAMP_QUERY",
+            adapter.get_info()
+        );
+        return;
+    }
+    let (device, queue) = pollster::block_on(adapter.request_device(&wgpu::DeviceDescriptor {
+        label: Some("matched Charts timestamp diagnostic"),
+        required_features: features,
+        ..Default::default()
+    }))
+    .expect("timestamp device");
+    let period = queue.get_timestamp_period();
+    assert!(
+        period.is_finite() && period > 0.0,
+        "invalid timestamp period"
+    );
+    let mut g = Gpu::with_device(device.clone(), queue.clone(), WIDTH, HEIGHT).expect("Sumie GPU");
+    g.set_fonts(fusuma_fonts::FontSet::default());
+    let mut v = vello_oracle::gpu::from_device(device.clone(), queue.clone(), WIDTH, HEIGHT)
+        .expect("Vello on same device and queue");
+    v.set_fonts(fusuma_fonts::FontSet::default());
+    let (mut a, mut b) = (
+        showcase(design, dark, "Charts"),
+        showcase(design, dark, "Charts"),
+    );
+    assert!(a.has_page("Charts") && b.has_page("Charts"));
+    let sumie_shown = shown(&device, g.texture().format());
+    let vello_shown = shown(&device, v.with_scene(|scene| scene.texture().format()));
+    let gate_frame =
+        |g: &mut Gpu, v: &mut vello_oracle::gpu::VelloGpu, a: &mut Showcase, b: &mut Showcase| {
+            a.invalidate();
+            b.invalidate();
+            a.frame(g).expect("Sumie gate frame");
+            g.flush();
+            b.frame(v).expect("Vello gate frame");
+            v.with_scene(|scene: &mut vello_oracle::gpu::GpuScene| {
+                scene.submit_checked().expect("Vello gate submit")
+            });
+            let gt = g.texture().clone();
+            let vt =
+                v.with_scene(|scene: &mut vello_oracle::gpu::GpuScene| scene.texture().clone());
+            copy(&device, &queue, &gt, &sumie_shown);
+            copy(&device, &queue, &vt, &vello_shown);
+            gate(
+                &pixels(&device, &queue, [&gt, &sumie_shown, &vt, &vello_shown]),
+                &selected,
+            );
+            g.status().expect("GPU gate status");
+        };
+    gate_frame(&mut g, &mut v, &mut a, &mut b);
+    let queries = device.create_query_set(&wgpu::QuerySetDescriptor {
+        label: Some("matched Charts timestamp markers"),
+        ty: wgpu::QueryType::Timestamp,
+        count,
+    });
+    let bytes = u64::from(count) * u64::from(wgpu::QUERY_SIZE);
+    let resolved = device.create_buffer(&wgpu::BufferDescriptor {
+        label: Some("Charts timestamp resolve"),
+        size: bytes,
+        usage: wgpu::BufferUsages::QUERY_RESOLVE | wgpu::BufferUsages::COPY_SRC,
+        mapped_at_creation: false,
+    });
+    let readback = device.create_buffer(&wgpu::BufferDescriptor {
+        label: Some("Charts timestamp readback"),
+        size: bytes,
+        usage: wgpu::BufferUsages::COPY_DST | wgpu::BufferUsages::MAP_READ,
+        mapped_at_creation: false,
+    });
+    let marker = |index: u32, beginning: bool| {
+        let mut encoder = device.create_command_encoder(&wgpu::CommandEncoderDescriptor {
+            label: Some("Charts timestamp marker"),
+        });
+        {
+            let _pass = encoder.begin_compute_pass(&wgpu::ComputePassDescriptor {
+                label: Some("empty timestamp marker; not a renderer pass"),
+                timestamp_writes: Some(wgpu::ComputePassTimestampWrites {
+                    query_set: &queries,
+                    beginning_of_pass_write_index: beginning.then_some(index),
+                    end_of_pass_write_index: (!beginning).then_some(index),
+                }),
+            });
+        }
+        queue.submit([encoder.finish()]);
+    };
+    eprintln!(
+        "PERF02_TIMESTAMP_INFO case={selected} adapter={:?} period_ns={period} markers=empty_compute_passes extra_marker_submits_per_frame=2 query_resolve_submits=1 engine_submit_count=not_inferred pass_count=not_inferred; timestamps_do_not_decompose_host_wait",
+        adapter.get_info()
+    );
+    let mut rows = Vec::with_capacity(samples * 4);
+    for i in 0..(WARM + samples) {
+        for mode in if i % 2 == 0 { [0, 1] } else { [1, 0] } {
+            for engine in engine_order(i) {
+                if engine == 0 {
+                    a.invalidate();
+                } else {
+                    b.invalidate();
+                }
+                let recording = i >= WARM;
+                let index = u32::try_from(rows.len() * 2).expect("query index");
+                #[cfg(feature = "gpu-profile")]
+                let before = g.trace();
+                let started = Instant::now();
+                if recording {
+                    marker(index, true);
+                }
+                if engine == 0 {
+                    a.frame(&mut g).expect("Sumie frame");
+                    g.flush();
+                    if mode == 1 {
+                        copy(&device, &queue, g.texture(), &sumie_shown);
+                    }
+                } else {
+                    b.frame(&mut v).expect("Vello frame");
+                    v.with_scene(|scene| {
+                        scene.submit_checked().expect("Vello submit");
+                        if mode == 1 {
+                            copy(&device, &queue, scene.texture(), &vello_shown);
+                        }
+                    });
+                }
+                if recording {
+                    marker(index + 1, false);
+                }
+                let submitted = started.elapsed();
+                device
+                    .poll(wgpu::PollType::wait_indefinitely())
+                    .expect("frame completion");
+                let waited = started.elapsed().saturating_sub(submitted);
+                if recording {
+                    #[cfg(feature = "gpu-profile")]
+                    let counters = if engine == 0 {
+                        let after = g.trace();
+                        Some((
+                            after.draw_submits - before.draw_submits,
+                            after.runs - before.runs,
+                        ))
+                    } else {
+                        None
+                    };
+                    #[cfg(not(feature = "gpu-profile"))]
+                    let counters: Option<(u64, u64)> = None;
+                    rows.push((
+                        i - WARM,
+                        mode,
+                        engine,
+                        submitted.as_nanos(),
+                        waited.as_nanos(),
+                        counters,
+                    ));
+                }
+            }
+        }
+    }
+    let mut encoder = device.create_command_encoder(&wgpu::CommandEncoderDescriptor {
+        label: Some("Charts resolve timestamps"),
+    });
+    encoder.resolve_query_set(&queries, 0..count, &resolved, 0);
+    encoder.copy_buffer_to_buffer(&resolved, 0, &readback, 0, bytes);
+    queue.submit([encoder.finish()]);
+    let (tx, rx) = std::sync::mpsc::channel();
+    readback.slice(..).map_async(wgpu::MapMode::Read, move |r| {
+        tx.send(r).expect("map receiver");
+    });
+    device
+        .poll(wgpu::PollType::wait_indefinitely())
+        .expect("timestamp completion");
+    rx.recv()
+        .expect("timestamp callback")
+        .expect("timestamp map");
+    let mapped = readback
+        .slice(..)
+        .get_mapped_range()
+        .expect("timestamp data");
+    for (row, chunk) in rows.iter().zip(mapped.as_chunks::<16>().0) {
+        let begin = u64::from_le_bytes(chunk[..8].try_into().expect("start timestamp"));
+        let end = u64::from_le_bytes(chunk[8..].try_into().expect("end timestamp"));
+        let (ticks, nanoseconds) = matched_timestamp::duration(begin, end, period)
+            .expect("invalid or backwards timestamp");
+        let (sample, mode, engine, submit, wait, counters) = row;
+        let counts = counters.map_or_else(
+            || "unavailable".to_owned(),
+            |(draws, runs)| format!("{draws}/{runs}"),
+        );
+        println!(
+            "PERF02_TIMESTAMP_SAMPLE case={selected} sample={sample} mode={} engine={} begin_ticks={begin} end_ticks={end} marker_interval_ticks={ticks} marker_interval_ns={} host_submit_with_markers_ns={submit} host_wait_after_end_marker_ns={wait} marker_submits=2 marker_compute_passes=2 external_copy_submits={} sumie_draw_submits_and_pipeline_runs={counts} other_engine_submits=unknown engine_passes=unknown",
+            ["native", "copy"][*mode],
+            ["sumie", "vello"][*engine],
+            nanoseconds,
+            mode
+        );
+    }
+    drop(mapped);
+    readback.unmap();
+    gate_frame(&mut g, &mut v, &mut a, &mut b);
+    eprintln!(
+        "PERF02_TIMESTAMP_RESULT=PASS rows={} pixel_gate=before_and_after",
+        rows.len()
+    );
 }
