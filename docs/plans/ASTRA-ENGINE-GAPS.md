@@ -123,6 +123,13 @@ toolkit and generic walks, and retained and fresh toolkit results, at parent
 heights 100, 80 and 120. These tests document the current gap, **not CSS
 compliance**. The browser corpus already excludes percentage children in
 wrapping flows, and this exact case has not yet been checked in Chrome.
+The GitHub-hosted exact-SHA Chromium gate includes a separate observation-only
+fixture (`percent-column.html`): the definite-height case and an auto-height
+control each record the parent size and both child rectangles relative to the
+parent. Its separately retained `chromium-column-<sha>-<attempt>` artifact
+includes DOM, browser output, fixture and self-reported browser/SHA provenance;
+it does not compare the walks or accept a known mismatch as parity. This
+fixture has not yet been run in Chrome. The Gitea lane remains unavailable.
 
 The 0 px result is an intentional existing compatibility rule, not evidence
 that Taffy agrees: each walk overrides the resolved percentage main size with

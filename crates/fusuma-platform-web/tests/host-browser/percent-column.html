@@ -1,0 +1,27 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>Wrapped column percentage-height observation</title>
+<style>
+  .container { display: flex; flex-flow: column wrap; width: 100px;
+    align-items: flex-start; align-content: flex-start; }
+  .definite { height: 100px; }
+  .child { width: 20px; height: 50%; flex-shrink: 0; }
+</style>
+<div id="definite" class="container definite"><div class="child"></div><div class="child"></div></div>
+<div id="indefinite" class="container"><div class="child"></div><div class="child"></div></div>
+<pre id="result" data-state="pending"></pre>
+<script>
+  const cases = ["definite", "indefinite"].map(id => {
+    const parent = document.getElementById(id);
+    const bounds = parent.getBoundingClientRect();
+    const children = [...parent.children].map(child => {
+      const rect = child.getBoundingClientRect();
+      return [rect.x - bounds.x, rect.y - bounds.y, rect.width, rect.height];
+    });
+    return {id, parent: [bounds.width, bounds.height], children};
+  });
+  const result = document.getElementById("result");
+  result.textContent = JSON.stringify({schema: 1, device_pixel_ratio: devicePixelRatio,
+    user_agent: navigator.userAgent, cases});
+  result.dataset.state = "done";
+</script>

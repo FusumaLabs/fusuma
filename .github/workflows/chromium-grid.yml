@@ -43,6 +43,26 @@ jobs:
           EXPECTED_SHA: ${{ inputs.expected_sha }}
           Q18_OUTPUT: ${{ runner.temp }}/fusuma-q18-${{ github.run_id }}-${{ github.run_attempt }}
         run: nu scripts/ci/chromium_grid.nu "$EXPECTED_SHA" "$Q18_OUTPUT" /opt/google/chrome/chrome /usr/bin/timeout
+      - name: Observe wrapped column percentage heights (not parity)
+        env:
+          EXPECTED_SHA: ${{ inputs.expected_sha }}
+          COLUMN_OUTPUT: ${{ runner.temp }}/fusuma-column-${{ github.run_id }}-${{ github.run_attempt }}
+        run: nu scripts/layout-browser/percent-column-capture.nu "$EXPECTED_SHA" "$COLUMN_OUTPUT" /opt/google/chrome/chrome /usr/bin/timeout
+      - name: Preserve wrapped column observation even on failure
+        if: always()
+        uses: actions/upload-artifact@v7
+        env:
+          COLUMN_OUTPUT: ${{ runner.temp }}/fusuma-column-${{ github.run_id }}-${{ github.run_attempt }}
+        with:
+          name: chromium-column-${{ github.sha }}-${{ github.run_attempt }}
+          path: |
+            ${{ env.COLUMN_OUTPUT }}/index.html
+            ${{ env.COLUMN_OUTPUT }}/dom.html
+            ${{ env.COLUMN_OUTPUT }}/browser.stderr
+            ${{ env.COLUMN_OUTPUT }}/browser.json
+            ${{ env.COLUMN_OUTPUT }}/provenance.json
+          if-no-files-found: warn
+          retention-days: 14
       - name: Preserve capture, both replays, and comparison even on failure
         if: always()
         uses: actions/upload-artifact@v7
