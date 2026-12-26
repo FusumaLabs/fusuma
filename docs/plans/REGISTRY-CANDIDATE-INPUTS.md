@@ -1,10 +1,10 @@
 # Preparing inputs for the 0.5.0 offline consumer rehearsal
 
-**Status: read-only input composition only. No real 0.5.0 candidate, archive
-producer, complete staged registry, successful consumer rehearsal or release
-qualification is established here.** An operator must supply the inputs below;
-this script does not manufacture an approval or fetch, publish, package, copy,
-modify, or stage anything. A matching hash or archive VCS field does not prove
+**Status: no real 0.5.0 candidate, complete staged registry, successful
+consumer rehearsal or release qualification is established here.** The
+read-only input composer does not manufacture an approval or fetch, publish,
+package, copy, modify, or stage anything. A separate bounded Cargo packaging
+helper is available, tested on a small synthetic workspace only. A matching hash or archive VCS field does not prove
 that the archive was produced from the commit or uploaded to any registry.
 
 ## Required inputs
@@ -77,7 +77,7 @@ independent approval and exact-release-SHA qualification.
 
 ## Missing producer and checks
 
-There is currently no verified, reproducible producer in this path for the real
+There is currently no verified end-to-end producer in this path for the real
 21 candidate archives, the normalized candidate index rows, and the complete
 third-party inventory. `cargo +1.90 package --help` confirms `--offline`,
 `--locked`, `--no-verify` and `--list` exist, but does **not** establish that a
@@ -161,3 +161,48 @@ production and independent Cargo behavior/manifest equivalence remain open.
 The synthetic Nushell suite covers retained index bytes, renamed optional target
 dependencies, multiple locked versions, checksum and missing/duplicate inputs,
 symlinked components, unsupported sources, and failure after partial staging.
+
+## Bounded Cargo archive production
+
+`package_candidates.nu` invokes installed Cargo **1.90.0** once, selecting all
+21 `PUBLISH` members with explicit `--package` options, `--offline --locked
+--no-verify`, and a fresh caller-named Cargo target directory. It checks the
+workspace version is 0.5.0 and requires exactly the expected archive filenames
+in that target's `package/` directory. It never uploads, hand-repacks, creates
+index rows, or writes a release receipt. No real Fusuma 0.5.0 archive has been
+produced or validated with this helper.
+
+On a private, trusted host after independently preparing the actual **clean
+release-candidate checkout**, an operator can attempt:
+
+```sh
+nu scripts/registry/package_candidates.nu \
+  --source /absolute/path/clean-candidate-checkout \
+  --cargo-home /absolute/path/private-offline-cargo-home \
+  --destination /absolute/path/fresh-cargo-target
+```
+
+The destination parent must exist, be private, and not overlap the source or
+Cargo home; the destination must not already exist. An error leaves a possibly
+partial destination that must not be used or reused. The supplied offline Cargo
+home must already contain all required dependencies and index metadata. Cargo
+configuration, inherited environment, the checkout (including ignored inputs),
+filesystem, rustup and installed toolchain are trusted, stable and free of
+concurrent writers. `--offline` is not an OS network sandbox. The helper does
+not prove Git identity, archive provenance, dependency authenticity,
+reproducibility, or compiler/feature success. `--no-verify` deliberately skips
+Cargo's compile verification; the existing attribution, archive, index, content
+and consumer gates remain mandatory and are not bypassed. The generated
+`package/` directory is not yet a complete candidate registry: independently
+produce and validate the index and manifest, and do not conflate an archive
+with publication. The release commit must still be qualified exactly.
+
+`FUSUMA_TEST_RUST_190_PACKAGE=1 nu scripts/tests/test_registry_package_candidates.nu`
+uses a fresh empty Cargo home and a synthetic two-crate workspace. Packaging its dependent alone fails
+with the unpublished dependency absent; selecting both packages in a single
+Cargo 1.90 offline, locked invocation succeeds, and the dependent's normalized
+manifest contains the versioned registry dependency without its local path. It
+also checks reuse and source-overlap rejection, duplicate names, and a mismatched
+expected archive version, plus stale lock rejection. This is a feasibility demonstration, not proof the
+actual 21 crates, their feature combinations, or their third-party inventory
+will package or resolve offline.
