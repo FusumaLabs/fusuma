@@ -7,6 +7,7 @@ use ../registry/index_identity.nu [index-path]
 use ../registry/candidate_index_rows.nu [stage-rows]
 use ../registry/stage_third_party.nu [stage-third-party]
 use ../registry/assemble_local.nu [assemble]
+use ../registry/assemble_rehearse.nu [destinations assemble-and-rehearse]
 use ../registry/archive_contents.nu [recheck-archive-contents]
 use test_registry_archive.nu
 
@@ -116,6 +117,50 @@ def 'test assembly: missing conflicting or changed input cannot succeed' [] {
         assert ($f.out | path exists -n)
 
         assert (not ($f.output | path exists -n))
+        null
+    } catch {|err| $err })
+    rm -r $f.root
+    if $result != null { error make $result }
+}
+
+# The orchestration must preserve the live verification record and leave the
+# attribution sentinel absent. This deliberately fails at the tool gate after
+# a real synthetic assembly; it is not a successful Cargo rehearsal.
+def 'test orchestration: paths are distinct before writes and verifier record reaches rehearsal' [] {
+    let f = (fixture)
+    let result = (try {
+        let parent = (do { cd $f.root; ^pwd -P } | str trim)
+        let sentinel = ($parent | path join attribution-sentinel)
+        let assembly = ($parent | path join assembly)
+        let rehearsal = ($parent | path join rehearsal)
+        let roots = [$f.repo $f.registry $f.rows $f.third]
+        let paths = (destinations $roots $sentinel $assembly $rehearsal)
+        assert equal $paths {sentinel: $sentinel, assembly: $assembly, rehearsal: $rehearsal}
+        assert (rejected { destinations $roots $sentinel $assembly $sentinel }) 'rehearsal equals sentinel'
+        assert (rejected { destinations $roots $assembly $assembly $rehearsal }) 'assembly equals sentinel'
+        assert (rejected { destinations $roots $sentinel $assembly $assembly }) 'assembly equals rehearsal'
+        assert (rejected { destinations $roots $sentinel $assembly ($parent | path join Assembly) }) 'case alias rejected conservatively'
+        assert (rejected { destinations $roots $sentinel $assembly ($f.repo | path join rehearsal) }) 'rehearsal inside source'
+        if $nu.os-info.name == 'macos' {
+            let alias = ($sentinel | str replace '/private/tmp/' '/tmp/')
+            assert (rejected { destinations $roots $sentinel $assembly $alias }) 'symlinked parent alias'
+        }
+        assert (not ($assembly | path exists -n))
+        assert (rejected { assemble-and-rehearse $f.receipt $f.repo ('0' | fill -c '0' -w 40) $f.manifest $f.registry $f.rows $f.third $sentinel $assembly $rehearsal /usr/bin/false /usr/bin/false }) 'approval is not manufactured'
+        assert (not ($assembly | path exists -n))
+        'occupied' | save --raw $sentinel
+        assert (rejected { destinations $roots $sentinel $assembly $rehearsal }) 'occupied sentinel'
+        rm $sentinel
+        assert (not ($assembly | path exists -n))
+        let failure = (try {
+            assemble-and-rehearse $f.receipt $f.repo $f.revision $f.manifest $f.registry $f.rows $f.third $sentinel $assembly $rehearsal /usr/bin/false /usr/bin/false | ignore
+            null
+        } catch {|err| $err.msg })
+        assert ($failure != null)
+        assert ($failure | str contains 'cargo is not version 1.90.0')
+        assert ($assembly | path exists -n)
+        assert (not ($rehearsal | path exists -n))
+        assert (not ($sentinel | path exists -n))
         null
     } catch {|err| $err })
     rm -r $f.root
