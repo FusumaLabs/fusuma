@@ -1674,6 +1674,52 @@ impl Scratch {
     }
 }
 
+// The A/B switch and row counts exist only in the library test binary. Thread-local
+// state keeps parallel tests independent and never changes production rendering.
+#[cfg(all(
+    test,
+    feature = "alloc",
+    not(any(target_arch = "xtensa", target_arch = "riscv32", target_arch = "arm"))
+))]
+mod cache_test {
+    extern crate std;
+    use core::cell::Cell;
+
+    std::thread_local! {
+        static ENABLED: Cell<bool> = const { Cell::new(true) };
+        // 34 is the overflow bucket; preserve exact counts at the 32/33 boundary.
+        static ROWS: Cell<[usize; 35]> = const { Cell::new([0; 35]) };
+        static MODES: Cell<u8> = const { Cell::new(0) };
+    }
+
+    pub(super) fn enabled() -> bool {
+        ENABLED.get()
+    }
+
+    pub(super) fn row(edges: usize, cached: bool) {
+        MODES.set(MODES.get() | if cached { 1 } else { 2 });
+        let mut rows = ROWS.get();
+        rows[edges.min(34)] += 1;
+        ROWS.set(rows);
+    }
+
+    pub(super) fn with_cache<T>(enabled: bool, draw: impl FnOnce() -> T) -> (T, [usize; 35], u8) {
+        struct Restore(bool);
+        impl Drop for Restore {
+            fn drop(&mut self) {
+                ENABLED.set(self.0);
+            }
+        }
+        let restore = Restore(ENABLED.replace(enabled));
+        ROWS.set([0; 35]);
+        MODES.set(0);
+        let frame = draw();
+        let rows = ROWS.get();
+        drop(restore);
+        (frame, rows, MODES.get())
+    }
+}
+
 /// [`rasterize`] in the room `rows`, whatever it held.
 pub(crate) fn rasterize_in(
     rows: &mut Rows,
@@ -1682,6 +1728,14 @@ pub(crate) fn rasterize_in(
     bounds: (i64, i64, i64, i64),
     emit: impl FnMut(i64, i64, Run<'_>),
 ) -> Result<(), TooComplex> {
+    #[cfg(all(
+        test,
+        feature = "alloc",
+        not(any(target_arch = "xtensa", target_arch = "riscv32", target_arch = "arm"))
+    ))]
+    if !cache_test::enabled() {
+        return rasterize_rows::<false>(rows, outline, rule, bounds, emit);
+    }
     rasterize_rows::<true>(rows, outline, rule, bounds, emit)
 }
 
@@ -1790,6 +1844,12 @@ fn rasterize_rows<const CACHE: bool>(
             not(any(target_arch = "xtensa", target_arch = "riscv32", target_arch = "arm"))
         ))]
         let cache = CACHE && active.len() <= pieces.len();
+        #[cfg(all(
+            test,
+            feature = "alloc",
+            not(any(target_arch = "xtensa", target_arch = "riscv32", target_arch = "arm"))
+        ))]
+        cache_test::row(active.len(), CACHE);
         for (index, &(i, slope)) in active.as_slice().iter().enumerate() {
             let endpoints @ ((xa, _), (xb, _)) = piece(&list[i as usize], slope, top, bottom);
             #[cfg(all(
@@ -2155,6 +2215,191 @@ mod area_tests {
             }
             assert_eq!(strips, joined, "vertical={vertical}");
         }
+    }
+
+    #[cfg(all(
+        feature = "alloc",
+        not(any(target_arch = "xtensa", target_arch = "riscv32", target_arch = "arm"))
+    ))]
+    #[test]
+    fn full_cpu_frames_match_with_and_without_clipped_endpoint_cache() {
+        use crate::{Embedded, Frame, Frame32};
+        use alloc::vec::Vec;
+        use fusuma_render::{Affine, Color, Rect, Renderer};
+
+        const W: usize = 544; // Wider than the 256-pixel raster chunk.
+        const H: usize = 80;
+
+        fn scene(r: &mut impl Renderer, wide_clip: bool) {
+            r.clear(Color::rgb(20, 40, 60)).unwrap();
+            r.save().unwrap();
+            let clip = if wide_clip {
+                Rect::new(4, 3, 532, 72)
+            } else {
+                Rect::new(93, 7, 85, 60)
+            };
+            r.clip(clip).unwrap();
+            // A true non-rectangular clip intersects diagonal strokes, not just a bounding box.
+            let clip_path = [
+                PathCmd::MoveTo(Point::new(0, 0)),
+                PathCmd::LineTo(Point::new(530, 4)),
+                PathCmd::LineTo(Point::new(510, 75)),
+                PathCmd::LineTo(Point::new(12, 72)),
+                PathCmd::Close,
+            ];
+            assert!(r.clip_path(&clip_path).unwrap());
+            for count in [1, 8, 16, 24] {
+                let mut hatch = Vec::new();
+                for i in 0..count {
+                    let x = i * 22 - 60;
+                    hatch.push(PathCmd::MoveTo(Point::new(x, -25)));
+                    hatch.push(PathCmd::LineTo(Point::new(x + 115, 105)));
+                }
+                r.stroke_path(&hatch, 3, Color::rgba(232, 117, 41, 143))
+                    .unwrap();
+            }
+            // 16 slanted quadrilaterals have exactly 32 active edges across middle rows.
+            let mut quads = Vec::new();
+            for i in 0..16 {
+                let x = i * 31 + 4;
+                quads.extend_from_slice(&[
+                    PathCmd::MoveTo(Point::new(x, -12)),
+                    PathCmd::LineTo(Point::new(x + 9, -12)),
+                    PathCmd::LineTo(Point::new(x + 33, 95)),
+                    PathCmd::LineTo(Point::new(x + 24, 95)),
+                    PathCmd::Close,
+                ]);
+            }
+            r.fill_path(&quads, Color::rgba(60, 170, 239, 119)).unwrap();
+            // Subpixel translation puts the triangle's vertex inside a row: 30 quad
+            // edges plus its 3 edges force the first uncached 33-edge case.
+            r.save().unwrap();
+            assert!(r.transform(Affine::translate(0.0, 0.5)).unwrap());
+            quads.truncate(15 * 5);
+            quads.extend_from_slice(&[
+                PathCmd::MoveTo(Point::new(485, -12)),
+                PathCmd::LineTo(Point::new(500, 20)),
+                PathCmd::LineTo(Point::new(480, 95)),
+                PathCmd::Close,
+            ]);
+            r.fill_path(&quads, Color::rgba(201, 60, 164, 173)).unwrap();
+            r.restore().unwrap();
+            r.restore().unwrap();
+        }
+
+        for wide in [false, true] {
+            let rgba = |enabled| {
+                cache_test::with_cache(enabled, || {
+                    let frame = Frame32::new(W as u16, H as u16, alloc::vec![0; W * H]).unwrap();
+                    let mut r = Embedded::new(frame);
+                    scene(&mut r, wide);
+                    r.target().pixels().to_vec()
+                })
+            };
+            let rgb565 = |enabled| {
+                cache_test::with_cache(enabled, || {
+                    let frame = Frame::new(W as u16, H as u16, alloc::vec![0; W * H]).unwrap();
+                    let mut r = Embedded::new(frame);
+                    scene(&mut r, wide);
+                    r.target().pixels().to_vec()
+                })
+            };
+            let (on, counts, mode) = rgba(true);
+            assert_eq!(mode, 1, "cached rasterization was not selected");
+            let (off, off_counts, mode) = rgba(false);
+            assert_eq!(mode, 2, "uncached rasterization was not selected");
+            assert_eq!(on, off, "RGBA8 full frame, wide_clip={wide}");
+            assert!(on.iter().filter(|&&p| p != 0xff14_283c).count() > 100);
+            assert!(
+                on[0..W].iter().all(|&p| p == 0xff14_283c),
+                "clip leaked above"
+            );
+            assert_eq!(counts, off_counts, "same RGBA8 rows on both paths");
+            assert!(
+                counts[32] > 0,
+                "32-edge cached threshold not reached: {counts:?}"
+            );
+            assert!(counts[33] > 0, "33-edge fallback not reached: {counts:?}");
+            assert!(counts[34] > 0, "larger fallback not reached: {counts:?}");
+            assert!(
+                counts[1..32].iter().sum::<usize>() > 0,
+                "small cached rows missing"
+            );
+            let (on, counts, mode) = rgb565(true);
+            assert_eq!(mode, 1, "cached rasterization was not selected");
+            let (off, off_counts, mode) = rgb565(false);
+            assert_eq!(mode, 2, "uncached rasterization was not selected");
+            assert_eq!(on, off, "RGB565 full frame, wide_clip={wide}");
+            let background = ((20u16 / 8) << 11) | ((40u16 / 4) << 5) | (60u16 / 8);
+            assert!(on.iter().filter(|&&p| p != background).count() > 100);
+            assert!(
+                on[0..W].iter().all(|&p| p == background),
+                "clip leaked above"
+            );
+            assert_eq!(counts, off_counts, "same RGB565 rows on both paths");
+            assert!(
+                counts[32] > 0 && counts[33] > 0,
+                "RGB565 threshold/fallback not reached"
+            );
+        }
+    }
+
+    #[cfg(all(
+        feature = "alloc",
+        not(any(target_arch = "xtensa", target_arch = "riscv32", target_arch = "arm"))
+    ))]
+    #[test]
+    fn full_cpu_frames_keep_true_clips_and_antialiasing_in_both_cache_modes() {
+        use crate::{Embedded, Frame, Frame32};
+        use fusuma_render::{Color, Rect, Renderer};
+
+        const W: usize = 96;
+        const H: usize = 48;
+        fn scene(r: &mut impl Renderer) {
+            r.clear(Color::BLACK).unwrap();
+            let triangle = [
+                PathCmd::MoveTo(Point::new(3, 5)),
+                PathCmd::LineTo(Point::new(89, 8)),
+                PathCmd::LineTo(Point::new(14, 42)),
+                PathCmd::Close,
+            ];
+            assert!(r.clip_path(&triangle).unwrap());
+            r.fill_rect(Rect::new(0, 0, W as u32, H as u32), 0, Color::WHITE)
+                .unwrap();
+        }
+        let rgba = |enabled| {
+            cache_test::with_cache(enabled, || {
+                let mut r =
+                    Embedded::new(Frame32::new(W as u16, H as u16, alloc::vec![0; W * H]).unwrap());
+                scene(&mut r);
+                r.target().pixels().to_vec()
+            })
+        };
+        let rgb565 = |enabled| {
+            cache_test::with_cache(enabled, || {
+                let mut r =
+                    Embedded::new(Frame::new(W as u16, H as u16, alloc::vec![0; W * H]).unwrap());
+                scene(&mut r);
+                r.target().pixels().to_vec()
+            })
+        };
+        let (on, _, mode_on) = rgba(true);
+        let (off, _, mode_off) = rgba(false);
+        assert_eq!((mode_on, mode_off), (1, 2));
+        assert_eq!(on, off, "RGBA8 full frame");
+        assert_eq!(on[20 * W + 20], 0xffff_ffff, "interior");
+        assert_eq!(on[35 * W + 70], 0xff00_0000, "outside triangle");
+        assert!(
+            on.iter().any(|&p| p != 0xff00_0000 && p != 0xffff_ffff),
+            "smoothed edge"
+        );
+        let (on, _, mode_on) = rgb565(true);
+        let (off, _, mode_off) = rgb565(false);
+        assert_eq!((mode_on, mode_off), (1, 2));
+        assert_eq!(on, off, "RGB565 full frame");
+        assert_eq!(on[20 * W + 20], 0xffff, "interior");
+        assert_eq!(on[35 * W + 70], 0, "outside triangle");
+        assert!(on.iter().any(|&p| p != 0 && p != 0xffff), "smoothed edge");
     }
 
     #[cfg(all(
