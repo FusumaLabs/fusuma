@@ -202,3 +202,220 @@ fn cyberdeck_list_cpu_matched_frames() {
         }
     }
 }
+
+#[path = "support/matched_stats.rs"]
+mod matched_stats;
+
+// Snapshot the entire image, not just the probe inside the timed boundary. The
+// A/B images are expected to differ; only each image's before/after replay must
+// be byte-identical to itself.
+fn frame_pixels(probe: &dyn Probe) -> Vec<[u8; 4]> {
+    let mut pixels = Vec::with_capacity(PIXELS);
+    for y in 0..i32::from(H) {
+        for x in 0..i32::from(W) {
+            let p = probe.pixel(x, y).expect("in-bounds pixel");
+            pixels.push([p.r, p.g, p.b, p.a]);
+        }
+    }
+    pixels
+}
+
+// Compare every rectangle in tree order instead of relying on a checksum.
+fn geometry(s: &Showcase) -> Vec<(u32, i32, i32, u32, u32)> {
+    fn walk(s: &Showcase, id: fusuma::NodeId, out: &mut Vec<(u32, i32, i32, u32, u32)>) {
+        let r = s.rect_of(id).expect("laid-out node");
+        out.push((id.to_raw(), r.x, r.y, r.w, r.h));
+        for child in s.tree().children(id) {
+            walk(s, child, out);
+        }
+    }
+    let mut result = Vec::new();
+    walk(s, s.tree().root().expect("gallery root"), &mut result);
+    result
+}
+
+fn pattern_order(round: usize) -> [usize; 4] {
+    if round & 1 == 0 {
+        [0, 1, 1, 0]
+    } else {
+        [1, 0, 0, 1]
+    }
+}
+
+#[test]
+fn pattern_pair_order_is_balanced() {
+    let order: Vec<_> = (0..2).map(pattern_order).collect();
+    assert_eq!(order, [[0, 1, 1, 0], [1, 0, 0, 1]]);
+    for slot in 0..4 {
+        assert_ne!(order[0][slot], order[1][slot]);
+    }
+}
+
+/// Same-process preference A/B, not the hatch-only compile-time intervention in
+/// `docs/plans/ENGINE-COMPARISON.md`. Each full frame includes all paint work.
+#[test]
+#[ignore = "controlled CPU comparison; requires explicit provenance and an idle machine"]
+fn cyberdeck_list_pattern_preference_paired() {
+    let revision = std::env::var("FUSUMA_LIST_REV").expect("set full source revision");
+    assert!(revision.len() == 40 && revision.bytes().all(|c| c.is_ascii_hexdigit()));
+    let host = std::env::var("FUSUMA_LIST_HOST").expect("set host and toolchain");
+    assert!(!host.trim().is_empty());
+    let rounds: usize = std::env::var("FUSUMA_LIST_SAMPLES")
+        .expect("set round count")
+        .parse()
+        .expect("round count must be an integer");
+    assert!((1..=100_000).contains(&rounds));
+    eprintln!(
+        "pattern_ab,revision={revision},host={host:?},rounds={rounds},resolution={W}x{H},warm=6,boundary=frame_plus_pixel,invalidate=outside,order=abba_baab"
+    );
+    for dark in [true, false] {
+        let theme = if dark { "dark" } else { "light" };
+        let mut scenes = [false, true].map(|off| {
+            let mut s = Showcase::new(u32::from(W), u32::from(H));
+            s.set_design(1);
+            s.set_start(Some("List"), Some(dark), None, true, false);
+            if off {
+                s.send(Msg::Patterns(1));
+            }
+            assert!(s.has_page("List"));
+            s
+        });
+        let mut on = *scenes[0].theme();
+        let off = *scenes[1].theme();
+        assert!(on.decor.hatch != 0 || on.decor.dots != 0);
+        assert_eq!((off.decor.hatch, off.decor.dots), (0, 0));
+        assert_eq!(
+            on.decor.flat(),
+            off.decor,
+            "only hatch/dots decor may differ"
+        );
+        on.decor = off.decor;
+        assert_eq!(on, off, "the remainder of the theme must match");
+
+        let fonts = fusuma::fonts::FontSet::default();
+        let mut sumie: Sumie = Embedded::with_layers(
+            Frame32::new(W, H, vec![0; PIXELS]).unwrap(),
+            vec![0; PIXELS * 2],
+        );
+        sumie.set_fonts(fonts);
+        sumie.set_run_time_text(true);
+        let mut vello = vello_oracle::new(W.into(), H.into()).unwrap();
+        vello.set_fonts(fonts);
+        let mut references = Vec::new();
+        for (i, scene) in scenes.iter_mut().enumerate() {
+            let mut a = |s: &mut Showcase| {
+                s.frame(&mut sumie).unwrap();
+                std::hint::black_box(sumie.pixel(0, 0).unwrap());
+            };
+            let mut b = |s: &mut Showcase| {
+                s.frame(&mut vello).unwrap();
+                std::hint::black_box(vello.pixel(0, 0).unwrap());
+            };
+            for _ in 0..6 {
+                time(scene, &mut a);
+                time(scene, &mut b);
+            }
+            let pattern = if i == 0 { "on" } else { "off" };
+            compare(&sumie, &vello, pattern, theme, "before");
+            references.push((frame_pixels(&sumie), frame_pixels(&vello)));
+        }
+        let expected_geometry = geometry(&scenes[0]);
+        assert!(!expected_geometry.is_empty());
+        assert_eq!(
+            expected_geometry,
+            geometry(&scenes[1]),
+            "pattern preference changed layout"
+        );
+        let differing = references[0]
+            .0
+            .iter()
+            .zip(&references[1].0)
+            .filter(|(a, b)| a != b)
+            .count();
+        assert!(
+            differing > 0,
+            "pattern change must affect the rendered frame"
+        );
+        eprintln!(
+            "pattern_ab_control,theme={theme},nodes={},different_sumie_pixels={differing}",
+            expected_geometry.len()
+        );
+
+        let mut records = Vec::with_capacity(rounds * 8);
+        let mut values: [[Vec<u64>; 2]; 2] =
+            std::array::from_fn(|_| std::array::from_fn(|_| Vec::with_capacity(rounds * 2)));
+        for round in 0..rounds {
+            // Engine order alternates in an ABBA sequence; every engine then
+            // gets a balanced pattern ABBA/BAAB at the same four positions.
+            for engine in matched_stats::engine_order(round) {
+                for (slot, variant) in pattern_order(round).into_iter().enumerate() {
+                    let ns = if engine == 0 {
+                        time(&mut scenes[variant], &mut |s| {
+                            s.frame(&mut sumie).unwrap();
+                            std::hint::black_box(sumie.pixel(0, 0).unwrap());
+                        })
+                    } else {
+                        time(&mut scenes[variant], &mut |s| {
+                            s.frame(&mut vello).unwrap();
+                            std::hint::black_box(vello.pixel(0, 0).unwrap());
+                        })
+                    };
+                    let ns = u64::try_from(ns).expect("frame duration fits u64");
+                    values[engine][variant].push(ns);
+                    records.push((round, engine, slot, variant, ns));
+                }
+            }
+        }
+        for (i, scene) in scenes.iter_mut().enumerate() {
+            time(scene, &mut |s| {
+                s.frame(&mut sumie).unwrap();
+                std::hint::black_box(sumie.pixel(0, 0).unwrap());
+            });
+            time(scene, &mut |s| {
+                s.frame(&mut vello).unwrap();
+                std::hint::black_box(vello.pixel(0, 0).unwrap());
+            });
+            let pattern = if i == 0 { "on" } else { "off" };
+            compare(&sumie, &vello, pattern, theme, "after");
+            assert_eq!(
+                frame_pixels(&sumie),
+                references[i].0,
+                "Sumie {theme} {pattern} frame changed"
+            );
+            assert_eq!(
+                frame_pixels(&vello),
+                references[i].1,
+                "Vello {theme} {pattern} frame changed"
+            );
+            assert_eq!(
+                geometry(scene),
+                expected_geometry,
+                "geometry changed during timing"
+            );
+        }
+        for (engine, variants) in values.iter().enumerate() {
+            for (variant, samples) in variants.iter().enumerate() {
+                let e = if engine == 0 { "sumie" } else { "vello" };
+                let p = if variant == 0 { "on" } else { "off" };
+                if let Some([p50, p95, p99]) = matched_stats::percentiles(samples) {
+                    println!(
+                        "pattern_ab_summary,{theme},{e},{p},n={},p50_ns={p50},p95_ns={p95},p99_ns={p99}",
+                        samples.len()
+                    );
+                } else {
+                    println!(
+                        "pattern_ab_summary,{theme},{e},{p},n={},percentiles=unavailable",
+                        samples.len()
+                    );
+                }
+            }
+        }
+        for (round, engine, slot, variant, ns) in records {
+            println!(
+                "pattern_ab_sample,{theme},{round},{},{slot},{},{ns}",
+                if engine == 0 { "sumie" } else { "vello" },
+                if variant == 0 { "on" } else { "off" }
+            );
+        }
+    }
+}
