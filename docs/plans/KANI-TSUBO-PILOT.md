@@ -1,11 +1,10 @@
 # Tsubo and Sumie Kani verification
 
-**Status: suite prepared, not yet run by Kani.** The GitHub-hosted workflow is
+**Status:** The original nine harnesses passed a hosted run; the three new
+extended-grid harnesses await their first verifier verdict. The GitHub-hosted workflow is
 scheduled weekly and manually dispatchable on an exact commit. It installs
 Kani 0.69.0 on a disposable Linux runner; it is separate from tests, MSRV and
-release gates. The Gitea workflow explicitly reports unavailable. The new
-workflow must first reach the default branch for manual dispatch. Tool
-installation, compatibility, runtime and the first verdict remain unverified.
+release gates. The Gitea workflow explicitly reports unavailable. The new extended-grid harnesses must reach the dispatched ref before they can be verified; their runtime and verdict remain unverified.
 
 Each named harness is run separately, from a clean tracked checkout, against
 its actual production function. The runner retains full verifier stdout and
@@ -21,6 +20,9 @@ loop-free harnesses require no unwind limit. The bounded domains are:
 | `tsubo_definite_fill_conservation` | 3 weights 0–7, positive total, room 0–255 | Widths bounded by room; widths plus remainder conserve room. |
 | `tsubo_definite_fill_eight_tracks` | 8 weights 0–7, positive total, room 0–65535 | Each width bounded, conserved sum, no remainder. |
 | `tsubo_rect_intersection_membership` | Arbitrary i32 origins, u32 sizes and i32 point | Intersection membership iff membership in both inputs; nonempty overlap contained in both saturated rectangles. |
+| `tsubo_extended_batch_short_atomic` | Two valid axes with 2 and 1 tracks, all three short buffer kinds and all shorter lengths, arbitrary uniform initial slot values | The exact short-buffer error and all caller backing arrays remain unchanged. |
+| `tsubo_extended_batch_late_invalid_atomic` | Valid first axis; second axis has zero weight or overflowing fixed sum; arbitrary uniform initial slot values | The indexed late-axis error is returned before any output, scratch or extent writes. |
+| `tsubo_extended_batch_success_contract` | Two axes, each with a fixed and positive fractional track; minima 0–15, weights 1–4, available 0–63, gaps 0–3; arbitrary uniform initial slot values | Batch prefix equals separately sized production axes, tails preserved, minima and fixed values held, extents equal sums and obey available-or-minimum bound. |
 | `sumie_rgb565_mix_exact` | All u16 source and destination and u8 coverage | Real `mix565` equals a separately expressed per-channel rounded source-over reference. |
 | `sumie_visible_row_index_bounds` | x −128..128, run and row lengths 0..128 | Exact interval; skip and slice endpoints stay within run and row. |
 | `sumie_rgba_blend_opaque_exact` | All opaque RGBA8 source/destination channels and u8 coverage | Actual premultiplied RGBA blend equals channel reference, including opaque alpha. |
@@ -38,3 +40,14 @@ On an approved disposable Linux runner install `kani-verifier` version 0.69.0,
 run `cargo kani setup`, `cargo fetch --locked`, and invoke
 `nu scripts/ci/kani_tsubo.nu <full-commit> <new-absolute-output-directory>`.
 A clean checkout and full exact SHA are mandatory; retain the resulting directory.
+
+
+The three extended-axis harnesses are newly added and **not yet run by Kani**.
+The ordinary deterministic examples exercise the same assertion code; they do
+not substitute for a verifier verdict. Loops use explicit unwind 16/16/24 with
+unwinding assertions. The success harness covers a two-axis, two-track-per-axis
+shape (one flexible track per axis), not arbitrary counts, multiple competing
+fractions, trees, spans, layout placement or all `u32` arithmetic. The atomic
+harnesses cover three-track batches with uniform-but-arbitrary initial values,
+not every batch shape. The single-axis comparison reuses production sizing and
+therefore is a batch segmentation check, not an independent CSS reference.
