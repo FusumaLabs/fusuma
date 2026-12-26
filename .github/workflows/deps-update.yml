@@ -66,15 +66,18 @@ jobs:
       - name: cargo update
         if: steps.mode.outputs.auto_release != 'true'
         run: nu scripts/ci/deps_update.nu update
-      - name: Install cargo-edit, git-cliff
+      - name: Install cargo-edit
         if: steps.mode.outputs.auto_release == 'true'
-        run: cargo install cargo-edit git-cliff --locked
+        run: cargo install cargo-edit --locked
       - name: cargo upgrade + update
         if: steps.mode.outputs.auto_release == 'true'
         run: nu scripts/ci/deps_update.nu upgrade
       - name: Anything to do?
         id: diff
         run: nu scripts/ci/deps_update.nu changed >> "$GITHUB_OUTPUT"
+      - name: Install pinned git-cliff for release preflight tests
+        if: steps.diff.outputs.changed == 'true'
+        run: nu scripts/ci/ensure_git_cliff.nu
       - name: Quality gate
         if: steps.diff.outputs.changed == 'true'
         run: nu scripts/ci/quality_gate.nu

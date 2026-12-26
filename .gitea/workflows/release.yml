@@ -36,12 +36,11 @@ jobs:
           . "$HOME/.cargo/env"
           rustup component add rustfmt clippy
       - uses: Swatinem/rust-cache@v2
-      - name: Install Nushell, git-cliff
+      - name: Install Nushell
         run: |
           V=0.116.1
           curl -fsSL --retry 5 --retry-all-errors -o /tmp/nu.tgz https://github.com/nushell/nushell/releases/download/$V/nu-$V-x86_64-unknown-linux-gnu.tar.gz && tar -xzf /tmp/nu.tgz -C /tmp
           sudo install -m 0755 /tmp/nu-$V-x86_64-unknown-linux-gnu/nu /usr/local/bin/nu || install -m 0755 /tmp/nu-$V-x86_64-unknown-linux-gnu/nu $HOME/.cargo/bin/nu
-          cargo install git-cliff --locked
       - name: Install system packages
         run: nu scripts/ci/apt.nu
       - name: Validate tag
@@ -49,6 +48,8 @@ jobs:
         run: nu scripts/ci/validate_tag.nu "${{ github.event.inputs.tag || github.ref_name }}" >> "$GITHUB_OUTPUT"
       - name: Versions match the tag
         run: nu scripts/ci/check_versions.nu "${{ steps.v.outputs.tag }}"
+      - name: Install pinned git-cliff for release preflight tests
+        run: nu scripts/ci/ensure_git_cliff.nu
       - name: Quality gate
         run: nu scripts/ci/quality_gate.nu
       - name: Release notes

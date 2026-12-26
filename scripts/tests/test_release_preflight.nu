@@ -3,10 +3,22 @@ use std/assert
 use runner.nu *
 use ../ci/release_preflight.nu [check-candidate verify-versions]
 use ../ci/release_changelog_preview.nu [preview]
+use ../ci/ensure_git_cliff.nu [matches]
+
+def 'test release preflight: exact cliff version required' [] {
+    assert (matches 'git-cliff 2.14.2')
+    assert (matches "git-cliff 2.14.2\n")
+    assert not (matches 'git-cliff 2.14.1')
+    assert not (matches 'git-cliff 2.14.20')
+    assert not (matches '')
+}
 
 def rejected [body: closure] { try { do $body | ignore; false } catch { true } }
 def fixture [] {
-    let root = ($env.TMPDIR | path join $'fusuma-release-preflight-(random uuid)')
+    # mktemp uses the platform's temporary directory even when TMPDIR is unset.
+    let made = (do { ^mktemp -d } | complete)
+    if $made.exit_code != 0 { error make {msg: 'cannot create release preflight fixture directory'} }
+    let root = ($made.stdout | str trim)
     mkdir ($root | path join crates alpha) ($root | path join fuzz)
     '[workspace]
 members = ["crates/alpha"]
@@ -35,6 +47,16 @@ version = "0.5.0"
     do { cd $root; ^git init -q; ^git config user.name Fixture; ^git config user.email fixture@example.invalid; ^git add Cargo.toml Cargo.lock fuzz crates; ^git commit -qm 'fixture'; }
     let sha = (do { cd $root; ^git rev-parse HEAD } | str trim)
     {root: $root, sha: $sha}
+}
+
+def 'test release preflight: fixture works with TMPDIR unset' [] {
+    with-env {} {
+        if 'TMPDIR' in ($env | columns) { hide-env TMPDIR }
+        let f = (fixture)
+        let outcome = (try { check-candidate $f.root $f.sha | ignore; null } catch {|e| $e })
+        rm -r $f.root
+        if $outcome != null { error make $outcome }
+    }
 }
 
 def 'test release preflight: clean exact candidate and dirty or wrong source' [] {

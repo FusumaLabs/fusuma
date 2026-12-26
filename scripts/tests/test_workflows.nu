@@ -84,6 +84,27 @@ def "test workflows: the nightlies are scheduled on both hosts" [] {
     }
 }
 
+# Every CI caller of the mandatory Nu suite provisions the same exact cliff
+# before the gate, under the same condition. No missing-tool skip is allowed.
+def "test workflows: quality gates provision pinned git-cliff" [] {
+    for host in ['.github' '.gitea'] {
+        for file in ['ci.yml' 'deps-update.yml' 'release.yml'] {
+            let wf = (open (root | path join $host workflows $file))
+            mut count = 0
+            for job in ($wf.jobs | values) {
+                let steps = ($job.steps? | default [])
+                for gate in ($steps | enumerate | where {|s| ($s.item.run? | default '') == 'nu scripts/ci/quality_gate.nu' }) {
+                    $count = $count + 1
+                    let preceding = ($steps | take $gate.index | where {|s| ($s.run? | default '') == 'nu scripts/ci/ensure_git_cliff.nu' })
+                    assert (($preceding | length) == 1) $'($host)/($file): one pinned prerequisite before quality gate'
+                    assert equal ($preceding | first | get -o if | default '') ($gate.item.if? | default '') $'($host)/($file): prerequisite condition matches gate'
+                }
+            }
+            assert ($count > 0) $'($host)/($file): quality gate missing'
+        }
+    }
+}
+
 def "test workflows: deps updates cover the fuzz lockfile" [] {
     assert ("fuzz/Cargo.lock" in $LOCKFILES)
 }
