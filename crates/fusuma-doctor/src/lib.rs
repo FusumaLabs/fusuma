@@ -11,7 +11,8 @@ mod targets;
 
 pub use model::{Area, Check, Checks, Kind, Level, SYSTEMS, builtin, parse};
 pub use probe::{
-    Os, Probe, System, at_least, expand, parse_version, target_listed, toolchain_listed,
+    Os, Probe, System, at_least, expand, parse_version, phone_host_fact, target_listed,
+    toolchain_listed,
 };
 pub use report::{
     AreaReport, Finding, Found, Report, Verdict, examine, fixes, json, kind_words, render, summary,

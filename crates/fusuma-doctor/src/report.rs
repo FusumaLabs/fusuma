@@ -131,18 +131,16 @@ fn look(area: &Area, probe: &dyn Probe, enforced: bool) -> AreaReport {
                 } else {
                     match c.any.iter().find(|w| probe.has(c.kind, w)) {
                         None => Found::No,
-                        Some(w) => match (&c.min, probe.version(w)) {
-                            (None, _) => Found::Yes(w.clone()),
-                            (Some(min), Some(v)) if crate::probe::at_least(&v, min) => {
-                                Found::Yes(w.clone())
-                            }
-                            (Some(min), Some(v)) => Found::Old(format!(
-                                "{} (needs {min})",
-                                v.lines().next().unwrap_or("").trim()
-                            )),
-                            (Some(min), None) => {
-                                Found::Old(format!("version unknown (needs {min})"))
-                            }
+                        Some(w) => match &c.min {
+                            None => Found::Yes(w.clone()),
+                            Some(min) => match probe.version(w) {
+                                Some(v) if crate::probe::at_least(&v, min) => Found::Yes(w.clone()),
+                                Some(v) => Found::Old(format!(
+                                    "{} (needs {min})",
+                                    v.lines().next().unwrap_or("").trim()
+                                )),
+                                None => Found::Old(format!("version unknown (needs {min})")),
+                            },
                         },
                     }
                 };
@@ -205,6 +203,7 @@ pub fn kind_words(kind: Kind) -> &'static str {
         Kind::Toolchain => "rustup toolchain",
         Kind::Env => "variable",
         Kind::Path => "path",
+        Kind::HostFact => "host observation",
         Kind::PkgConfig => "library",
     }
 }
