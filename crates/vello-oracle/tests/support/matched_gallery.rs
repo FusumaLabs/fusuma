@@ -449,7 +449,7 @@ mod readback_tests {
     }
 }
 
-/// Separate diagnostic run: timestamp marker passes bracket the frame's submissions
+/// Separate diagnostic run: timestamp marker passes with storage writes bracket the frame's submissions
 /// on the queue. They are *not* renderer pass times or a decomposition of host wait.
 /// GPU timestamps may include queue idle and have backend-dependent ordering and
 /// precision; the period is not a GPU-to-CPU clock correlation. The extra marker
@@ -482,14 +482,12 @@ fn charts_queue_timestamps() {
         ..Default::default()
     }))
     .expect("GPU adapter required");
-    let features = wgpu::Features::TIMESTAMP_QUERY;
-    if !adapter.features().contains(features) {
-        eprintln!(
-            "PERF02_TIMESTAMP_UNAVAILABLE adapter={:?} missing=TIMESTAMP_QUERY",
-            adapter.get_info()
-        );
-        return;
-    }
+    let supported = adapter.features().contains(wgpu::Features::TIMESTAMP_QUERY);
+    let features = if supported {
+        wgpu::Features::TIMESTAMP_QUERY
+    } else {
+        wgpu::Features::empty()
+    };
     let (device, queue) = pollster::block_on(adapter.request_device(&wgpu::DeviceDescriptor {
         label: Some("matched Charts timestamp diagnostic"),
         required_features: features,
@@ -497,10 +495,6 @@ fn charts_queue_timestamps() {
     }))
     .expect("timestamp device");
     let period = queue.get_timestamp_period();
-    assert!(
-        period.is_finite() && period > 0.0,
-        "invalid timestamp period"
-    );
     let mut g = Gpu::with_device(device.clone(), queue.clone(), WIDTH, HEIGHT).expect("Sumie GPU");
     g.set_fonts(fusuma_fonts::FontSet::default());
     let mut v = vello_oracle::gpu::from_device(device.clone(), queue.clone(), WIDTH, HEIGHT)
@@ -535,6 +529,19 @@ fn charts_queue_timestamps() {
             g.status().expect("GPU gate status");
         };
     gate_frame(&mut g, &mut v, &mut a, &mut b);
+    eprintln!("PERF02_PIXEL_GATE=PASS phase=before case={selected}");
+    if !supported || !period.is_finite() || period <= 0.0 {
+        let reason = if supported {
+            "invalid_period"
+        } else {
+            "feature_missing"
+        };
+        eprintln!(
+            "PERF02_TIMESTAMP_UNAVAILABLE case={selected} reason={reason} adapter={:?}",
+            adapter.get_info()
+        );
+        return;
+    }
     let queries = device.create_query_set(&wgpu::QuerySetDescriptor {
         label: Some("matched Charts timestamp markers"),
         ty: wgpu::QueryType::Timestamp,
@@ -547,9 +554,61 @@ fn charts_queue_timestamps() {
         usage: wgpu::BufferUsages::QUERY_RESOLVE | wgpu::BufferUsages::COPY_SRC,
         mapped_at_creation: false,
     });
+    // A real write prevents drivers from discarding empty marker passes. Each
+    // marker has its own dynamically aligned slot, checked after the run.
+    let stride = device.limits().min_storage_buffer_offset_alignment.max(4);
+    let marker_bytes = u64::from(stride) * u64::from(count);
+    let marker_storage = device.create_buffer(&wgpu::BufferDescriptor {
+        label: Some("Charts marker writes"),
+        size: marker_bytes,
+        usage: wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_SRC,
+        mapped_at_creation: false,
+    });
+    let marker_layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
+        label: Some("Charts marker layout"),
+        entries: &[wgpu::BindGroupLayoutEntry {
+            binding: 0,
+            visibility: wgpu::ShaderStages::COMPUTE,
+            ty: wgpu::BindingType::Buffer {
+                ty: wgpu::BufferBindingType::Storage { read_only: false },
+                has_dynamic_offset: true,
+                min_binding_size: wgpu::BufferSize::new(4),
+            },
+            count: None,
+        }],
+    });
+    let marker_bind = device.create_bind_group(&wgpu::BindGroupDescriptor {
+        label: Some("Charts marker bind group"),
+        layout: &marker_layout,
+        entries: &[wgpu::BindGroupEntry {
+            binding: 0,
+            resource: wgpu::BindingResource::Buffer(wgpu::BufferBinding {
+                buffer: &marker_storage,
+                offset: 0,
+                size: wgpu::BufferSize::new(4),
+            }),
+        }],
+    });
+    let marker_module = device.create_shader_module(wgpu::ShaderModuleDescriptor {
+        label: Some("Charts marker shader"),
+        source: wgpu::ShaderSource::Wgsl("@group(0) @binding(0) var<storage, read_write> output: u32; @compute @workgroup_size(1) fn main() { output = 0x5a17u; }".into()),
+    });
+    let marker_pipeline_layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
+        label: Some("Charts marker pipeline layout"),
+        bind_group_layouts: &[Some(&marker_layout)],
+        immediate_size: 0,
+    });
+    let marker_pipeline = device.create_compute_pipeline(&wgpu::ComputePipelineDescriptor {
+        label: Some("Charts marker compute pipeline"),
+        layout: Some(&marker_pipeline_layout),
+        module: &marker_module,
+        entry_point: Some("main"),
+        compilation_options: wgpu::PipelineCompilationOptions::default(),
+        cache: None,
+    });
     let readback = device.create_buffer(&wgpu::BufferDescriptor {
         label: Some("Charts timestamp readback"),
-        size: bytes,
+        size: bytes + marker_bytes,
         usage: wgpu::BufferUsages::COPY_DST | wgpu::BufferUsages::MAP_READ,
         mapped_at_creation: false,
     });
@@ -558,19 +617,22 @@ fn charts_queue_timestamps() {
             label: Some("Charts timestamp marker"),
         });
         {
-            let _pass = encoder.begin_compute_pass(&wgpu::ComputePassDescriptor {
-                label: Some("empty timestamp marker; not a renderer pass"),
+            let mut pass = encoder.begin_compute_pass(&wgpu::ComputePassDescriptor {
+                label: Some("storage-writing timestamp marker; not a renderer pass"),
                 timestamp_writes: Some(wgpu::ComputePassTimestampWrites {
                     query_set: &queries,
                     beginning_of_pass_write_index: beginning.then_some(index),
                     end_of_pass_write_index: (!beginning).then_some(index),
                 }),
             });
+            pass.set_pipeline(&marker_pipeline);
+            pass.set_bind_group(0, &marker_bind, &[index * stride]);
+            pass.dispatch_workgroups(1, 1, 1);
         }
         queue.submit([encoder.finish()]);
     };
     eprintln!(
-        "PERF02_TIMESTAMP_INFO case={selected} adapter={:?} period_ns={period} markers=empty_compute_passes extra_marker_submits_per_frame=2 query_resolve_submits=1 engine_submit_count=not_inferred pass_count=not_inferred; timestamps_do_not_decompose_host_wait",
+        "PERF02_TIMESTAMP_INFO case={selected} adapter={:?} period_ns={period} markers=storage_write_compute_passes extra_marker_submits_per_frame=2 query_resolve_submits=1 engine_submit_count=not_inferred pass_count=not_inferred; timestamps_do_not_decompose_host_wait",
         adapter.get_info()
     );
     let mut rows = Vec::with_capacity(samples * 4);
@@ -643,6 +705,7 @@ fn charts_queue_timestamps() {
     });
     encoder.resolve_query_set(&queries, 0..count, &resolved, 0);
     encoder.copy_buffer_to_buffer(&resolved, 0, &readback, 0, bytes);
+    encoder.copy_buffer_to_buffer(&marker_storage, 0, &readback, bytes, marker_bytes);
     queue.submit([encoder.finish()]);
     let (tx, rx) = std::sync::mpsc::channel();
     readback.slice(..).map_async(wgpu::MapMode::Read, move |r| {
@@ -651,18 +714,48 @@ fn charts_queue_timestamps() {
     device
         .poll(wgpu::PollType::wait_indefinitely())
         .expect("timestamp completion");
-    rx.recv()
-        .expect("timestamp callback")
-        .expect("timestamp map");
-    let mapped = readback
-        .slice(..)
-        .get_mapped_range()
-        .expect("timestamp data");
-    for (row, chunk) in rows.iter().zip(mapped.as_chunks::<16>().0) {
-        let begin = u64::from_le_bytes(chunk[..8].try_into().expect("start timestamp"));
-        let end = u64::from_le_bytes(chunk[8..].try_into().expect("end timestamp"));
-        let (ticks, nanoseconds) = matched_timestamp::duration(begin, end, period)
-            .expect("invalid or backwards timestamp");
+    let mapped_ok = rx.recv().is_ok_and(|result| result.is_ok());
+    let (values, markers_ok) = if mapped_ok {
+        let mapped = readback
+            .slice(..)
+            .get_mapped_range()
+            .expect("timestamp data");
+        let query_bytes = usize::try_from(bytes).expect("query bytes");
+        let values: Vec<_> = mapped[..query_bytes]
+            .as_chunks::<16>()
+            .0
+            .iter()
+            .map(|chunk| {
+                (
+                    u64::from_le_bytes(chunk[..8].try_into().expect("start timestamp")),
+                    u64::from_le_bytes(chunk[8..].try_into().expect("end timestamp")),
+                )
+            })
+            .collect();
+        let stride = stride as usize;
+        let markers_ok = mapped[query_bytes..]
+            .chunks_exact(stride)
+            .all(|slot| u32::from_le_bytes(slot[..4].try_into().expect("marker word")) == 0x5a17);
+        drop(mapped);
+        readback.unmap();
+        (values, markers_ok)
+    } else {
+        (Vec::new(), false)
+    };
+    // Pixel correctness is independent of whether the timestamps resolve.
+    gate_frame(&mut g, &mut v, &mut a, &mut b);
+    eprintln!("PERF02_PIXEL_GATE=PASS phase=after case={selected}");
+    if values.len() != rows.len() || !matched_timestamp::valid_set(&values, period, markers_ok) {
+        eprintln!(
+            "PERF02_TIMESTAMP_UNAVAILABLE case={selected} reason=invalid_flat_zero_or_missing_markers mapped={mapped_ok} markers_ok={markers_ok} timestamps={} expected={} pixel_gate=before_and_after",
+            values.len(),
+            rows.len()
+        );
+        return;
+    }
+    for (row, &(begin, end)) in rows.iter().zip(&values) {
+        let (ticks, nanoseconds) =
+            matched_timestamp::duration(begin, end, period).expect("timestamp set validated");
         let (sample, mode, engine, submit, wait, counters) = row;
         let counts = counters.map_or_else(
             || "unavailable".to_owned(),
@@ -676,11 +769,8 @@ fn charts_queue_timestamps() {
             mode
         );
     }
-    drop(mapped);
-    readback.unmap();
-    gate_frame(&mut g, &mut v, &mut a, &mut b);
     eprintln!(
-        "PERF02_TIMESTAMP_RESULT=PASS rows={} pixel_gate=before_and_after",
+        "PERF02_TIMESTAMP_RESULT=AVAILABLE rows={} pixel_gate=before_and_after",
         rows.len()
     );
 }
