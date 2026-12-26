@@ -714,3 +714,7 @@ mod tests {
         assert_eq!(scratch, [initial; 2]);
     }
 }
+
+#[cfg(any(test, kani))]
+#[path = "kani_extended_grid.rs"]
+mod kani_extended_grid;
