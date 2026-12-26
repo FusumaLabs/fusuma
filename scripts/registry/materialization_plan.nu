@@ -78,18 +78,25 @@ export def draft-plan [snapshot: list, candidates: list, third: list, ordinal: i
     {outcome: 'unexecuted-plan-only', ordinal: $ordinal, candidates: $chosen, original_index_sha256: $full_hash, index: ($index | sort-by destination), archives: $archives}
 }
 
-# Bound wrapper: rechecks previously inspected archive/index/lock inputs before
-# and after constructing the plan. This does not close TOCTOU, authenticate the
-# supplier, validate the Cargo config, materialize files or run a consumer.
-export def verified-plan [content: record, ordinal: int] {
-    recheck-archive-contents $content | ignore
+# Pure projection of a live content record. Like draft-plan, this has no
+# authority on its own: callers MUST independently recheck the complete content
+# immediately before and after the operation in which the plan is used.
+export def draft-bound-plan [content: record, ordinal: int] {
     let inventory = $content.inventory
     let archives = $inventory.index.archives
     let version = $archives.manifest.value.version
     let source = $archives.attribution.input.registry
     let candidates = ($PUBLISH | each {|name| {name: $name, version: $version, checksum: ($archives.manifest.value.packages | get $name), source: ($source | path join $'($name)-($version).crate')} })
     let third = ($inventory.inventory | each {|p| {name: $p.name, version: $p.version, checksum: $p.checksum, source: ($inventory.directory | path join $'($p.name)-($p.version).crate')} })
-    let result = (draft-plan $inventory.index.snapshot $candidates $third $ordinal)
+    draft-plan $inventory.index.snapshot $candidates $third $ordinal
+}
+
+# Bound wrapper: rechecks previously inspected archive/index/lock inputs before
+# and after constructing the plan. This does not close TOCTOU, authenticate the
+# supplier, validate the Cargo config, materialize files or run a consumer.
+export def verified-plan [content: record, ordinal: int] {
+    recheck-archive-contents $content | ignore
+    let result = (draft-bound-plan $content $ordinal)
     recheck-archive-contents $content | ignore
     $result
 }

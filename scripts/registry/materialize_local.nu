@@ -2,7 +2,8 @@
 # Opt-in local view only. Receipts are returned after complete readback, never
 # saved inside the view. Not race-proof: use a private, non-concurrently-mutated
 # parent and immutable inputs. No Cargo execution or provenance is established.
-use materialization_plan.nu [verified-plan]
+use materialization_plan.nu [draft-bound-plan]
+use archive_contents.nu [recheck-archive-contents]
 
 const MAX_FILE = 128000000
 const MAX_TOTAL = 512000000
@@ -64,7 +65,11 @@ def view-receipt [content: record, ordinal: int, root: string, plan: record] {
     }
     let expected = ($files | each {|f| $root | path join $f.path } | sort)
     if (tree-files $root 0 | sort) != $expected { fail 'unexpected or missing output entries' }
-    if (verified-plan $content $ordinal) != $plan { fail 'bound inputs changed during materialization' }
+    # The caller checked the full bound chain before constructing the plan.
+    # Repeat it after the readback rather than nesting two further full checks
+    # around a pure plan projection; no success is returned between boundaries.
+    recheck-archive-contents $content | ignore
+    if (draft-bound-plan $content $ordinal) != $plan { fail 'bound inputs changed during materialization' }
     {outcome: 'local-view-readback-only', destination: $root, ordinal: $ordinal, original_index_sha256: $plan.original_index_sha256, files: ($files | sort-by path)}
 }
 
@@ -75,7 +80,8 @@ export def recheck-view [content: record, receipt: record] {
     let ordinal = ($receipt | get -o ordinal)
     if ($root | describe) != 'string' or not ($root =~ '^/[A-Za-z0-9_./-]+$') or '..' in ($root | path split) or $root == '/' { fail 'invalid receipt destination' }
     if ($root | path expand --no-symlink) != $root or ($ordinal | describe) != 'int' { fail 'invalid receipt identity' }
-    let current = (view-receipt $content $ordinal $root (verified-plan $content $ordinal))
+    recheck-archive-contents $content | ignore
+    let current = (view-receipt $content $ordinal $root (draft-bound-plan $content $ordinal))
     if $current != $receipt { fail 'view receipt mismatch' }
     $current
 }
@@ -92,7 +98,8 @@ export def materialize [content: record, ordinal: int, destination: string] {
     let parent = ($root | path dirname)
     directory-chain $parent
     if ($root | path exists -n) { fail 'destination already exists' }
-    let plan = (verified-plan $content $ordinal)
+    recheck-archive-contents $content | ignore
+    let plan = (draft-bound-plan $content $ordinal)
     let count = (($plan.index | length) + ($plan.archives | length))
     if $count < 2 or $count > $MAX_FILES { fail 'invalid file count' }
     let total = (($plan.index | each {|f| $f.bytes | bytes length } | math sum) + ($plan.archives | each {|f| plain-file $f.source; (ls -l -D $f.source | first).size | into int } | math sum))

@@ -79,8 +79,12 @@ metadata hashes, checks future archive and index entries are absent, and checks
 the resolved predecessor dependencies. A second verified synthetic set makes
 the first package depend on the future second package; lock generation must
 fail for prefix 1 and no receipt or prefix 2 may appear. This full fixture passed
-locally with Cargo and rustc 1.90.0 on macOS; it took roughly 33 minutes because
-the current bound chain repeatedly rereads all archives. It removes its own
+locally with Cargo and rustc 1.90.0 on macOS; on the earlier implementation it
+took roughly 33 minutes because the bound chain repeatedly rereads all archives.
+The materializer now encloses its pure plan and file operations between two
+full-chain checks per call instead of repeating checks around each pure plan;
+the independent prefix graph check and final receipt check remain. The full
+fixture must be rerun before claiming its new elapsed time. It removes its own
 fixture files on success. Routine test runs print that the full fixture was not
 run unless opted in.
 

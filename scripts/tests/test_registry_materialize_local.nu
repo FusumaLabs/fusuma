@@ -54,6 +54,22 @@ def 'test materialize: bound inputs yield read-back local view only' [] {
     assert (($target | path join 'index' 'config.json') | path exists)
     for entry in $receipt.files { assert equal (open --raw ($target | path join $entry.path) | hash sha256) $entry.sha256 }
     assert equal (recheck-view $f.content $receipt) $receipt
+    # Changes after materialization must be detected before this view is used.
+    let leaf = (open --raw $f.leaf | into binary)
+    'changed archive' | save --raw --force $f.leaf
+    assert error {|| recheck-view $f.content $receipt }
+    $leaf | save --raw --force $f.leaf
+    let source = $f.content.inventory.index.archives.attribution.source
+    let lock = ($source | path join Cargo.lock)
+    let lock_bytes = (open --raw $lock | into binary)
+    'changed source' | save --raw --force $lock
+    assert error {|| recheck-view $f.content $receipt }
+    $lock_bytes | save --raw --force $lock
+    let index = ($f.content.inventory.index.archives.attribution.input.registry | path join index (index-path $PUBLISH.0))
+    let index_bytes = (open --raw $index | into binary)
+    'changed index' | save --raw --force $index
+    assert error {|| recheck-view $f.content $receipt }
+    $index_bytes | save --raw --force $index
     assert error {|| recheck-view $f.content ($receipt | update original_index_sha256 ('0' | fill -w 64 -c '0')) }
     let extra = ($target | path join '.unexpected')
     'extra' | save --raw $extra
