@@ -666,6 +666,9 @@ fn regression_hosted_overhang_retry_after_partial_text_draw() {
     let label = tree
         .label(Some(root), "ÎÉlévation Î", TextRole::Title)
         .unwrap();
+    let toast = tree.toast(Some(root)).unwrap();
+    tree.show_toast(toast, "Saved", 10000);
+    tree.advance(&theme, theme.motion.normal_ms);
     let mut renderer = FailAfterText {
         inner: surface(),
         armed: false,
@@ -683,8 +686,10 @@ fn regression_hosted_overhang_retry_after_partial_text_draw() {
         Some(SCREEN)
     );
     let rect = tree.rect(label).unwrap();
-    let outside = (0..SCREEN.h as i32)
-        .flat_map(|y| (0..SCREEN.w as i32).map(move |x| (x, y)))
+    let witness = Rect::new(rect.x - 12, rect.y - 12, rect.w + 24, rect.h + 24).intersect(&SCREEN);
+    assert!(witness.intersect(&tree.rect(toast).unwrap()).is_empty());
+    let outside = (witness.y..witness.bottom())
+        .flat_map(|y| (witness.x..witness.right()).map(move |x| (x, y)))
         .filter(|&(x, y)| {
             !rect.contains(Point::new(x, y))
                 && renderer.inner.pixel(x, y).unwrap() != theme.colors.background
@@ -734,6 +739,9 @@ fn regression_hosted_overhang_retry_after_partial_text_draw() {
     let fresh_label = fresh_tree
         .label(Some(fresh_root), "Élévation", TextRole::Title)
         .unwrap();
+    let fresh_toast = fresh_tree.toast(Some(fresh_root)).unwrap();
+    fresh_tree.show_toast(fresh_toast, "Saved", 10000);
+    fresh_tree.advance(&theme, theme.motion.normal_ms);
     fresh_tree.set_style(
         fresh_label,
         Style::new().width(fusuma_ui::Length::Fixed(width)),

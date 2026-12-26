@@ -205,7 +205,7 @@ impl<const N: usize> Tree<N> {
     }
 
     /// The place of toast `i` and the pixels it slides through.
-    fn toast_travel(&self, i: usize) -> Rect {
+    pub(crate) fn toast_travel(&self, i: usize) -> Rect {
         let r = self.nodes[i].rect;
         // Its travel, and the shadow round it.
         let m = self.shadow_reach;
