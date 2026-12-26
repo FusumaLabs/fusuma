@@ -5,8 +5,8 @@ use std::hint::black_box;
 use std::time::Instant;
 use tsubo::extended_grid::{BatchError, Scratch, Track};
 use tsubo::tree::{
-    ExtendedLayoutError, ExtendedTemplate, ExtendedTracks, ExtendedWorkspace, Nodes, Style,
-    layout_extended_many,
+    ExtendedIndexSlot, ExtendedLayoutError, ExtendedTemplate, ExtendedTracks, ExtendedWorkspace,
+    Nodes, Style, layout_extended_many, layout_extended_many_indexed,
 };
 use tsubo::{Length, Rect, Size};
 
@@ -105,42 +105,66 @@ fn extended_template_scaling() {
         let bounds = Rect::new(0, 0, 120, 10);
         let mut output = vec![0; 13 * grids];
         let mut scratch = vec![Scratch::default(); output.len()];
+        let mut index = vec![ExtendedIndexSlot::default(); grids];
         // Short scratch gives a real preflight prefix: duplicate checks, node lookups,
         // per-template constraints and axis validation. It excludes coverage/span checks.
-        for (phase, scratch_len) in [
-            ("preflight_prefix", output.len() - 1),
-            ("end_to_end", output.len()),
-        ] {
-            let mut timings = Vec::new();
-            let expected = if phase == "end_to_end" {
-                Ok(())
-            } else {
-                Err(ExtendedLayoutError::Workspace(BatchError::ScratchTooShort))
-            };
-            for i in 0..110 {
-                let start = Instant::now();
-                let result = black_box(layout_extended_many(
-                    &mut fixture,
-                    0,
-                    bounds,
-                    &templates,
-                    ExtendedWorkspace {
+        let mut baseline_rects = Vec::new();
+        let mut baseline_output = Vec::new();
+        for indexed in [false, true] {
+            for (phase, scratch_len) in [
+                ("preflight_prefix", output.len() - 1),
+                ("end_to_end", output.len()),
+            ] {
+                let mut timings = Vec::new();
+                let expected = if phase == "end_to_end" {
+                    Ok(())
+                } else {
+                    Err(ExtendedLayoutError::Workspace(BatchError::ScratchTooShort))
+                };
+                for i in 0..110 {
+                    let start = Instant::now();
+                    let workspace = ExtendedWorkspace {
                         output: &mut output,
                         scratch: &mut scratch[..scratch_len],
-                    },
-                ));
-                let elapsed = start.elapsed().as_nanos();
-                assert_eq!(result, expected);
-                if i >= 10 {
-                    timings.push(elapsed);
+                    };
+                    let result = black_box(if indexed {
+                        layout_extended_many_indexed(
+                            &mut fixture,
+                            0,
+                            bounds,
+                            &templates,
+                            workspace,
+                            &mut index,
+                        )
+                        .map_err(|error| match error {
+                            tsubo::tree::IndexedExtendedLayoutError::Layout(error) => error,
+                            tsubo::tree::IndexedExtendedLayoutError::IndexTooShort => {
+                                panic!("index capacity")
+                            }
+                        })
+                    } else {
+                        layout_extended_many(&mut fixture, 0, bounds, &templates, workspace)
+                    });
+                    let elapsed = start.elapsed().as_nanos();
+                    assert_eq!(result, expected);
+                    if i >= 10 {
+                        timings.push(elapsed);
+                    }
                 }
+                timings.sort_unstable();
+                println!(
+                    "extended_templates indexed={indexed} nodes={nodes} templates={grids} phase={phase} p50_ns={} p95_ns={}",
+                    timings[49], timings[94]
+                );
             }
-            timings.sort_unstable();
-            println!(
-                "extended_templates nodes={nodes} templates={grids} phase={phase} p50_ns={} p95_ns={}",
-                timings[49], timings[94]
-            );
+            assert_eq!(fixture.rects[fixture.root_children + 1].w, 10);
+            if indexed {
+                assert_eq!(fixture.rects, baseline_rects);
+                assert_eq!(output, baseline_output);
+            } else {
+                baseline_rects.clone_from(&fixture.rects);
+                baseline_output.clone_from(&output);
+            }
         }
-        assert_eq!(fixture.rects[fixture.root_children + 1].w, 10);
     }
 }

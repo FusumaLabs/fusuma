@@ -94,7 +94,17 @@ grid can sit below the root: each entry names a node and its borrowed tracks, th
 sum of every entry's columns and rows has to fit the caller's output and scratch,
 and duplicate or missing entries are rejected before any geometry changes. It
 recomputes its subtree and rejects non-start `align-content`, dense placement and
-templates on nodes outside the subtree. The toolkit
+templates on nodes outside the subtree. `layout_extended_many_indexed` is an opt-in
+alternative for `Ord` node IDs: it rebuilds a validated sorted index in one
+caller-owned slot per template and uses it in placement without enlarging nodes.
+It preserves failure-atomic tree geometry; the index is scratch even on errors.
+A standalone optimized probe on the M4 Pro (100 samples, late templates) measured
+legacy/indexed median preflight prefix 861/67 µs and whole layout 1,389/357 µs at
+10,000 nodes/128 templates, with output and rectangle parity. At 100 nodes/one
+template the median whole-layout times were both 5.0 µs and indexed preflight
+was slower (0.29 vs 0.17 µs); it is not a universal improvement. The prefix
+stops at a short scratch error and is not isolated sizing or full validation.
+Hosted feature, browser, and broader performance gates remain required. The toolkit
 walk in `fusuma-ui` is still unchanged, so CSS-06 remains open; descendants
 whose definite size depends on layout cannot be supplied until their sizes are
 known. The standalone tests check failure atomicity; hosted feature, tree,

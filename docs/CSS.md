@@ -38,7 +38,7 @@ Legend: **yes**, **partly** (what is missing is said), **no, by choice**, **no, 
 
 | CSS | Fusuma | Where |
 |---|---|---|
-| `display: grid`, `grid-template-columns` | partly: `Tree::grid` supports equal columns; `grid_tracks` takes the first eight fixed, auto, fill or fixed/fixed `Track::minmax` columns. `tsubo::tree::layout_extended` is an opt-in, caller-workspace root grid with borrowed fixed/`minmax(fixed, fr)` column and row templates, column spans and nested compact subtrees; `layout_extended_many` takes the same templates for any number of named grids in one subtree, each one still caller-owned and fully preflighted | `tsubo/src/wrap.rs` (`Cells`), `style::Track`, `tsubo/src/tree.rs` |
+| `display: grid`, `grid-template-columns` | partly: `Tree::grid` supports equal columns; `grid_tracks` takes the first eight fixed, auto, fill or fixed/fixed `Track::minmax` columns. `tsubo::tree::layout_extended` is an opt-in, caller-workspace root grid with borrowed fixed/`minmax(fixed, fr)` column and row templates, column spans and nested compact subtrees; `layout_extended_many` takes the same templates for any number of named grids in one subtree, each one still caller-owned and fully preflighted; `layout_extended_many_indexed` optionally trades caller-owned index slots for faster lookups when node IDs are ordered | `tsubo/src/wrap.rs` (`Cells`), `style::Track`, `tsubo/src/tree.rs` |
 | `repeat(auto-fill, ...)`, `auto-fit` | partly: `auto_fill` counts fitting equal columns; not general CSS repeat, auto-fit collapsing or track-list semantics | `tsubo/src/areas.rs` |
 | `grid-column` / `grid-row` spans | yes: `Style::span` | |
 | `grid-template-areas` | yes: `Areas` | `tsubo/src/areas.rs` |

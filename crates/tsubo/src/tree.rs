@@ -1121,6 +1121,125 @@ pub struct ExtendedTemplate<'a, Id> {
     pub tracks: ExtendedTracks<'a>,
 }
 
+/// Failure of the indexed extended-grid entry point.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum IndexedExtendedLayoutError {
+    /// The caller-owned template index has too few slots.
+    IndexTooShort,
+    /// The same tree, track, span or sizing error returned by the unindexed API.
+    Layout(ExtendedLayoutError),
+}
+
+impl From<ExtendedLayoutError> for IndexedExtendedLayoutError {
+    fn from(error: ExtendedLayoutError) -> Self {
+        Self::Layout(error)
+    }
+}
+
+/// A caller-owned slot for indexing one extended template. Its contents are
+/// scratch and may be changed even if layout fails.
+#[derive(Clone, Copy, Debug, Default)]
+pub struct ExtendedIndexSlot {
+    template: usize,
+    offset: usize,
+    seen: bool,
+}
+
+#[derive(Clone, Copy)]
+struct ExtendedIndex<'a, Id> {
+    slots: &'a [ExtendedIndexSlot],
+    compare: fn(&Id, &Id) -> core::cmp::Ordering,
+}
+
+impl<Id: Copy + PartialEq> ExtendedIndex<'_, Id> {
+    fn find(&self, templates: &[ExtendedTemplate<'_, Id>], id: Id) -> Option<(usize, usize)> {
+        self.slots
+            .binary_search_by(|slot| (self.compare)(&templates[slot.template].node, &id))
+            .ok()
+            .map(|pos| {
+                let slot = self.slots[pos];
+                (slot.template, slot.offset)
+            })
+    }
+}
+
+/// Indexed variant of [`layout_extended_many`] for trees with ordered node IDs.
+///
+/// `index` needs at least one slot per template. It is overwritten and sorted
+/// on every call; extra slots are unchanged. This builds and validates the index
+/// from the actual subtree, not from caller assertions. Tree geometry remains
+/// unchanged on any error; as with the unindexed API, sizing workspace may be
+/// modified on invalid spans. Index contents may change on any error. When more
+/// than one input is invalid, the reported error may differ from the unindexed
+/// API. Node IDs must have an `Ord` consistent with their `PartialEq`.
+///
+/// # Errors
+/// Returns the same classes of errors as [`layout_extended_many`], and
+/// `IndexTooShort` when the caller's index has fewer slots than templates.
+pub fn layout_extended_many_indexed<T: Nodes>(
+    tree: &mut T,
+    root: T::Id,
+    bounds: Rect,
+    templates: &[ExtendedTemplate<'_, T::Id>],
+    workspace: ExtendedWorkspace<'_>,
+    index: &mut [ExtendedIndexSlot],
+) -> Result<(), IndexedExtendedLayoutError>
+where
+    T::Id: Ord,
+{
+    if index.len() < templates.len() {
+        return Err(IndexedExtendedLayoutError::IndexTooShort);
+    }
+    let index = &mut index[..templates.len()];
+    let mut offset = 0usize;
+    for (i, entry) in templates.iter().enumerate() {
+        index[i] = ExtendedIndexSlot {
+            template: i,
+            offset,
+            seen: false,
+        };
+        offset = offset
+            .checked_add(entry.tracks.columns.len())
+            .and_then(|n| n.checked_add(entry.tracks.rows.len()))
+            .ok_or(ExtendedLayoutError::Workspace(BatchError::CountOverflow))?;
+    }
+    index.sort_unstable_by(|a, b| templates[a.template].node.cmp(&templates[b.template].node));
+    if index
+        .windows(2)
+        .any(|p| templates[p[0].template].node == templates[p[1].template].node)
+    {
+        return Err(ExtendedLayoutError::InvalidTemplate.into());
+    }
+    let mut node = Some(root);
+    while let Some(id) = node {
+        match index.binary_search_by(|slot| templates[slot.template].node.cmp(&id)) {
+            Ok(pos) => index[pos].seen = true,
+            Err(_) if tree.style(id).cols > 8 => {
+                return Err(ExtendedLayoutError::InvalidTemplate.into());
+            }
+            Err(_) => {}
+        }
+        node = tree
+            .first_child(id)
+            .or_else(|| after_subtree(tree, id, root));
+    }
+    if index.iter().any(|slot| !slot.seen) {
+        return Err(ExtendedLayoutError::InvalidTemplate.into());
+    }
+    layout_extended_many_inner(
+        tree,
+        root,
+        bounds,
+        templates,
+        workspace,
+        Some(ExtendedIndex {
+            slots: index,
+            compare: T::Id::cmp,
+        }),
+    )
+    .map_err(IndexedExtendedLayoutError::Layout)
+}
+
 /// Lay out a subtree with caller-supplied templates for any number of its grids.
 ///
 /// Every template must name a distinct node in the subtree and have fixed width
@@ -1147,14 +1266,25 @@ pub fn layout_extended_many<T: Nodes>(
     templates: &[ExtendedTemplate<'_, T::Id>],
     workspace: ExtendedWorkspace<'_>,
 ) -> Result<(), ExtendedLayoutError> {
+    layout_extended_many_inner(tree, root, bounds, templates, workspace, None)
+}
+
+fn layout_extended_many_inner<T: Nodes>(
+    tree: &mut T,
+    root: T::Id,
+    bounds: Rect,
+    templates: &[ExtendedTemplate<'_, T::Id>],
+    workspace: ExtendedWorkspace<'_>,
+    index: Option<ExtendedIndex<'_, T::Id>>,
+) -> Result<(), ExtendedLayoutError> {
     let ExtendedWorkspace { output, scratch } = workspace;
     let mut total = 0usize;
     for (i, entry) in templates.iter().enumerate() {
-        if templates[..i].iter().any(|other| other.node == entry.node) {
+        if index.is_none() && templates[..i].iter().any(|other| other.node == entry.node) {
             return Err(ExtendedLayoutError::InvalidTemplate);
         }
-        let mut found = false;
-        let mut node = Some(root);
+        let mut found = index.is_some();
+        let mut node = if found { None } else { Some(root) };
         while let Some(id) = node {
             if id == entry.node {
                 found = true;
@@ -1213,7 +1343,7 @@ pub fn layout_extended_many<T: Nodes>(
     if scratch.len() < total {
         return Err(ExtendedLayoutError::Workspace(BatchError::ScratchTooShort));
     }
-    let mut node = Some(root);
+    let mut node = if index.is_some() { None } else { Some(root) };
     while let Some(id) = node {
         if tree.style(id).cols > 8 && !templates.iter().any(|entry| entry.node == id) {
             return Err(ExtendedLayoutError::InvalidTemplate);
@@ -1293,7 +1423,7 @@ pub fn layout_extended_many<T: Nodes>(
             .first_child(id)
             .or_else(|| after_subtree(tree, id, root));
     }
-    layout_with_resolved_many(tree, root, bounds, templates, output);
+    layout_with_resolved_many(tree, root, bounds, templates, output, index);
     Ok(())
 }
 
@@ -1303,7 +1433,7 @@ fn layout_with_resolved<T: Nodes>(
     bounds: Rect,
     resolved: Option<ResolvedRoot<'_>>,
 ) {
-    layout_with_resolved_inner(tree, root, bounds, resolved, &[], &[]);
+    layout_with_resolved_inner(tree, root, bounds, resolved, &[], &[], None);
 }
 
 fn layout_with_resolved_many<T: Nodes>(
@@ -1312,8 +1442,9 @@ fn layout_with_resolved_many<T: Nodes>(
     bounds: Rect,
     templates: &[ExtendedTemplate<'_, T::Id>],
     output: &[u32],
+    index: Option<ExtendedIndex<'_, T::Id>>,
 ) {
-    layout_with_resolved_inner(tree, root, bounds, None, templates, output);
+    layout_with_resolved_inner(tree, root, bounds, None, templates, output, index);
 }
 
 fn layout_with_resolved_inner<T: Nodes>(
@@ -1323,6 +1454,7 @@ fn layout_with_resolved_inner<T: Nodes>(
     resolved: Option<ResolvedRoot<'_>>,
     templates: &[ExtendedTemplate<'_, T::Id>],
     output: &[u32],
+    index: Option<ExtendedIndex<'_, T::Id>>,
 ) {
     // Nothing marked and the same bounds: everything is where it was put.
     if !tree.dirty(root).any(Dirty::WORK) && root_rect(tree, root, bounds) == tree.rect(root) {
@@ -1333,7 +1465,7 @@ fn layout_with_resolved_inner<T: Nodes>(
     let met = measure_walk(tree, root, false, Some(bounds.w), turned);
     put(tree, root, root_rect(tree, root, bounds));
     // With no wrapping row waiting for its width, this is the last walk: it clears the marks as it goes.
-    place_walk_resolved(tree, root, !met.soft, resolved, templates, output);
+    place_walk_resolved(tree, root, !met.soft, resolved, templates, output, index);
     if !met.soft {
         return;
     }
@@ -1345,7 +1477,7 @@ fn layout_with_resolved_inner<T: Nodes>(
             break;
         }
         put(tree, root, root_rect(tree, root, bounds));
-        place_walk_resolved(tree, root, false, resolved, templates, output);
+        place_walk_resolved(tree, root, false, resolved, templates, output, index);
     }
     clear(tree, root);
 }
@@ -1735,7 +1867,7 @@ pub fn place<T: Nodes>(tree: &mut T, id: T::Id, rect: Rect) {
 /// Places the children of every box under `top` (which has its rectangle) that is marked for it, parents before children.
 /// `last` clears the marks on the way.
 fn place_walk<T: Nodes>(tree: &mut T, top: T::Id, last: bool) {
-    place_walk_resolved(tree, top, last, None, &[], &[]);
+    place_walk_resolved(tree, top, last, None, &[], &[], None);
 }
 
 fn place_walk_resolved<T: Nodes>(
@@ -1745,6 +1877,7 @@ fn place_walk_resolved<T: Nodes>(
     resolved: Option<ResolvedRoot<'_>>,
     templates: &[ExtendedTemplate<'_, T::Id>],
     output: &[u32],
+    index: Option<ExtendedIndex<'_, T::Id>>,
 ) {
     let mut cur = Some(top);
     while let Some(id) = cur {
@@ -1757,17 +1890,29 @@ fn place_walk_resolved<T: Nodes>(
         if d.any(Dirty::PLACE) {
             let mut offset = 0;
             let mut selected = if id == top { resolved } else { None };
-            for entry in templates {
-                let c = entry.tracks.columns.len();
-                let n = c + entry.tracks.rows.len();
-                if entry.node == id {
+            if let Some(index) = index {
+                if let Some((i, offset)) = index.find(templates, id) {
+                    let entry = &templates[i];
+                    let c = entry.tracks.columns.len();
+                    let n = c + entry.tracks.rows.len();
                     selected = Some(ResolvedRoot {
                         columns: &output[offset..offset + c],
                         rows: &output[offset + c..offset + n],
                     });
-                    break;
                 }
-                offset += n;
+            } else {
+                for entry in templates {
+                    let c = entry.tracks.columns.len();
+                    let n = c + entry.tracks.rows.len();
+                    if entry.node == id {
+                        selected = Some(ResolvedRoot {
+                            columns: &output[offset..offset + c],
+                            rows: &output[offset + c..offset + n],
+                        });
+                        break;
+                    }
+                    offset += n;
+                }
             }
             place_children_resolved(tree, id, selected);
         }
@@ -3414,6 +3559,214 @@ mod extended_tree_tests {
         assert_eq!(tree.rects, original.rects);
         assert_eq!(tree.sizes, original.sizes);
         assert_eq!(tree.dirty, original.dirty);
+    }
+
+    #[test]
+    fn indexed_extended_grid_matches_unordered_templates_and_rejects_atomically() {
+        use super::{
+            ExtendedIndexSlot, ExtendedTemplate, IndexedExtendedLayoutError, layout_extended_many,
+            layout_extended_many_indexed,
+        };
+        let root_columns = [Track::Fixed(1202)];
+        let root_rows = [Track::Fixed(300)];
+        let columns = [Track::Fixed(91); 12];
+        let rows = [Track::Fixed(40), Track::Fixed(180), Track::Fixed(64)];
+        let tracks = ExtendedTracks {
+            columns: &columns,
+            rows: &rows,
+        };
+        let root_tracks = ExtendedTracks {
+            columns: &root_columns,
+            rows: &root_rows,
+        };
+        // Node order differs from template order, and the two outputs have different lengths.
+        let entries = [
+            ExtendedTemplate { node: 1, tracks },
+            ExtendedTemplate {
+                node: 0,
+                tracks: root_tracks,
+            },
+        ];
+        let mut baseline = Nested::new();
+        baseline.styles[0].cols = 1;
+        let mut indexed = baseline.clone();
+        let mut a = [0; 17];
+        let mut b = [0; 17];
+        let mut sa = [Scratch::default(); 17];
+        let mut sb = [Scratch::default(); 17];
+        let mut index = [ExtendedIndexSlot::default(); 3];
+        index[2] = ExtendedIndexSlot {
+            template: 19,
+            offset: 23,
+            seen: true,
+        };
+        let bounds = Rect::new(0, 0, 1202, 300);
+        layout_extended_many(
+            &mut baseline,
+            0,
+            bounds,
+            &entries,
+            ExtendedWorkspace {
+                output: &mut a,
+                scratch: &mut sa,
+            },
+        )
+        .unwrap();
+        layout_extended_many_indexed(
+            &mut indexed,
+            0,
+            bounds,
+            &entries,
+            ExtendedWorkspace {
+                output: &mut b,
+                scratch: &mut sb,
+            },
+            &mut index,
+        )
+        .unwrap();
+        assert_eq!(a, b);
+        assert_eq!(baseline.rects, indexed.rects);
+        assert_eq!(baseline.sizes, indexed.sizes);
+        assert_eq!(baseline.dirty, indexed.dirty);
+        assert_eq!(index[2].template, 19); // caller's unused tail stays untouched
+        assert_eq!(index[2].offset, 23);
+        assert!(index[2].seen);
+
+        let original = indexed.clone();
+        let duplicate = [entries[0], entries[0]];
+        let outside = [entries[0], ExtendedTemplate { node: 99, tracks }];
+        let missing = [entries[1]];
+        for (templates, index_len, expected) in [
+            (&entries[..], 1, IndexedExtendedLayoutError::IndexTooShort),
+            (
+                &duplicate[..],
+                2,
+                IndexedExtendedLayoutError::Layout(ExtendedLayoutError::InvalidTemplate),
+            ),
+            (
+                &outside[..],
+                2,
+                IndexedExtendedLayoutError::Layout(ExtendedLayoutError::InvalidTemplate),
+            ),
+            (
+                &missing[..],
+                2,
+                IndexedExtendedLayoutError::Layout(ExtendedLayoutError::InvalidTemplate),
+            ),
+        ] {
+            assert_eq!(
+                layout_extended_many_indexed(
+                    &mut indexed,
+                    0,
+                    bounds,
+                    templates,
+                    ExtendedWorkspace {
+                        output: &mut b,
+                        scratch: &mut sb
+                    },
+                    &mut index[..index_len]
+                ),
+                Err(expected)
+            );
+            assert_eq!(indexed.rects, original.rects);
+            assert_eq!(indexed.sizes, original.sizes);
+            assert_eq!(indexed.dirty, original.dirty);
+        }
+        // An invalid axis and short scratch must be rejected before sizing writes.
+        let bad_columns = [Track::Fraction { min: 0, weight: 0 }; 12];
+        let bad_entries = [
+            ExtendedTemplate {
+                node: 1,
+                tracks: ExtendedTracks {
+                    columns: &bad_columns,
+                    rows: &rows,
+                },
+            },
+            entries[1],
+        ];
+        let before_output = b;
+        let before_scratch = sb;
+        let bad = layout_extended_many_indexed(
+            &mut indexed,
+            0,
+            bounds,
+            &bad_entries,
+            ExtendedWorkspace {
+                output: &mut b,
+                scratch: &mut sb,
+            },
+            &mut index,
+        );
+        assert_eq!(
+            bad,
+            Err(IndexedExtendedLayoutError::Layout(
+                ExtendedLayoutError::Workspace(BatchError::InvalidAxis {
+                    index: 0,
+                    error: crate::extended_grid::Error::ZeroWeight
+                })
+            ))
+        );
+        assert_eq!(b, before_output);
+        assert_eq!(sb, before_scratch);
+        assert_eq!(
+            layout_extended_many_indexed(
+                &mut indexed,
+                0,
+                bounds,
+                &entries,
+                ExtendedWorkspace {
+                    output: &mut b,
+                    scratch: &mut sb[..16]
+                },
+                &mut index
+            ),
+            Err(IndexedExtendedLayoutError::Layout(
+                ExtendedLayoutError::Workspace(BatchError::ScratchTooShort)
+            ))
+        );
+        assert_eq!(b, before_output);
+        assert_eq!(sb, before_scratch);
+        assert_eq!(indexed.rects, original.rects);
+        assert_eq!(indexed.sizes, original.sizes);
+        assert_eq!(indexed.dirty, original.dirty);
+
+        indexed.styles[2].row_span = 9;
+        let original = indexed.clone();
+        assert_eq!(
+            layout_extended_many_indexed(
+                &mut indexed,
+                0,
+                bounds,
+                &entries,
+                ExtendedWorkspace {
+                    output: &mut b,
+                    scratch: &mut sb
+                },
+                &mut index
+            ),
+            Err(IndexedExtendedLayoutError::Layout(
+                ExtendedLayoutError::InvalidSpan
+            ))
+        );
+        assert_eq!(indexed.rects, original.rects);
+        assert_eq!(indexed.sizes, original.sizes);
+        assert_eq!(indexed.dirty, original.dirty);
+        assert_eq!(
+            layout_extended_many_indexed(
+                &mut indexed,
+                0,
+                bounds,
+                &entries,
+                ExtendedWorkspace {
+                    output: &mut b[..16],
+                    scratch: &mut sb
+                },
+                &mut index
+            ),
+            Err(IndexedExtendedLayoutError::Layout(
+                ExtendedLayoutError::Workspace(BatchError::OutputTooShort)
+            ))
+        );
     }
 
     #[test]
