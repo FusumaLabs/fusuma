@@ -33,7 +33,7 @@ complete; the timeout was not simply an uncompleted unwinding pass.
 
 ## Optional exact-domain partition pilot (verifier verdict pending)
 
-The manual-only `Kani damage partition pilot` workflow runs four independent
+The opt-in `damage_pilot` job in the existing `Kani bounded verification` workflow runs four independent
 harnesses on a checked clean exact SHA using Kani 0.69.0. They call a common
 body containing the **unchanged**
 construction, production calls and assertions. Partition only `x[0]` into the
@@ -69,6 +69,20 @@ candidate, it can also be run directly:
 ```sh
 nu scripts/ci/kani_damage_partitions.nu <exact-full-commit-sha> <new-absolute-output-directory>
 ```
+
+GitHub dispatch uses the already registered workflow rather than a new workflow
+file that GitHub cannot dispatch until it exists on the default branch. The
+ordinary engine job still runs, including the original damage proof; the pilot
+is a separate additive job with its own exact-SHA output and artifact. The
+candidate ref must contain this input and pilot job. Once the workflow version
+supporting the input is recognized by GitHub, dispatch it as follows:
+
+```sh
+gh workflow run kani-tsubo.yml -R FusumaLabs/fusuma --ref <candidate-ref> -f expected_sha=<exact-full-commit-sha> -f damage_pilot=true
+```
+
+The pilot does not run on the schedule or by default. Hosted dispatch behavior
+and all pilot verifier verdicts remain unverified until the parent runs them.
 
 The complete original project driver verifies exact clean source and writes a
 receipt for every baseline harness:

@@ -37,10 +37,24 @@ def 'test pilot: baseline proof and registered partitions retain the same contra
 }
 
 def 'test pilot: explicit dispatch and separate four-verdict driver' [] {
-    let workflow = (open --raw ($ROOT | path join .github workflows kani-damage-pilot.yml))
+    let workflow = (open --raw ($ROOT | path join .github workflows kani-tsubo.yml))
     let driver = (open --raw ($ROOT | path join scripts ci kani_damage_partitions.nu))
+    let parsed = (open ($ROOT | path join .github workflows kani-tsubo.yml))
+    assert equal $parsed.on.workflow_dispatch.inputs.damage_pilot.default false
+    assert equal $parsed.on.workflow_dispatch.inputs.damage_pilot.type 'boolean'
+    assert equal ($parsed.jobs.kani-engines | get -o if) null
+    assert equal ($parsed.jobs.damage-partitions | get if) "github.event_name == 'workflow_dispatch' && inputs.damage_pilot == true"
     assert ($workflow | str contains 'workflow_dispatch:')
-    assert (not ($workflow | str contains 'schedule:'))
+    assert ($workflow | str contains 'schedule:')
+    assert ($workflow | str contains 'damage_pilot:')
+    assert ($workflow | str contains 'default: false')
+    assert ($workflow | str contains "if: github.event_name == 'workflow_dispatch' && inputs.damage_pilot == true")
+    assert ($workflow | str contains 'kani-engines:')
+    assert ($workflow | str contains 'run: nu scripts/ci/kani_tsubo.nu')
+    assert ($workflow | str contains 'run: nu scripts/ci/kani_damage_partitions.nu')
+    assert ($workflow | str contains 'kani-damage-partitions-${{ github.sha }}-${{ github.run_attempt }}')
+    assert ($workflow | str contains 'EXPECTED_SHA: ${{ inputs.expected_sha }}')
+    assert (not (($ROOT | path join .github workflows kani-damage-pilot.yml) | path exists))
     assert ($workflow | str contains 'cargo install --locked --version 0.69.0 kani-verifier')
     assert ($driver | str contains 'for p in (partitions)')
     assert ($driver | str contains 'require-verdict $result')
