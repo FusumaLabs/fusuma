@@ -123,6 +123,84 @@ fn unrelated_scroll_sibling_cannot_clip_title_ink() {
     assert_pixels(&left, &right, "unrelated scroll sibling");
 }
 
+#[test]
+fn disjoint_toast_keeps_ink_and_incremental_frames_match_fresh() {
+    let theme = Theme::FUSUMA.scaled(150);
+    let (mut tree, label) = sibling_scene(false);
+    let root = tree.root().unwrap();
+    let toast = tree.toast(Some(root)).unwrap();
+    let mut retained = surface();
+    tree.update(&retained, &theme, SCREEN);
+    tree.paint_frame(&mut retained, &theme, SCREEN).unwrap();
+    let rect = tree.rect(label).unwrap();
+    assert!(outside_pixels(&retained, rect, theme.colors.background) > 0);
+
+    tree.show_toast(toast, "Saved", 10000);
+    for dt in [0, 20, theme.motion.normal_ms] {
+        tree.advance(&theme, dt);
+        tree.update(&retained, &theme, SCREEN);
+        let toast_rect = tree.rect(toast).unwrap();
+        assert!(toast_rect.intersect(&rect).is_empty());
+        tree.paint_frame(&mut retained, &theme, SCREEN).unwrap();
+        assert!(
+            outside_pixels(&retained, rect, theme.colors.background) > 0,
+            "disjoint active toast must not clip the overhang"
+        );
+        assert_pixels(&retained, &fresh(&tree, &theme), "toast enters");
+    }
+    tree.hide_toast(toast);
+    for dt in [20, theme.motion.normal_ms.saturating_mul(2)] {
+        tree.advance(&theme, dt);
+        tree.update(&retained, &theme, SCREEN);
+        tree.paint_frame(&mut retained, &theme, SCREEN).unwrap();
+        assert_pixels(&retained, &fresh(&tree, &theme), "toast leaves");
+    }
+    assert!(!tree.is_toast_shown(toast));
+}
+
+#[test]
+fn overlapping_toast_lifecycle_matches_fresh_frames() {
+    let theme = Theme::FUSUMA.scaled(150);
+    let mut tree = Tree::<8>::new();
+    let root = tree
+        .column(None, Style::new().padding(24).align(CrossAlign::Center))
+        .unwrap();
+    let spacer = tree
+        .spacer(Some(root), Style::new().height(Length::Fixed(0)))
+        .unwrap();
+    let label = tree.label(Some(root), ACCENTED, TextRole::Title).unwrap();
+    let toast = tree.toast(Some(root)).unwrap();
+    let mut retained = surface();
+    tree.show_toast(toast, "Saved", 10000);
+    tree.update(&retained, &theme, SCREEN);
+    let toast_y = tree.rect(toast).unwrap().y;
+    let h = tree.rect(label).unwrap().h;
+    let height = (toast_y - 24 - (h / 2) as i32).max(0) as u32;
+    tree.set_style(spacer, Style::new().height(Length::Fixed(height)));
+    tree.update(&retained, &theme, SCREEN);
+    assert!(
+        !tree
+            .rect(toast)
+            .unwrap()
+            .intersect(&tree.rect(label).unwrap())
+            .is_empty(),
+        "fixture must overlap the actual toast panel"
+    );
+    for dt in [0, 20, theme.motion.normal_ms] {
+        tree.advance(&theme, dt);
+        tree.update(&retained, &theme, SCREEN);
+        tree.paint_frame(&mut retained, &theme, SCREEN).unwrap();
+        assert_pixels(&retained, &fresh(&tree, &theme), "overlapping toast enters");
+    }
+    tree.hide_toast(toast);
+    for dt in [20, theme.motion.normal_ms.saturating_mul(2)] {
+        tree.advance(&theme, dt);
+        tree.update(&retained, &theme, SCREEN);
+        tree.paint_frame(&mut retained, &theme, SCREEN).unwrap();
+        assert_pixels(&retained, &fresh(&tree, &theme), "overlapping toast leaves");
+    }
+}
+
 fn counter_damage(count: usize, title: &str) -> (u64, Rect) {
     let theme = Theme::FUSUMA.scaled(150);
     let mut tree = Tree::<128>::new();

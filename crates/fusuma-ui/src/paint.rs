@@ -225,9 +225,8 @@ impl<const N: usize> Tree<N> {
     }
 
     /// Whether a layer that the paint pass draws over the tree is really there: an open
-    /// dialog, a shown toast or, in host mode, a surface the host fills. Registered but
-    /// closed layers take no room and cover nothing, so they must not send labels down
-    /// the clipped path.
+    /// dialog or, in host mode, a surface the host fills. Registered but closed
+    /// layers cover nothing. Toasts are checked separately against each ink extent.
     #[cfg(feature = "alloc")]
     fn covers_screen(&self) -> bool {
         if self.overlays == 0 && !self.host_surfaces {
@@ -242,7 +241,6 @@ impl<const N: usize> Tree<N> {
             let n = &self.nodes[i];
             let over = match &n.kind {
                 Kind::Dialog { open, .. } => *open,
-                Kind::Toast { phase, .. } => !matches!(phase, Phase::Hidden),
                 Kind::Surface { .. } => self.host_surfaces && !n.hidden(),
                 _ => false,
             };
@@ -253,10 +251,54 @@ impl<const N: usize> Tree<N> {
         false
     }
 
+    /// A toast is drawn above the tree; reserve its full travel and shadow, including
+    /// entering and leaving phases, even if its current opacity is zero.
+    #[cfg(feature = "alloc")]
+    fn toast_covers_ink(&self, root: usize, rect: Rect, theme: &Theme) -> bool {
+        if self.overlays == 0 {
+            return false;
+        }
+        let mut cur = Some(root);
+        while let Some(i) = cur {
+            cur = self.preorder_next(i, root);
+            let n = &self.nodes[i];
+            if !matches!(n.kind, Kind::Toast { phase, .. } if phase != Phase::Hidden)
+                || n.rect.is_empty()
+                || self.in_hidden(i)
+            {
+                continue;
+            }
+            // Custom panel hooks can supply a shadow wider than layout's usual
+            // damage bound. If it cannot be proved inside travel, retain the old
+            // whole-screen veto rather than guessing at the renderer's blur reach.
+            if theme.elevation_style == crate::ElevationStyle::Off
+                && let Some(shadow) = theme
+                    .panel_in(n.class, crate::theme::PanelKind::Toast)
+                    .shadow
+            {
+                let offset = shadow
+                    .offset
+                    .0
+                    .unsigned_abs()
+                    .max(shadow.offset.1.unsigned_abs());
+                let reach = offset
+                    .saturating_add(shadow.spread.max(0) as u32)
+                    .saturating_add(shadow.blur);
+                if reach > self.shadow_reach {
+                    return true;
+                }
+            }
+            if !self.toast_travel(i).intersect(&rect).is_empty() {
+                return true;
+            }
+        }
+        false
+    }
+
     /// Prepare label extents using the renderer at its actual host placement, before taking damage.
     /// A candidate must fit all ancestor rectangles and not enter another branch's allocation.
-    /// A scroll ancestor, hosted surface, open dialog or shown toast and fade passes keep their
-    /// clipped path. A disjoint scroll sibling does not affect a label outside that viewport.
+    /// A scroll ancestor, hosted surface, open dialog or fade pass keeps the clipped path.
+    /// A shown toast vetoes only ink touching its complete travel and shadow bounds.
     #[cfg(feature = "alloc")]
     pub(crate) fn prepare_label_ink<R: Renderer>(
         &mut self,
@@ -326,6 +368,9 @@ impl<const N: usize> Tree<N> {
                 };
                 let rect = n.rect.union(&Rect::new(x, y, w, h)).intersect(&allowed);
                 if rect == n.rect || !contains(&rect, &n.rect) {
+                    continue;
+                }
+                if self.toast_covers_ink(root, rect, theme) {
                     continue;
                 }
                 // The added ink must not intrude into another visible branch's allocation.
@@ -1005,6 +1050,49 @@ mod tests {
             Some(allocation),
             &disjoint
         ));
+    }
+
+    #[cfg(feature = "alloc")]
+    #[test]
+    fn toast_ink_veto_covers_shadow_and_travel_not_disjoint_ink() {
+        let mut tree = Tree::<8>::new();
+        let root = tree.column(None, Style::new()).unwrap();
+        let toast = tree.toast(Some(root)).unwrap();
+        tree.show_toast(toast, "Saved", 1000);
+        tree.update(&screen(), &THEME, Rect::new(0, 0, W, H));
+        let root_index = usize::from(root.index);
+        let toast_index = usize::from(toast.index);
+        let panel = tree.nodes[toast_index].rect;
+        let travel = tree.toast_travel(toast_index);
+        assert!(!panel.is_empty());
+        assert!(tree.toast_covers_ink(root_index, panel, &THEME));
+        let lower_travel = Rect::new(panel.x, panel.bottom(), 1, 1);
+        assert!(!travel.intersect(&lower_travel).is_empty());
+        assert!(tree.toast_covers_ink(root_index, lower_travel, &THEME));
+        let disjoint = Rect::new(travel.x.saturating_sub(2), travel.y, 1, 1);
+        assert!(!tree.toast_covers_ink(root_index, disjoint, &THEME));
+        fn wide_shadow(
+            theme: &Theme,
+            _: crate::theme::Class,
+            kind: crate::theme::PanelKind,
+        ) -> crate::PanelStyle {
+            let mut plain = *theme;
+            plain.hooks.panel = None;
+            let mut panel = plain.panel(kind);
+            panel.shadow = Some(fusuma_render::Shadow::drop(100, 100, 100));
+            panel
+        }
+        let mut custom = THEME;
+        custom.elevation_style = crate::ElevationStyle::Off;
+        custom.hooks.panel = Some(wide_shadow);
+        assert!(
+            tree.toast_covers_ink(root_index, disjoint, &custom),
+            "unbounded custom shadow retains the global veto"
+        );
+        tree.hide_toast(toast);
+        assert!(tree.toast_covers_ink(root_index, panel, &THEME));
+        tree.advance(&THEME, THEME.motion.normal_ms.saturating_mul(2));
+        assert!(!tree.toast_covers_ink(root_index, panel, &THEME));
     }
 
     const THEME: Theme = crate::theme::BITMAP_TEST;
