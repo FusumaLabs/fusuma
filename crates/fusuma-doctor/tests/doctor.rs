@@ -3,7 +3,8 @@
 
 use fusuma_doctor::{
     Checks, Finding, Found, Kind, Level, Os, Probe, Verdict, at_least, builtin, examine, expand,
-    fixes, json, parse, parse_version, render, summary, target_listed, toolchain_listed,
+    fixes, json, parse, parse_version, phone_host_fact, render, summary, target_listed,
+    toolchain_listed,
 };
 use std::collections::HashSet;
 
@@ -37,6 +38,107 @@ impl Probe for Machine {
                 .map(str::to_string)
         })
     }
+}
+
+#[test]
+fn unversioned_checks_do_not_execute_version_commands() {
+    struct NoCommands;
+    impl Probe for NoCommands {
+        fn os(&self) -> Os {
+            Os::Linux
+        }
+        fn has(&self, _: Kind, _: &str) -> bool {
+            true
+        }
+        fn version(&self, _: &str) -> Option<String> {
+            panic!("unversioned observation must not execute a command")
+        }
+    }
+    let selected = vec!["librem5-phosh-session".to_string()];
+    assert!(examine(&builtin(), &NoCommands, &selected).unwrap().ok());
+}
+
+#[test]
+fn librem5_phosh_host_indicators_fail_closed_without_claiming_acceptance() {
+    let pure = "NAME=PureOS\nID=pureos\n";
+    let model = "Purism Librem 5\0";
+    let fact = |which, os, device, desktop, session, socket| {
+        phone_host_fact(which, os, device, desktop, session, socket)
+    };
+    for id in ["pureos", "librem5", "phosh-wayland"] {
+        assert!(fact(id, pure, model, "Phosh:GNOME", "wayland", true));
+    }
+    assert!(!fact(
+        "pureos",
+        "ID=debian\nID_LIKE=pureos",
+        model,
+        "Phosh",
+        "wayland",
+        true
+    ));
+    assert!(!fact(
+        "pureos",
+        "ID=pureos\nID=debian",
+        model,
+        "Phosh",
+        "wayland",
+        true
+    ));
+    assert!(!fact(
+        "librem5",
+        pure,
+        "Purism Librem 14",
+        "Phosh",
+        "wayland",
+        true
+    ));
+    assert!(!fact(
+        "librem5",
+        pure,
+        "Purism Librem 5 fake",
+        "Phosh",
+        "wayland",
+        true
+    ));
+    assert!(!fact("phosh-wayland", pure, model, "Sway", "wayland", true));
+    assert!(!fact("phosh-wayland", pure, model, "Phosh", "x11", true));
+    assert!(!fact(
+        "phosh-wayland",
+        pure,
+        model,
+        "Phosh",
+        "wayland",
+        false
+    ));
+    assert!(!fact("unknown", pure, model, "Phosh", "wayland", true));
+    let selected = vec!["librem5-phosh-session".to_string()];
+    let all = [
+        "HostFact:pureos",
+        "HostFact:librem5",
+        "HostFact:phosh-wayland",
+    ];
+    assert!(
+        examine(&builtin(), &machine(Os::Linux, &all), &selected)
+            .unwrap()
+            .ok()
+    );
+    for missing in 0..all.len() {
+        let present: Vec<&str> = all
+            .iter()
+            .enumerate()
+            .filter_map(|(i, v)| (i != missing).then_some(*v))
+            .collect();
+        assert!(
+            !examine(&builtin(), &machine(Os::Linux, &present), &selected)
+                .unwrap()
+                .ok()
+        );
+    }
+    assert!(
+        !examine(&builtin(), &machine(Os::Macos, &all), &selected)
+            .unwrap()
+            .ok()
+    );
 }
 
 fn small() -> Checks {

@@ -304,6 +304,30 @@ os = ["linux"]
   os = ["linux"]
 
 [[area]]
+id = "librem5-phosh-session"
+title = "Librem 5 PureOS Phosh session indicators"
+about = "Read-only local host indicators only: PureOS ID, selected Librem 5 model strings and Phosh Wayland socket. This is not authenticated device execution, usability or acceptance; select linux-phone separately for build tools."
+os = ["linux"]
+
+  [[area.check]]
+  name = "PureOS host ID"
+  kind = "host-fact"
+  any = ["pureos"]
+  hint = "run on a host reporting ID=pureos in /etc/os-release"
+
+  [[area.check]]
+  name = "Librem 5 model indicator"
+  kind = "host-fact"
+  any = ["librem5"]
+  hint = "a recognized Librem 5 device-tree model is required; an unrecognized model remains unverified"
+
+  [[area.check]]
+  name = "Phosh Wayland session indicator"
+  kind = "host-fact"
+  any = ["phosh-wayland"]
+  hint = "run in the Phosh Wayland session with its local display socket"
+
+[[area]]
 id = "ubuntu-touch"
 title = "Ubuntu Touch (Lomiri Click showcase)"
 about = "Checks tools for the confined Click showcase on Linux; image, Rust cache, confinement, IME and device are not verified."

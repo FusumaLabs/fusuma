@@ -75,6 +75,8 @@ pub enum Kind {
     Env,
     /// A file or directory.
     Path,
+    /// A named, read-only host observation, not device acceptance.
+    HostFact,
     /// A system library `pkg-config` knows.
     PkgConfig,
 }

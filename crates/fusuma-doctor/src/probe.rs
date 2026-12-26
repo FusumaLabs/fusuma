@@ -114,6 +114,7 @@ impl Probe for System {
             Kind::Path => {
                 expand(what, &env, home().as_deref()).is_some_and(|p| Path::new(&p).exists())
             }
+            Kind::HostFact => host_fact(what),
             Kind::PkgConfig => ["pkg-config", "pkgconf"].iter().any(|p| {
                 Command::new(p)
                     .args(["--exists", what])
@@ -122,6 +123,78 @@ impl Probe for System {
             }),
         }
     }
+}
+
+/// Interprets untrusted, host-reported indicators; a match is not device or session authentication.
+#[must_use]
+#[doc(hidden)]
+pub fn phone_host_fact(
+    fact: &str,
+    os_release: &str,
+    model: &str,
+    desktop: &str,
+    session: &str,
+    socket: bool,
+) -> bool {
+    match fact {
+        "pureos" => {
+            let mut ids = os_release
+                .lines()
+                .filter_map(|line| line.strip_prefix("ID="));
+            let id = ids.next();
+            ids.next().is_none() && matches!(id, Some("pureos" | "\"pureos\"" | "'pureos'"))
+        }
+        "librem5" => matches!(
+            model.trim_end_matches('\0').trim(),
+            "Purism Librem 5" | "Purism Librem 5r4" | "Purism Librem 5r6" | "Librem 5"
+        ),
+        "phosh-wayland" => {
+            session.eq_ignore_ascii_case("wayland")
+                && desktop.split(':').any(|s| s.eq_ignore_ascii_case("phosh"))
+                && socket
+        }
+        _ => false,
+    }
+}
+
+fn host_fact(fact: &str) -> bool {
+    if Os::current() != Os::Linux {
+        return false;
+    }
+    let os_release = std::fs::read_to_string("/etc/os-release").unwrap_or_default();
+    let model = std::fs::read_to_string("/sys/firmware/devicetree/base/model").unwrap_or_default();
+    let desktop = env("XDG_CURRENT_DESKTOP").unwrap_or_default();
+    let session = env("XDG_SESSION_TYPE").unwrap_or_default();
+    let socket = wayland_socket();
+    phone_host_fact(fact, &os_release, &model, &desktop, &session, socket)
+}
+
+#[cfg(unix)]
+fn wayland_socket() -> bool {
+    use std::os::unix::fs::FileTypeExt;
+    let Some(runtime) = env("XDG_RUNTIME_DIR") else {
+        return false;
+    };
+    let Some(display) = env("WAYLAND_DISPLAY") else {
+        return false;
+    };
+    let path = Path::new(&display);
+    // Do not accept relative runtime directories, absolute display paths or traversals.
+    if !Path::new(&runtime).is_absolute()
+        || path.components().count() != 1
+        || !matches!(
+            path.components().next(),
+            Some(std::path::Component::Normal(_))
+        )
+    {
+        return false;
+    }
+    std::fs::metadata(Path::new(&runtime).join(path)).is_ok_and(|m| m.file_type().is_socket())
+}
+
+#[cfg(not(unix))]
+fn wayland_socket() -> bool {
+    false
 }
 
 /// Whether `rustup target list --installed` printed `target`.
