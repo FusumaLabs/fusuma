@@ -69,6 +69,21 @@ manifest shapes. `FUSUMA_TEST_RUST_190=1 nu scripts/tests/test_registry_offline_
 additionally requires installed Rust 1.90 and checks a **single synthetic**
 tsubo archive with real Cargo 1.90 lock generation and locked offline metadata.
 The real fixture is explicitly reported as not run without that opt-in. It tests a corrupted lock checksum
-and failure when a future crate is absent. This fixture is not the 21-prefix
-candidate rehearsal. No 0.5.0 candidate, full prefix run, release bump, or
-release publication was performed as part of the adapter implementation.
+and failure when a future crate is absent.
+
+`FUSUMA_TEST_RUST_190_FULL=1 nu scripts/tests/test_registry_rehearsal_full.nu`
+constructs a separate **synthetic** verified set of 21 tiny 0.5.0 archives,
+with each package after the first depending on its predecessor. It runs the
+actual `rehearse` orchestration, checks the receipt and per-prefix lock and
+metadata hashes, checks future archive and index entries are absent, and checks
+the resolved predecessor dependencies. A second verified synthetic set makes
+the first package depend on the future second package; lock generation must
+fail for prefix 1 and no receipt or prefix 2 may appear. This full fixture passed
+locally with Cargo and rustc 1.90.0 on macOS; it took roughly 33 minutes because
+the current bound chain repeatedly rereads all archives. It removes its own
+fixture files on success. Routine test runs print that the full fixture was not
+run unless opted in.
+
+Neither synthetic fixture is the actual 0.5.0 candidate rehearsal. No real
+candidate prefix run, release bump, or release publication was performed as part
+of the adapter implementation.

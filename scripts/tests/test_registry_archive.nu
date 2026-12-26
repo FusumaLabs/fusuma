@@ -22,21 +22,21 @@ def git [repo: path, ...args: string] {
 def rejected [body: closure] { try { do $body | ignore; false } catch { true } }
 
 def package [f: record, name: string] {
-    let root = $'($name)-1.2.3'
-    let result = (do { ^tar -C $f.build -czf ($f.registry | path join $'($root).crate') $root } | complete)
+    let root = $'($name)-($f.version)'
+    let result = (with-env {COPYFILE_DISABLE: '1'} { do { ^tar -C $f.build -czf ($f.registry | path join $'($root).crate') $root } | complete })
     if $result.exit_code != 0 { error make {msg: $'fixture tar failed: ($result.stderr)'} }
 }
 
 def inventory [f: record] {
     mut packages = {}
     for name in $PUBLISH {
-        let path = ($f.registry | path join $'($name)-1.2.3.crate')
+        let path = ($f.registry | path join $'($name)-($f.version).crate')
         $packages = ($packages | upsert $name (open --raw $path | hash sha256))
     }
-    {source_revision: $f.revision, version: '1.2.3', packages: $packages} | to json --raw | save --force --raw $f.manifest
+    {source_revision: $f.revision, version: $f.version, packages: $packages} | to json --raw | save --force --raw $f.manifest
 }
 
-export def fixture [lock?: string] {
+export def fixture [lock?: string, --version: string = '1.2.3', --chain, --first-future] {
     let root = $'/tmp/sumie/registry-archive-fixture-(random uuid)'
     let repo = ($root | path join 'repo')
     let registry = ($root | path join 'registry')
@@ -45,8 +45,8 @@ export def fixture [lock?: string] {
     git $repo -- init --quiet --object-format=sha1 --template= | ignore
     git $repo -- config user.name fixture | ignore
     git $repo -- config user.email fixture@example.invalid | ignore
-    '[workspace.package]
-version = "1.2.3"
+    $'[workspace.package]
+version = "($version)"
 ' | save --raw ($repo | path join 'Cargo.toml')
     open --raw ($THIS_FILE | path dirname | path join '../project.nu') | save --raw ($repo | path join 'scripts' 'project.nu')
     for name in $PUBLISH {
@@ -65,15 +65,21 @@ version.workspace = true
     git $repo -- commit --quiet -m candidate | ignore
     let revision = (git $repo -- rev-parse HEAD)
     let receipt = ($root | path join 'approval.json')
-    {source_revision: $revision, version: '1.2.3', accepted_commits: [$revision], accepted_by: 'owner', acceptance_reference: 'decision'} | to json --raw | save --raw $receipt
-    let f = {root: $root, repo: $repo, registry: $registry, build: $build, receipt: $receipt, revision: $revision, output: ($root | path join 'output'), manifest: ($root | path join 'candidate.json')}
-    for name in $PUBLISH {
-        let dir = ($build | path join $'($name)-1.2.3')
-        mkdir $dir
+    {source_revision: $revision, version: $version, accepted_commits: [$revision], accepted_by: 'owner', acceptance_reference: 'decision'} | to json --raw | save --raw $receipt
+    let f = {root: $root, repo: $repo, registry: $registry, build: $build, receipt: $receipt, revision: $revision, version: $version, output: ($root | path join 'output'), manifest: ($root | path join 'candidate.json')}
+    for item in ($PUBLISH | enumerate) {
+        let name = $item.item
+        let dir = ($build | path join $'($name)-($version)')
+        mkdir ($dir | path join src)
+        let dep = if $first_future and $item.index == 0 { $PUBLISH.1 } else if $chain and $item.index > 0 { $PUBLISH | get ($item.index - 1) } else { null }
+        let extra = if $dep == null { '' } else { $'[dependencies]
+($dep) = { version = "=($version)", default-features = false }
+' }
         $'[package]
 name = "($name)"
-version = "1.2.3"
-' | save --raw ($dir | path join 'Cargo.toml')
+version = "($version)"
+($extra)' | save --raw ($dir | path join 'Cargo.toml')
+        'pub fn fixture() {}' | save --raw ($dir | path join src lib.rs)
         {git: {sha1: $revision}, path_in_vcs: $'crates/($name)'} | to json --raw | save --raw ($dir | path join '.cargo_vcs_info.json')
         package $f $name
     }
@@ -82,7 +88,7 @@ version = "1.2.3"
 }
 
 export def check [f: record] {
-    let att = (verify-attribution $f.receipt $f.registry $f.output $f.repo $f.revision '1.2.3')
+    let att = (verify-attribution $f.receipt $f.registry $f.output $f.repo $f.revision $f.version)
     verify-archives $att $f.manifest
 }
 
