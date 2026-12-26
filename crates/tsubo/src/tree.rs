@@ -3507,6 +3507,36 @@ mod extended_tree_tests {
     }
 
     #[test]
+    fn regression_implicit_row_span_has_no_percentage_basis() {
+        let mut tree = Example::new();
+        tree.styles[2].row_span = 2;
+        tree.styles[2].height = Length::Percent(50);
+        tree.styles[2].align_self = crate::SelfAlign::Start;
+        let columns = [Track::Fixed(91); 12];
+        let rows = [Track::Fixed(40)];
+        let mut output = [0; 13];
+        let mut scratch = [Scratch::default(); 13];
+        layout_extended(
+            &mut tree,
+            0,
+            Rect::new(0, 0, 1202, 300),
+            ExtendedTracks {
+                columns: &columns,
+                rows: &rows,
+            },
+            ExtendedWorkspace {
+                output: &mut output,
+                scratch: &mut scratch,
+            },
+        )
+        .unwrap();
+        assert_eq!(
+            tree.rects[2].h, 0,
+            "an implicit second row does not make a definite basis"
+        );
+    }
+
+    #[test]
     fn a_row_span_uses_every_explicit_row_it_lies_over() {
         let columns = [Track::Fixed(91); 12];
         let rows = [Track::Fixed(40), Track::Fixed(180), Track::Fixed(64)];
