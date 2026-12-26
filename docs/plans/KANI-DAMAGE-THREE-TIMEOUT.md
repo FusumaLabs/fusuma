@@ -31,10 +31,11 @@ infer that a lower unwind bound covers the same paths without unwinding checks.
 The hosted trace contains loop-unwinding messages, but symbolic execution did
 complete; the timeout was not simply an uncompleted unwinding pass.
 
-## Lossless candidate experiment, not yet implemented
+## Optional exact-domain partition pilot (verifier verdict pending)
 
-On a separate exact candidate branch and the pinned hosted toolchain, try four
-independent harnesses that call a common body containing the **unchanged**
+The manual-only `Kani damage partition pilot` workflow runs four independent
+harnesses on a checked clean exact SHA using Kani 0.69.0. They call a common
+body containing the **unchanged**
 construction, production calls and assertions. Partition only `x[0]` into the
 closed intervals `0..=3`, `4..=7`, `8..=11`, `12..=15`. Keep every other
 coordinate `0..=15`, all six dimensions `1..=4`, and the unwind bound and
@@ -44,11 +45,13 @@ original tuple, without translation or symmetry assumptions. No partition may
 be skipped, allowed to time out, or reported as the original proof on its own.
 This split may not reduce solver cost enough; it is an experiment, not a fix.
 
-Register each exact harness name in the CI driver and its tests; retain the
-original until all partitions have successfully verified and registration and
-coverage checks prove none is omitted. Add concrete tests of interval boundaries
-and a deliberately false assertion to each partition in a disposable local
-experiment to check nonvacuity; restore it before final verification. Report
+The pilot driver registers all four exact harness names separately. A lightweight
+script test checks their concrete domain coverage, each source registration,
+and byte-equality of the proof body with the original after removing only the
+partition assumption. The ordinary driver still selects the original harness;
+this pilot does not alter or satisfy that gate. Before claiming a proof, also
+run a deliberately false assertion in each partition in a disposable experiment
+to check verifier nonvacuity, and restore it before final verification. Report
 per-partition runtime, exit status, complete Kani verdict, and any unwinding or
 unsupported-operation failures. Compare the same input domain and every original
 postcondition, including the length check after **each** insertion, `covers`
@@ -58,9 +61,17 @@ rectangles and saturating extremes and says nothing about viewport clipping.
 For a focused reproduction of the existing timeout on an authorized Linux
 runner with the pinned prerequisites, set `CARGO_NET_OFFLINE=true` and run
 `timeout 600s cargo kani -p fusuma-ui --harness damage_three_rectangles_coverage_and_bounds --no-default-features`,
-saving stdout, stderr, exit status, exact source SHA and tool versions. The
-complete project driver additionally verifies exact clean source and writes a
-receipt for every harness:
+saving stdout, stderr, exit status, exact source SHA and tool versions. The separate, explicitly dispatched pilot records a 600-second limit, exit
+status, elapsed time and Kani logs for each partition, and fails unless all
+four return success. On the pinned hosted runner after checking out the exact
+candidate, it can also be run directly:
+
+```sh
+nu scripts/ci/kani_damage_partitions.nu <exact-full-commit-sha> <new-absolute-output-directory>
+```
+
+The complete original project driver verifies exact clean source and writes a
+receipt for every baseline harness:
 
 ```sh
 nu scripts/ci/kani_tsubo.nu <exact-full-commit-sha> <new-absolute-output-directory>
