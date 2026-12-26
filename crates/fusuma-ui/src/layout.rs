@@ -4,7 +4,7 @@ use fusuma_render::{Rect, Size};
 
 use crate::theme::Theme;
 use crate::tree::{Axis, CrossAlign, Flags, Kind, Length, NOT_PLACED, Node, Sheet, Style, Tree};
-use tsubo::wrap::{Cell, Cells, Cols, ColumnCells, Cursor, LineShifts, Slot, Wrap};
+use tsubo::wrap::{Cell, Cells, Cols, ColumnCells, Cursor, GridView, LineShifts, Slot, Wrap};
 use tsubo::{Child, Cross, Extent, Item, Line, Stick, Sums, Track};
 use tsubo::{Intrinsic, SelfAlign};
 
@@ -1231,15 +1231,22 @@ impl<const N: usize> Tree<N> {
             return;
         }
         let wrap = self.wrap_of(i);
-        let (grid, lines) = {
-            let kids = self.kids(i);
-            // Auto rows share the room left over only when `align-content` is the default; any other value keeps them as
-            // tall as they are and moves them.
-            let room = (st.content_align() == tsubo::Justify::Start).then_some(inner.h);
-            let grid = wrap.cols(&kids, inner.w, false, room);
-            let lines = wrap.shifts(&kids, (inner.w, inner.h), &grid, st.content_align());
-            (grid, lines)
-        };
+        let kids = self.kids(i);
+        // Auto rows share the room left over only when `align-content` is the default; any other value keeps them as
+        // tall as they are and moves them.
+        let room = (st.content_align() == tsubo::Justify::Start).then_some(inner.h);
+        let grid = wrap.cols(&kids, inner.w, false, room);
+        self.place_flow_in(i, &grid, GridView::compact(&grid));
+    }
+
+    /// Place through the same borrowed-track cursor as the generic walk. The compact view is the production path;
+    /// the borrowed view is tested here, but a full toolkit extended-template entry point also needs preflight,
+    /// measurement and dirty-walk integration before it can be exposed.
+    fn place_flow_in(&mut self, i: usize, grid: &Cols, view: GridView<'_>) {
+        let st = self.effective_style(&self.nodes[i]);
+        let inner = st.inner(self.nodes[i].rect);
+        let wrap = self.wrap_of(i);
+        let lines = wrap.shifts_in(&self.kids(i), (inner.w, inner.h), view, st.content_align());
         // Reverse affects wrapping rows, not grids; RTL and reverse cancel as for a row.
         let flip = self.rtl != (grid.count() == 0 && st.is_reverse());
         let reverse_cross = grid.count() == 0
@@ -1254,8 +1261,8 @@ impl<const N: usize> Tree<N> {
         let mut flow = None;
         let mut flow_row = 0;
         loop {
-            let next = wrap.next(&self.kids(i), inner.w, &grid, &mut cur);
-            self.stretch_spanning(i, inner, &mut cur, lines, (&grid, wrap.row_gap));
+            let next = wrap.next_in(&self.kids(i), inner.w, view, &mut cur);
+            self.stretch_spanning(i, inner, &mut cur, lines, (grid, wrap.row_gap));
             let Some(Slot {
                 id,
                 x,
@@ -1299,18 +1306,29 @@ impl<const N: usize> Tree<N> {
                 let placed = run.place(&kids.flow_child(id, &kids.cell(id), &line));
                 (placed.main, placed.at)
             };
+            let explicit_span =
+                if grid.count() > 0 && style.rspan_of() > 1 && cur.tracked_grid_span() {
+                    view.explicit_row_span(
+                        cur.lines().saturating_sub(1),
+                        style.rspan_of(),
+                        wrap.row_gap,
+                    )
+                } else {
+                    None
+                };
+            let cross_span = explicit_span.unwrap_or(line_h);
             let fixed = match style.height {
                 Length::Fixed(f) => Some(f),
                 height @ (Length::Percent(_) | Length::PercentBasisPoints(_))
-                    if grid.count() > 0 && style.rspan_of() == 1 =>
+                    if grid.count() > 0 && (style.rspan_of() == 1 || explicit_span.is_some()) =>
                 {
                     #[cfg(feature = "box-model")]
-                    let resolved = style.with_bounds_in((None, Some(line_h)));
+                    let resolved = style.with_bounds_in((None, Some(cross_span)));
                     #[cfg(not(feature = "box-model"))]
                     let resolved = style;
                     tsubo::wrap::grid_percent_height(
                         height,
-                        line_h,
+                        cross_span,
                         resolved.bounds(Axis::Column),
                         style.pad_h(),
                     )
@@ -1324,24 +1342,24 @@ impl<const N: usize> Tree<N> {
                 && cur.tracked_grid_span()
                 && (auto.0 || auto.1)
                 && lines.span_start_safe(
-                    &grid,
+                    grid,
                     cur.lines().saturating_sub(1),
                     style.rspan_of(),
                     wrap.row_gap,
                 );
             let (h, dy) = if span_auto {
-                tsubo::wrap::in_line(CrossAlign::Start, fixed, s.h, line_h, m2h)
+                tsubo::wrap::in_line(CrossAlign::Start, fixed, s.h, cross_span, m2h)
             } else if grid.count() > 0 && style.rspan_of() == 1 {
                 tsubo::wrap::grid_block_with_auto(
                     align,
                     fixed,
                     s.h,
-                    line_h,
+                    cross_span,
                     m2h,
                     style.autos(true, false).1,
                 )
             } else {
-                tsubo::wrap::in_line(align, fixed, s.h, line_h, m2h)
+                tsubo::wrap::in_line(align, fixed, s.h, cross_span, m2h)
             };
             let (sx, sy) = self.nodes[ci].shift;
             let left = if flip {
@@ -1931,6 +1949,173 @@ mod tests {
         Style::new()
             .width(Length::Fixed(w))
             .height(Length::Fixed(h))
+    }
+
+    // A small independent adapter exercises the generic tree walk, rather than a second call to the toolkit walk.
+    #[cfg(feature = "box-model")]
+    struct PlainGrid {
+        styles: [tsubo::tree::Style; 5],
+        measured: [Size; 5],
+        rects: [Rect; 5],
+    }
+
+    #[cfg(feature = "box-model")]
+    impl tsubo::tree::Nodes for PlainGrid {
+        type Id = usize;
+        fn style(&self, id: usize) -> tsubo::tree::Style {
+            self.styles[id]
+        }
+        fn parent(&self, id: usize) -> Option<usize> {
+            match id {
+                0 => None,
+                1 => Some(0),
+                _ => Some(1),
+            }
+        }
+        fn first_child(&self, id: usize) -> Option<usize> {
+            match id {
+                0 => Some(1),
+                1 => Some(2),
+                _ => None,
+            }
+        }
+        fn next_sibling(&self, id: usize) -> Option<usize> {
+            match id {
+                2 | 3 => Some(id + 1),
+                _ => None,
+            }
+        }
+        fn measured(&self, id: usize) -> Size {
+            self.measured[id]
+        }
+        fn set_measured(&mut self, id: usize, size: Size) {
+            self.measured[id] = size;
+        }
+        fn rect(&self, id: usize) -> Rect {
+            self.rects[id]
+        }
+        fn set_rect(&mut self, id: usize, rect: Rect) {
+            self.rects[id] = rect;
+        }
+    }
+
+    #[cfg(feature = "box-model")]
+    #[test]
+    fn borrowed_track_placement_matches_generic_nested_grid_and_rejects_short_view() {
+        use tsubo::extended_grid::{Scratch, Track as ExtendedTrack};
+        use tsubo::tree::{
+            ExtendedTemplate, ExtendedTracks, ExtendedWorkspace, layout_extended_many,
+        };
+        let bounds = Rect::new(0, 0, 240, 300);
+        let mut t = Tree::<8>::new();
+        let root = t.column(None, fixed(240, 300)).unwrap();
+        let g = t.grid(Some(root), 2, fixed(240, 300).gap(8)).unwrap();
+        let a = t
+            .spacer(
+                Some(g),
+                Style::new()
+                    .height(Length::Percent(50))
+                    .row_span(2)
+                    .align_self(SelfAlign::Center),
+            )
+            .unwrap();
+        let b = t.spacer(Some(g), fixed(12, 20)).unwrap();
+        let c = t.spacer(Some(g), fixed(10, 10)).unwrap();
+        t.update(&screen(), &THEME, bounds);
+
+        let mut plain = PlainGrid {
+            styles: [tsubo::tree::Style::DEFAULT; 5],
+            measured: [Size::new(0, 0); 5],
+            rects: [Rect::new(0, 0, 0, 0); 5],
+        };
+        plain.styles[0].width = Length::Fixed(240);
+        plain.styles[0].height = Length::Fixed(300);
+        plain.styles[1].width = Length::Fixed(240);
+        plain.styles[1].height = Length::Fixed(300);
+        plain.styles[1].wrap = true;
+        plain.styles[1].cols = 2;
+        plain.styles[1].gap = 8;
+        plain.styles[2].height = Length::Percent(50);
+        plain.styles[2].row_span = 2;
+        plain.styles[2].align_self = SelfAlign::Center;
+        plain.styles[3].width = Length::Fixed(12);
+        plain.styles[3].height = Length::Fixed(20);
+        plain.styles[4].width = Length::Fixed(10);
+        plain.styles[4].height = Length::Fixed(10);
+        let columns = [ExtendedTrack::Fixed(80), ExtendedTrack::Fixed(120)];
+        let rows = [ExtendedTrack::Fixed(40), ExtendedTrack::Fixed(180)];
+        let templates = [ExtendedTemplate {
+            node: 1,
+            tracks: ExtendedTracks {
+                columns: &columns,
+                rows: &rows,
+            },
+        }];
+        let mut output = [0; 4];
+        let mut scratch = [Scratch::default(); 4];
+        layout_extended_many(
+            &mut plain,
+            0,
+            bounds,
+            &templates,
+            ExtendedWorkspace {
+                output: &mut output,
+                scratch: &mut scratch,
+            },
+        )
+        .unwrap();
+        assert_eq!(output, [80, 120, 40, 180]);
+
+        let i = t.slot(g).unwrap();
+        let wrap = t.wrap_of(i);
+        let st = t.effective_style(&t.nodes[i]);
+        let inner = st.inner(t.nodes[i].rect);
+        let grid = wrap.cols(&t.kids(i), inner.w, false, Some(inner.h));
+        let before = [rect(&t, a), rect(&t, b), rect(&t, c)];
+        assert!(GridView::borrowed(&grid, &output[..1]).is_err());
+        assert_eq!([rect(&t, a), rect(&t, b), rect(&t, c)], before);
+        let view = GridView::borrowed(&grid, &output[..2])
+            .unwrap()
+            .with_rows(&output[2..]);
+        t.place_flow_in(i, &grid, view);
+        assert_eq!(
+            [
+                rect(&t, root),
+                rect(&t, g),
+                rect(&t, a),
+                rect(&t, b),
+                rect(&t, c)
+            ],
+            plain.rects
+        );
+        assert_eq!(rect(&t, a), Rect::new(0, 57, 80, 114));
+    }
+
+    #[test]
+    fn borrowed_track_placement_uses_all_twelve_columns_and_independent_rows() {
+        let mut t = Tree::<20>::new();
+        let root = t.grid(None, 12, fixed(200, 80).gap(2)).unwrap();
+        let kids: std::vec::Vec<_> = (0..13)
+            .map(|_| {
+                t.spacer(Some(root), Style::new().height(Length::Fixed(6)))
+                    .unwrap()
+            })
+            .collect();
+        t.update(&screen(), &THEME, Rect::new(0, 0, 200, 80));
+        let i = t.slot(root).unwrap();
+        let wrap = t.wrap_of(i);
+        let st = t.effective_style(&t.nodes[i]);
+        let inner = st.inner(t.nodes[i].rect);
+        let grid = wrap.cols(&t.kids(i), inner.w, false, Some(inner.h));
+        let widths = [10; 12];
+        let heights = [20, 30];
+        let view = GridView::borrowed(&grid, &widths)
+            .unwrap()
+            .with_rows(&heights);
+        t.place_flow_in(i, &grid, view);
+        assert_eq!(rect(&t, kids[0]), Rect::new(0, 0, 10, 6));
+        assert_eq!(rect(&t, kids[11]), Rect::new(132, 0, 10, 6));
+        assert_eq!(rect(&t, kids[12]), Rect::new(0, 22, 10, 6));
     }
 
     #[test]

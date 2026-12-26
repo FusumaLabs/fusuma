@@ -104,11 +104,18 @@ legacy/indexed median preflight prefix 861/67 µs and whole layout 1,389/357 µs
 template the median whole-layout times were both 5.0 µs and indexed preflight
 was slower (0.29 vs 0.17 µs); it is not a universal improvement. The prefix
 stops at a short scratch error and is not isolated sizing or full validation.
-Hosted feature, browser, and broader performance gates remain required. The toolkit
-walk in `fusuma-ui` is still unchanged, so CSS-06 remains open; descendants
-whose definite size depends on layout cannot be supplied until their sizes are
-known. The standalone tests check failure atomicity; hosted feature, tree,
-browser, and performance gates remain required.
+The toolkit walk in `fusuma-ui` now places compact flows and grids through the
+same `GridView` cursor interface as the generic walk. A private placement test
+also lends twelve resolved column widths and independent row heights, and a
+nested two-row fixture compares rectangles with `layout_extended_many`, including
+a percentage-height row span. Short borrowed column storage is rejected before
+that private placement begins. This is a placement seam, **not** an exposed
+extended toolkit layout API: whole-tree template preflight, measurement,
+incremental invalidation and descendants whose definite size depends on layout
+remain open, so CSS-06 is not complete. On the local host, the existing
+`walks_agree` suite passed with seed 7 and 40,000 cases in each of `box-model`
+and `box-model,alloc` (32 passed and one ignored in each run). Hosted tree,
+browser and broader performance gates remain required.
 
 ### API milestones and acceptance fixtures
 
