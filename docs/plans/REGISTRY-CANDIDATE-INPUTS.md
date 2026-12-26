@@ -236,3 +236,40 @@ actual locked offline consumer through the generated rows with a renamed,
 optional target dependency, links, and v2 `dep:`/weak-feature expressions. It
 also verifies that omitting the dependency index entry in a fresh Cargo home
 fails. This fixture is not the final candidate and is metadata-only.
+
+## Local assembly of prepared inputs
+
+`assemble_local.nu` combines already-prepared candidate archives, generated
+candidate-only rows and the separately staged third-party index/archive tree.
+It requires the independently supplied local approval assertion and archive
+inventory described above; it never creates, modifies or authenticates them.
+It verifies the exact clean Git checkout and version before writing, requires a
+fresh destination outside every input, and leaves any partial destination
+unusable after failure. The attribution output sentinel must stay absent and
+must differ from both the assembly and later rehearsal destinations.
+
+```nu
+nu scripts/registry/assemble_local.nu --receipt <local-approval.json> --source <clean-checkout> --revision <full-sha> --manifest <candidate-inventory.json> --candidate-archives <candidate-archive-dir> --candidate-rows <candidate-row-dir> --third-stage <third-party-stage> --sentinel <absent-sentinel> --destination <fresh-assembly>
+```
+
+The assembler checks the exact candidate archive and row sets, regenerates and
+compares candidate rows against their archives, rejects candidate/third-party
+index path collisions, copies independently supplied third-party index **bytes**
+unchanged, and runs the existing full `verify-candidate-inputs` chain on the
+assembled result. It also checks input snapshots and output bytes. It writes a
+local-only dummy download URL in `registry/index/config.json`; this is not an
+assertion about any official registry. Its exported `assemble` returns the live
+content-verification record for `rehearse`; the CLI only reports consistency,
+not a serializable or authenticated receipt. The source, receipt, tools,
+private filesystem, stable inputs, and absence of concurrent writers remain
+trusted assumptions, as in the underlying validators. An omitted or incorrect
+third-party inventory, source binding, archive checksum, or dependency content
+is rejected by those validators; no claim of independent archive provenance,
+Cargo execution, consumer compilation, public registry contents, or release
+qualification follows from assembly. The caller must separately stage and
+verify the exact committed candidate and run the complete prefix rehearsal.
+
+`nu scripts/tests/test_registry_assemble_local.nu` exercises 21 synthetic
+candidate archives and one synthetic locked third-party archive, including
+source dirtiness, conflicting and missing rows, modified bytes, and later
+recheck failure. It does not package or qualify the real 0.5.0 candidate.
