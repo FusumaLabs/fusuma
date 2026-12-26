@@ -14,9 +14,10 @@ use alloc::sync::Arc;
 use alloc::vec::Vec;
 use core::future::Future;
 use core::pin::Pin;
-use core::sync::atomic::{AtomicBool, Ordering};
+use core::sync::atomic::Ordering;
 use core::task::{Context, Poll, Waker};
-use std::sync::Mutex;
+
+use super::work_sync::{AtomicBool, Mutex, MutexGuard};
 
 /// How many pieces of work can be going on at once.
 pub const JOBS: usize = 4;
@@ -133,7 +134,7 @@ impl<T> Inbox<T> {
         }
     }
 
-    fn lock(&self) -> std::sync::MutexGuard<'_, Place<T>> {
+    fn lock(&self) -> MutexGuard<'_, Place<T>> {
         // Whoever panicked with the lock held left a whole value or none: both are fine to read.
         self.0
             .lock()
@@ -223,7 +224,7 @@ pub fn blocking<T: Send + 'static>(
         waker: None,
     }));
     let theirs = Arc::clone(&shared);
-    std::thread::spawn(move || {
+    super::work_sync::spawn(move || {
         let value = f();
         let waker = {
             let mut shared = theirs

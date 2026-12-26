@@ -31,6 +31,8 @@ mod ui_data;
 mod widgets;
 #[cfg(feature = "async")]
 mod work;
+#[cfg(feature = "async")]
+mod work_sync;
 
 #[doc(inline)]
 pub use property_grid::property_validated_text;

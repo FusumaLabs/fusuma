@@ -4,6 +4,30 @@
 #[path = "../../../../crates/fusuma-platform-desktop/src/editor_bridge/atomic_state.rs"]
 mod atomic_state;
 
+// Compile the actual asynchronous job implementation with modeled atomics,
+// mutexes and thread scheduling. `Wake` requires std's Arc, which remains a
+// real ref-counted container; Shuttle schedules the synchronization inside it.
+#[cfg(test)]
+extern crate alloc;
+
+#[cfg(test)]
+mod work_sync {
+    pub(super) use shuttle::sync::atomic::AtomicBool;
+    pub(super) use shuttle::sync::{Mutex, MutexGuard};
+    pub(super) use shuttle::thread::spawn;
+}
+
+#[cfg(test)]
+#[allow(
+    dead_code,
+    reason = "the production module also exposes unrelated APIs"
+)]
+#[path = "../../../../crates/fusuma/src/reactive/work.rs"]
+mod work;
+
+#[cfg(test)]
+mod work_tests;
+
 #[cfg(test)]
 mod tests {
     use super::atomic_state::{self as state, AtomicState};
