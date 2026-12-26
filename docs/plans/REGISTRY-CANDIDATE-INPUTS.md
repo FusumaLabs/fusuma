@@ -105,3 +105,59 @@ synthetic repository, 21 synthetic archives and rows, and an empty third-party
 inventory under the worktree. It checks the composed chain succeeds, a modified
 archive fails, and no output is created. This does not package or test real
 Fusuma crates or exercise actual consumer resolution.
+
+## Offline third-party inventory selection
+
+`stage_third_party.nu` implements one bounded part of the missing producer. It
+selects the crates.io packages identified by a supplied Cargo.lock from an
+independently supplied **text** index and flat archive directory, copies only
+matching rows and checksum-matched archives to a freshly created directory, and
+runs the existing third-party inventory validator over those copies. No index
+metadata is inferred: selected JSON lines are carried over, including optional,
+renamed and target-specific dependency declarations. Source rows may contain
+other versions; output rows contain the selected versions only. It also checks
+that each resolved lock dependency is present in the corresponding declaration.
+
+```sh
+nu scripts/registry/stage_third_party.nu \
+  --lock /absolute/path/clean-candidate/Cargo.lock \
+  --index /absolute/path/local-text-index \
+  --archives /absolute/path/local-archive-cache \
+  --destination /absolute/path/fresh-third-party-stage
+```
+
+The parent of the fresh destination must already exist and must be private; a
+failure after creation leaves an incomplete directory which must not be used or
+reused. Inputs and parent must be trusted, bounded and stable with no concurrent
+writers; it refuses symlinks in selected index paths and archive files but does
+not provide a sandbox against concurrent replacement. The script does **not**
+bind the supplied lockfile to Git. Perform the complete `candidate_inputs.nu`
+preflight after separately assembling the candidate registry and copying the
+staged `index/` entries into its `index/` without overwriting candidate rows;
+pass the staged `third-party/` directory separately. Use the actual committed
+lock and ensure the verifier's absent output sentinel is a different path from
+both this stage and the later rehearsal destination. Staging does not create
+`config.json` or candidate rows. A successful inventory is neither the complete
+archive-content check nor Cargo consumer resolution, and does not prove the
+source index is authentic, that archives were downloaded from any particular
+registry, or that anything was published.
+
+The tool supports only the existing verifier's crates.io and lock-format subset.
+It rejects unsupported sources, missing/duplicate selected rows, checksum or
+lock-graph mismatches, nonregular selected inputs, and an existing destination.
+The locally supplied inventory can be incomplete even if it matches the
+workspace lock: a later consumer can need crates missing from that lock. The
+existing content gate can also reject legitimate inputs whose manifests use
+unsupported declarations; do not bypass it.
+
+A small local synthetic two-crate workspace was tested with Cargo 1.90 using
+`generate-lockfile --offline`, then `package --offline --locked --no-verify`
+in dependency order. The first package succeeded, while packaging the second
+failed because the first 0.5.0 package was not present in the crates.io index.
+That demonstrates why just packaging in order does not bootstrap the index; it
+is not proof that a properly configured staged local registry cannot work. No
+real Fusuma candidate packages were generated. Candidate archive/index
+production and independent Cargo behavior/manifest equivalence remain open.
+The synthetic Nushell suite covers retained index bytes, renamed optional target
+dependencies, multiple locked versions, checksum and missing/duplicate inputs,
+symlinked components, unsupported sources, and failure after partial staging.
