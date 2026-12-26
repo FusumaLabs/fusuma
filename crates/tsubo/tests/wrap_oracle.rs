@@ -1575,6 +1575,66 @@ fn regression_column_wrapped_percent_height_keeps_content_size() {
     assert_eq!(ours.run()[0].h, 0);
 }
 
+/// Known CSS-07 gap: wrapped percentage main sizes still use intrinsic measurements.
+/// Keep the independently computed Taffy rectangles visible instead of masking the
+/// discrepancy or silently redefining the existing wrapping-flow behavior.
+#[test]
+fn column_wrap_percent_height_fixed_parent_taffy_gap() {
+    let mut ours = Flat::new(Style {
+        wrap: true,
+        column_wrap: true,
+        width: Length::Fixed(100),
+        height: Length::Fixed(100),
+        ..Style::DEFAULT
+    });
+    let mut taffy = t::TaffyTree::<()>::new();
+    let mut children = Vec::new();
+    for _ in 0..2 {
+        ours.add(
+            Style {
+                width: Length::Fixed(20),
+                height: Length::Percent(50),
+                ..Style::DEFAULT
+            },
+            Size::default(),
+        );
+        children.push(
+            taffy
+                .new_leaf(t::Style {
+                    size: t::Size {
+                        width: t::Dimension::length(20.0),
+                        height: t::Dimension::percent(0.5),
+                    },
+                    flex_shrink: 0.0,
+                    ..Default::default()
+                })
+                .unwrap(),
+        );
+    }
+    let root = taffy
+        .new_with_children(
+            t::Style {
+                size: t::Size {
+                    width: t::Dimension::length(100.0),
+                    height: t::Dimension::length(100.0),
+                },
+                flex_direction: t::FlexDirection::Column,
+                flex_wrap: t::FlexWrap::Wrap,
+                align_items: t::AlignItems::START,
+                align_content: t::AlignContent::START,
+                ..Default::default()
+            },
+            &children,
+        )
+        .unwrap();
+    taffy.compute_layout(root, t::Size::MAX_CONTENT).unwrap();
+    assert_eq!(ours.run(), [Rect::new(0, 0, 20, 0); 2]);
+    assert_eq!(
+        read(&taffy, &children),
+        [Rect::new(0, 0, 20, 50), Rect::new(0, 50, 20, 50),]
+    );
+}
+
 #[test]
 fn regression_column_wrap_keeps_cross_size_with_max_bound() {
     let mut ours = Flat::new(Style {
