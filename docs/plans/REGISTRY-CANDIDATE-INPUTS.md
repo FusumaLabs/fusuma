@@ -273,3 +273,30 @@ verify the exact committed candidate and run the complete prefix rehearsal.
 candidate archives and one synthetic locked third-party archive, including
 source dirtiness, conflicting and missing rows, modified bytes, and later
 recheck failure. It does not package or qualify the real 0.5.0 candidate.
+
+### Local candidate archive inventory
+
+`candidate_inventory.nu` produces the archive inventory expected by the
+existing attribution and assembly chain. It requires the **separately supplied**
+local approval assertion; it never creates or authenticates that assertion. It
+compares the complete staged row set with rows independently reconstructed from
+the candidate archives, reads the clean exact-commit checkout, and runs the
+existing archive identity verifier against all 21 archive digests and embedded
+VCS identities. It writes deterministic JSON in a fresh private destination,
+reads it back, and repeats both archive and row checks. The attribution sentinel
+must stay absent and must be outside this destination.
+
+```nu
+nu scripts/registry/candidate_inventory.nu --receipt <local-approval.json> --source <clean-checkout> --revision <full-sha> --archives <candidate-archive-dir> --rows <candidate-row-dir> --sentinel <absent-sentinel> --destination <fresh-inventory-dir>
+```
+
+The manifest is `<fresh-inventory-dir>/manifest.json`. If any command fails,
+treat the entire destination as incomplete and do not use or retry it: failure
+may leave pending or final bytes. As with the underlying validators, the Git
+checkout, approval, archive inputs, tools, and private filesystem must be
+trusted and stable without concurrent writers. Hashes and embedded VCS claims
+bind observed bytes but do **not** prove where the archives came from, that any
+crate was published, or that a consumer compiled. Qualification still requires
+the independently verified candidate, complete registry assembly and real
+21-prefix rehearsal. `nu scripts/tests/test_registry_candidate_inventory.nu`
+exercises only synthetic archives, rows, Git and approval.
