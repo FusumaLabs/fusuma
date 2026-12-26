@@ -336,3 +336,36 @@ published state, archive provenance, locked consumer resolution, or release
 qualification. The cache's format or contents may not support all entries in a
 particular Cargo installation; validation may be slow because every version in
 each selected file is strictly parsed.
+
+## Assembly-to-rehearsal handoff
+
+After packaging the **final committed candidate**, supplying an independent
+approval assertion, generating its inventory and candidate rows, and staging
+its locked third-party inputs as above, the following command passes the live
+verification record directly from assembly to the offline Cargo rehearsal:
+
+```nu
+nu scripts/registry/assemble_rehearse.nu \
+  --receipt /private/approval.json --source /private/clean-candidate \
+  --revision <full-candidate-sha> --manifest /private/candidate-inventory.json \
+  --candidate-archives /private/cargo-package-directory \
+  --candidate-rows /private/candidate-rows --third-stage /private/third-party-stage \
+  --sentinel /private/absent-attribution-sentinel \
+  --assembly /private/fresh-assembly --rehearsal /private/fresh-rehearsal \
+  --cargo /absolute/path/to/1.90.0/bin/cargo --rustc /absolute/path/to/1.90.0/bin/rustc
+```
+
+All three leaf paths must be absent, distinct (including through parent aliases),
+outside each input tree, and have existing directory parents. The rehearsal
+path additionally obeys the existing simple-absolute-path constraint. The
+sentinel stays absent throughout; never reuse it as a destination. The command
+uses the existing assembler and verifier, does not create approval, fetch,
+write to a registry, compile, tag or publish. It assumes trusted stable inputs,
+tools and a private filesystem. Failure can leave an unusable partial assembly
+or rehearsal directory; inspect rather than reuse it. A local metadata receipt
+is neither archive provenance nor release qualification. No real 0.5.0
+candidate has been rehearsed by adding this command. The lightweight synthetic
+`test_registry_assemble_local.nu` tests path alias and approval rejection and
+reaches the rehearsal tool check; it does not run all 21 prefixes through this
+new command. The independent opt-in synthetic 21-prefix adapter test remains a
+separate check.
