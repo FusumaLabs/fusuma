@@ -1,0 +1,25 @@
+# Reviewed maintenance warnings, not vulnerability exceptions. A lockfile or
+# advisory change must update this inventory and its documented exposure.
+[[warning]]
+id = "RUSTSEC-2026-0192"
+package = "ttf-parser"
+version = "0.25.1"
+kind = "unmaintained"
+
+[[warning]]
+id = "RUSTSEC-2026-0370"
+package = "zvariant"
+version = "5.15.1"
+kind = "unmaintained"
+
+[[warning]]
+id = "RUSTSEC-2026-0371"
+package = "zbus_names"
+version = "4.3.5"
+kind = "unmaintained"
+
+[[warning]]
+id = "RUSTSEC-2026-0372"
+package = "zvariant_derive"
+version = "5.15.1"
+kind = "unmaintained"
