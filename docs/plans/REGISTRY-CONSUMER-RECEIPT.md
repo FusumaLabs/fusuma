@@ -24,3 +24,51 @@ The checker parses the consumer manifest and Cargo config as TOML and demands a 
 ## Local evidence and limits
 
 Based on local commit `96467a4a1c6e1ad6fb5ca172248a4ea022a0d5ee`, `nu scripts/tests/test_registry_consumer_receipt.nu` passed 8 grouped pure in-memory fixtures on Nu 0.116.1/macOS. Fixtures reject changed tool/source/index claims, paths, flags, artifact bytes, consumer overrides, lock checksums/sources, metadata graph/source/path mismatches, malformed/duplicate JSON and oversized input. Eleven selected source mutations were caught by assertions; none survived or timed out in that selected set. A separate local pure compatibility check parsed the saved historical `9549e2d` prefix-01 metadata, manifest and lock with a **synthetically constructed** receipt and tool/command claims; its successful shape check is not a new Cargo run or proof of `--locked` execution. No current candidate, Linux, network, GPU, actual staging or Cargo execution was tested.
+
+## Opt-in 0.5.0 execution adapter
+
+`scripts/registry/offline_rehearsal.nu` adds `rehearse`, a **local Cargo
+metadata rehearsal**, not a release approval. Its input is the live record
+returned by `verify-archive-contents` (not a JSON file supplied by the caller),
+a new absolute destination under a private, symlink-free directory, and the
+absolute paths of trusted Cargo and rustc 1.90.0 binaries. Obtain the content
+record through the existing attribution, archive, index, third-party and archive
+content verification APIs; their limitations still apply. The verified source
+and archives must be version 0.5.0, and the approved source revision is carried
+into the output. This adapter does not generate or publish archives.
+
+For each of the 21 `PUBLISH` prefixes it constructs a separate verified
+local-registry view, consumer and Cargo home. It generates an offline lockfile,
+then actually runs `cargo metadata --offline --locked --format-version 1` with
+that lock, no inherited Cargo or loader environment, an explicit rustc, and
+crates.io replaced by that prefix's local registry. Each consumer pins every
+prefix crate exactly with default features disabled. The adapter checks the lock
+was unchanged, rechecks the registry view and content, and checks all selected
+packages, checksums, sources and graph edges against the bound inventory. A
+failure leaves diagnostic files but produces no successful receipt; only after
+all 21 pass does it save `receipt.json`. It records tool versions and SHA-256
+hashes, source revision, command arguments, output hashes and the prefix list.
+These are local observations, **not signatures or independent provenance**.
+
+The isolation assumes trusted tool binaries and a private, non-concurrently
+modified filesystem; it is not an OS network sandbox or an adversarial archive
+sandbox. Tool hashes do not independently establish official toolchain origin.
+The materializer and content checker have the limitations in
+[REGISTRY-ARCHIVE-CONTENTS.md](REGISTRY-ARCHIVE-CONTENTS.md), including index
+feature fields not being independently reconciled against archive manifests.
+The third-party inventory is bounded by the committed workspace lock; a real
+consumer that needs an unlisted package fails rather than falling back online.
+Each prefix uses a separate registry copy and Cargo home: check disk headroom
+beforehand. The tool does not compile packages, exercise optional/default
+features, test a full desktop GPU consumer, establish real registry publication,
+or qualify a release. Independently validate the exact candidate and review
+all outputs before relying on the result.
+
+`nu scripts/tests/test_registry_offline_rehearsal.nu` covers all 21 generated
+manifest shapes. `FUSUMA_TEST_RUST_190=1 nu scripts/tests/test_registry_offline_rehearsal.nu`
+additionally requires installed Rust 1.90 and checks a **single synthetic**
+tsubo archive with real Cargo 1.90 lock generation and locked offline metadata.
+The real fixture is explicitly reported as not run without that opt-in. It tests a corrupted lock checksum
+and failure when a future crate is absent. This fixture is not the 21-prefix
+candidate rehearsal. No 0.5.0 candidate, full prefix run, release bump, or
+release publication was performed as part of the adapter implementation.
