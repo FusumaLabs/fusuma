@@ -1,6 +1,19 @@
 //! Bounded checks of the real caller-owned batch axis sizing path.
 use super::{Axis, BatchError, Error, Extent, Scratch, Track, size_axes, size_axis};
 
+// Compare each scalar field instead of relying on aggregate equality. Kani may
+// lower array equality to bytewise memcmp, whose own loop needs an unwind bound
+// proportional to the byte size rather than the number of logical elements.
+fn same_scratch(actual: Scratch, expected: Scratch) {
+    assert_eq!(actual.width, expected.width);
+    assert_eq!(actual.frozen, expected.frozen);
+}
+
+fn same_extent(actual: Extent, expected: Extent) {
+    assert_eq!(actual.occupied, expected.occupied);
+    assert_eq!(actual.unused, expected.unused);
+}
+
 // The full backing arrays are checked, not just the slices passed to the API.
 fn short_batch_is_atomic(which: u8, short: u8, marker: u32, frozen: bool) {
     let a = [Track::Fixed(4), Track::Fraction { min: 3, weight: 2 }];
@@ -43,9 +56,17 @@ fn short_batch_is_atomic(which: u8, short: u8, marker: u32, frozen: bool) {
         ),
         Err(error)
     );
-    assert_eq!(output, [marker; 4]);
-    assert_eq!(scratch, [slot; 4]);
-    assert_eq!(extents, [extent; 3]);
+    assert_eq!(output[0], marker);
+    assert_eq!(output[1], marker);
+    assert_eq!(output[2], marker);
+    assert_eq!(output[3], marker);
+    same_scratch(scratch[0], slot);
+    same_scratch(scratch[1], slot);
+    same_scratch(scratch[2], slot);
+    same_scratch(scratch[3], slot);
+    same_extent(extents[0], extent);
+    same_extent(extents[1], extent);
+    same_extent(extents[2], extent);
 }
 
 fn late_invalid_batch_is_atomic(overflow: bool, marker: u32, frozen: bool) {
@@ -87,9 +108,17 @@ fn late_invalid_batch_is_atomic(overflow: bool, marker: u32, frozen: bool) {
         size_axes(&axes, &mut output, &mut scratch, &mut extents),
         Err(BatchError::InvalidAxis { index: 1, error })
     );
-    assert_eq!(output, [marker; 4]);
-    assert_eq!(scratch, [slot; 4]);
-    assert_eq!(extents, [extent; 3]);
+    assert_eq!(output[0], marker);
+    assert_eq!(output[1], marker);
+    assert_eq!(output[2], marker);
+    assert_eq!(output[3], marker);
+    same_scratch(scratch[0], slot);
+    same_scratch(scratch[1], slot);
+    same_scratch(scratch[2], slot);
+    same_scratch(scratch[3], slot);
+    same_extent(extents[0], extent);
+    same_extent(extents[1], extent);
+    same_extent(extents[2], extent);
 }
 
 // Four tracks on two axes; a fixed and a positive-weight fraction each.
@@ -162,10 +191,19 @@ fn successful_batch_contract(input: [u8; 10], marker: u32, frozen: bool) {
         &mut individual_scratch[2..],
     )
     .expect("valid second axis");
-    assert_eq!(&out[..4], &individual);
-    assert_eq!(&scratch[..4], &individual_scratch);
-    assert_eq!(&extents[..2], &[a, b]);
-    assert_eq!((out[4], scratch[4], extents[2]), (marker, slot, sentinel));
+    assert_eq!(out[0], individual[0]);
+    assert_eq!(out[1], individual[1]);
+    assert_eq!(out[2], individual[2]);
+    assert_eq!(out[3], individual[3]);
+    same_scratch(scratch[0], individual_scratch[0]);
+    same_scratch(scratch[1], individual_scratch[1]);
+    same_scratch(scratch[2], individual_scratch[2]);
+    same_scratch(scratch[3], individual_scratch[3]);
+    same_extent(extents[0], a);
+    same_extent(extents[1], b);
+    assert_eq!(out[4], marker);
+    same_scratch(scratch[4], slot);
+    same_extent(extents[2], sentinel);
     assert_eq!(out[0], fixed0);
     assert!(out[1] >= min0);
     assert!(out[2] >= min1);
