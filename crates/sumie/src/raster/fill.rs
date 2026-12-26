@@ -2162,6 +2162,68 @@ mod area_tests {
         not(any(target_arch = "xtensa", target_arch = "riscv32", target_arch = "arm"))
     ))]
     #[test]
+    #[ignore = "manual release-mode endpoint-cache A/B benchmark"]
+    fn clipped_endpoint_cache_cost() {
+        use alloc::vec::Vec;
+        use core::hint::black_box;
+        use std::time::Instant;
+
+        fn time<const CACHE: bool>(
+            rows: &mut Rows,
+            outline: &Outline,
+            bounds: (i64, i64, i64, i64),
+        ) -> u128 {
+            let start = Instant::now();
+            rasterize_rows::<CACHE>(rows, outline, Rule::NonZero, bounds, |y, x, run| {
+                black_box((y, x, run));
+            })
+            .unwrap();
+            start.elapsed().as_nanos()
+        }
+
+        for lines in [1, 16, 128] {
+            let path: Vec<_> = (0..lines)
+                .flat_map(|i| {
+                    let x = i * 36;
+                    [
+                        PathCmd::MoveTo(Point::new(x, -10)),
+                        PathCmd::LineTo(Point::new(x + 287, 60)),
+                    ]
+                })
+                .collect();
+            let outline = Outline::stroke(&path, 1, (0, 0)).unwrap();
+            for (clip, bounds) in [("narrow", (80, 5, 120, 35)), ("wide", (0, 5, 1024, 35))] {
+                let mut rows = [Rows::new(), Rows::new()];
+                let mut samples = [Vec::new(), Vec::new()];
+                for i in 0..1100 {
+                    for engine in if i % 2 == 0 { [0, 1] } else { [1, 0] } {
+                        let elapsed = if engine == 0 {
+                            time::<false>(&mut rows[engine], &outline, bounds)
+                        } else {
+                            time::<true>(&mut rows[engine], &outline, bounds)
+                        };
+                        if i >= 100 {
+                            samples[engine].push(elapsed);
+                        }
+                    }
+                }
+                for (cache, sample) in samples.iter_mut().enumerate() {
+                    sample.sort_unstable();
+                    std::println!(
+                        "endpoint_cache lines={lines} clip={clip} cache={cache} p50_ns={} p95_ns={}",
+                        sample[499],
+                        sample[949]
+                    );
+                }
+            }
+        }
+    }
+
+    #[cfg(all(
+        feature = "alloc",
+        not(any(target_arch = "xtensa", target_arch = "riscv32", target_arch = "arm"))
+    ))]
+    #[test]
     fn cached_row_endpoints_emit_the_same_runs_as_recomputed_endpoints() {
         use alloc::vec::Vec;
 
@@ -2185,9 +2247,15 @@ mod area_tests {
             out
         }
 
-        // The small cases exercise the endpoint cache, the 40-line case its overflow
-        // fallback. The wide clip crosses CHUNK boundaries; the narrow one cuts edges.
-        for lines in [1, 8, 40] {
+        // Exercise both sides of the 32-edge limit and a much larger fallback.
+        // The wide clip crosses CHUNK boundaries; the narrow one cuts edges.
+        for (lines, split_edge) in [
+            (1, false),
+            (8, false),
+            (16, false),
+            (16, true),
+            (128, false),
+        ] {
             let mut path = Vec::new();
             for k in 0..lines {
                 let x = k * 12 - 30;
@@ -2200,7 +2268,26 @@ mod area_tests {
                 };
                 path.push(PathCmd::LineTo(Point::new(x - dx, 60)));
             }
-            let outline = Outline::stroke(&path, 1, (0, 0)).unwrap();
+            let mut outline = Outline::stroke(&path, 1, (0, 0)).unwrap();
+            if split_edge {
+                // Split one edge inside row 20 so both pieces remain active there.
+                let mut split = Outline::new();
+                let mut done = false;
+                for e in outline.segs() {
+                    let a = (i64::from(e.ax), i64::from(e.ay));
+                    let b = (i64::from(e.bx), i64::from(e.by));
+                    if !done && a.0 == b.0 && a.1.min(b.1) <= 20 * SUB && a.1.max(b.1) >= 21 * SUB {
+                        let mid = (a.0, 20 * SUB + SUB / 2);
+                        split.edge(a, mid).unwrap();
+                        split.edge(mid, b).unwrap();
+                        done = true;
+                    } else {
+                        split.edge(a, b).unwrap();
+                    }
+                }
+                assert!(done);
+                outline = split;
+            }
             let active = outline
                 .segs()
                 .iter()
@@ -2208,7 +2295,7 @@ mod area_tests {
                     i64::from(e.ay.min(e.by)) < 21 * SUB && i64::from(e.ay.max(e.by)) > 20 * SUB
                 })
                 .count();
-            assert_eq!(active > 32, lines == 40, "lines={lines} active={active}");
+            assert_eq!(active, 2 * lines as usize + usize::from(split_edge));
             for rule in [Rule::EvenOdd, Rule::NonZero] {
                 for bounds in [(-100, -15, 500, 70), (-25, 5, 37, 37)] {
                     assert_eq!(
