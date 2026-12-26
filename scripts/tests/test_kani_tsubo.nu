@@ -40,9 +40,12 @@ def 'test kani: hosted pin and unavailable forge explicit' [] {
 
 def 'test kani: all named engine harnesses are independently recorded' [] {
     let h = (harnesses)
-    assert equal ($h | length) 9
-    assert equal ($h | get name | uniq | length) 9
-    assert equal ($h | where crate == tsubo | length) 3
+    assert equal ($h | length) 12
+    assert equal ($h | get name | uniq | length) 12
+    assert equal ($h | where crate == tsubo | length) 6
+    for name in [tsubo_extended_batch_short_atomic tsubo_extended_batch_late_invalid_atomic tsubo_extended_batch_success_contract] {
+        assert equal ($h | where name == $name | length) 1
+    }
     assert equal ($h | where crate == sumie | length) 3
     assert equal ($h | where crate == fusuma-ui | length) 2
     assert equal ($h | where crate == fusuma-platform-desktop | get cargo_flags.0) [--no-default-features]

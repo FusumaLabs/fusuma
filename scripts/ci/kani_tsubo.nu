@@ -22,6 +22,9 @@ export def harnesses [] {
         {crate: tsubo, name: tsubo_definite_fill_conservation}
         {crate: tsubo, name: tsubo_definite_fill_eight_tracks}
         {crate: tsubo, name: tsubo_rect_intersection_membership}
+        {crate: tsubo, name: tsubo_extended_batch_short_atomic}
+        {crate: tsubo, name: tsubo_extended_batch_late_invalid_atomic}
+        {crate: tsubo, name: tsubo_extended_batch_success_contract}
         {crate: sumie, name: sumie_rgb565_mix_exact}
         {crate: sumie, name: sumie_visible_row_index_bounds}
         {crate: sumie, name: sumie_rgba_blend_opaque_exact}
