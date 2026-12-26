@@ -1616,18 +1616,28 @@ impl<const N: usize> Tree<N> {
         let mut count = 0;
         let mut needs_final_baseline = false;
         let mut baseline_ownership_known = true;
+        let request = |tree: &Self, ci: usize| {
+            let node = &tree.nodes[ci];
+            let style = tree.effective_style(node);
+            let mut child = Self::flex_child(node, style, &line, st.align, flip, room_main);
+            if axis == Axis::Column
+                && style.width == Length::Content
+                && matches!(node.kind, Kind::Flow { cols: 1.., .. })
+            {
+                let min = tree
+                    .wrap_of(ci)
+                    .minimum_grid_width(&tree.kids(ci))
+                    .saturating_add(style.pad_w());
+                let (lo, hi) = child.cross_bounds;
+                child.cross_bounds = (lo.max(min.min(hi)), hi);
+            }
+            child
+        };
         let mut c = self.nodes[i].first;
         while let Some(ci) = c {
             let child = &self.nodes[usize::from(ci)];
             if !child.skipped() {
-                let asks = Self::flex_child(
-                    child,
-                    self.effective_style(child),
-                    &line,
-                    st.align,
-                    flip,
-                    room_main,
-                );
+                let asks = request(self, usize::from(ci));
                 // An intrinsic cross size was measured before flexing; defer that separate measurement problem.
                 if !scrolls
                     && matches!(st.height, Length::Fixed(_))
@@ -1705,14 +1715,7 @@ impl<const N: usize> Tree<N> {
                     while let Some(ci) = c {
                         let child = &self.nodes[usize::from(ci)];
                         if !child.skipped() {
-                            f(&Self::flex_child(
-                                child,
-                                self.effective_style(child),
-                                &line,
-                                st.align,
-                                flip,
-                                room_main,
-                            ));
+                            f(&request(self, usize::from(ci)));
                         }
                         c = child.next;
                     }
@@ -1736,14 +1739,7 @@ impl<const N: usize> Tree<N> {
             }
             let child = match kept.get(at).copied().flatten() {
                 Some(child) if count <= KEPT => child,
-                _ => Self::flex_child(
-                    &self.nodes[ci],
-                    self.effective_style(&self.nodes[ci]),
-                    &line,
-                    st.align,
-                    flip,
-                    room_main,
-                ),
+                _ => request(self, ci),
             };
             at += 1;
             let rect = run.place(&child).rect(inner, axis, flip);

@@ -363,15 +363,31 @@ mod readback_tests {
     fn a_bgra_copy_reads_back_red_when_it_wrote_red() {
         // A red pixel written through a BGRA target is stored as B=0, G=0, R=255.
         let stored = [0u8, 0, 255, 255];
-        let rgba = as_rgba(&one_row(&stored), WIDTH as usize * 4, TextureFormat::Bgra8Unorm);
-        assert_eq!(&rgba[..4], &[255, 0, 0, 255], "BGRA red must compare as RGBA red");
+        let rgba = as_rgba(
+            &one_row(&stored),
+            WIDTH as usize * 4,
+            TextureFormat::Bgra8Unorm,
+        );
+        assert_eq!(
+            &rgba[..4],
+            &[255, 0, 0, 255],
+            "BGRA red must compare as RGBA red"
+        );
     }
 
     #[test]
     fn an_rgba_copy_is_copied_through_unchanged() {
         let stored = [255u8, 0, 0, 255];
-        let rgba = as_rgba(&one_row(&stored), WIDTH as usize * 4, TextureFormat::Rgba8Unorm);
-        assert_eq!(&rgba[..4], &[255, 0, 0, 255], "RGBA red must not be swapped");
+        let rgba = as_rgba(
+            &one_row(&stored),
+            WIDTH as usize * 4,
+            TextureFormat::Rgba8Unorm,
+        );
+        assert_eq!(
+            &rgba[..4],
+            &[255, 0, 0, 255],
+            "RGBA red must not be swapped"
+        );
     }
 
     #[test]
@@ -384,6 +400,9 @@ mod readback_tests {
         let rgba = as_rgba(&padded, stride, TextureFormat::Rgba8Unorm);
         assert_eq!(rgba.len(), WIDTH as usize * HEIGHT as usize * 4);
         assert_eq!(&rgba[..4], &[1, 2, 3, 255]);
-        assert_eq!(&rgba[WIDTH as usize * 4..WIDTH as usize * 4 + 4], &[4, 5, 6, 255]);
+        assert_eq!(
+            &rgba[WIDTH as usize * 4..WIDTH as usize * 4 + 4],
+            &[4, 5, 6, 255]
+        );
     }
 }

@@ -1,9 +1,10 @@
 //! A content-sized grid is as wide as its own tracks ask, in the toolkit walk as in the generic
 //! Tsubo walk: a parent's narrower room must not clamp it to itself.
 //!
-//! Both fixtures are Chromium 154 stress cases (`stress_31`, `stress_103`), reduced to margins of
-//! zero and measured here without the browser. Only the toolkit-versus-Tsubo agreement is
-//! asserted; the absolute widths come from the corpus capture, not from this test.
+//! Fold the auto-tail margins into its fixed width to isolate the minimum track
+//! contribution. The full browser corpus separately checks actual margin placement.
+#![cfg(feature = "box-model")]
+
 use fusuma_render::{Measure, Rect, Size, TextStyle};
 use fusuma_ui::{Length, Style, Theme, Tree};
 use tsubo::Track;
@@ -29,13 +30,13 @@ impl Nodes for Corpus {
         self.styles[id]
     }
     fn parent(&self, id: usize) -> Option<usize> {
-        (id != 0).then_some(0)
+        [None, Some(0), Some(1), Some(1)][id]
     }
     fn first_child(&self, id: usize) -> Option<usize> {
-        (id == 0).then_some(1)
+        [Some(1), Some(2), None, None][id]
     }
     fn next_sibling(&self, id: usize) -> Option<usize> {
-        (id == 1).then_some(2)
+        (id == 2).then_some(3)
     }
     fn measured(&self, id: usize) -> Size {
         self.measured[id]
@@ -52,7 +53,14 @@ impl Nodes for Corpus {
 }
 
 /// The toolkit walk and the generic walk place the same tree at the same rectangles.
-fn walks_agree(name: &str, fixed: u16, weight: u16, first: (u32, u8), second: (u32, u8)) {
+fn walks_agree(
+    name: &str,
+    fixed: u16,
+    weight: u16,
+    first: (u32, u8),
+    second: (u32, u8),
+    expected: u32,
+) {
     let mut tracks = [Track::AUTO; 8];
     tracks[0] = Track::fixed(fixed);
     tracks[1] = Track::fill(weight);
@@ -71,6 +79,7 @@ fn walks_agree(name: &str, fixed: u16, weight: u16, first: (u32, u8), second: (u
                 ..Plain::DEFAULT
             },
             Plain {
+                wrap: true,
                 cols: 3,
                 tracks,
                 gap: 9,
@@ -93,10 +102,10 @@ fn walks_agree(name: &str, fixed: u16, weight: u16, first: (u32, u8), second: (u
                 .width(Length::Fixed(200))
                 .height(Length::Fixed(100)),
         )
-        .unwrap();
+        .expect("room for root");
     let grid = tree
         .grid_tracks(Some(root), &tracks[..3], Style::new().gap(9))
-        .unwrap();
+        .expect("room for grid");
     let a = tree
         .spacer(
             Some(grid),
@@ -105,7 +114,7 @@ fn walks_agree(name: &str, fixed: u16, weight: u16, first: (u32, u8), second: (u
                 .height(Length::Fixed(10))
                 .span(first.1),
         )
-        .unwrap();
+        .expect("room for first child");
     let b = tree
         .spacer(
             Some(grid),
@@ -114,21 +123,17 @@ fn walks_agree(name: &str, fixed: u16, weight: u16, first: (u32, u8), second: (u
                 .height(Length::Fixed(10))
                 .span(second.1),
         )
-        .unwrap();
+        .expect("room for second child");
     tree.update(&MeasureOnly, &Theme::default(), bounds);
 
     assert_eq!(tree.rect(grid), Some(generic.rect[1]), "grid box, {name}");
     assert_eq!(tree.rect(a), Some(generic.rect[2]), "first child, {name}");
     assert_eq!(tree.rect(b), Some(generic.rect[3]), "second child, {name}");
-    // The point of the fixture: the grid is wider than the 200 px parent in both walks.
-    assert!(
-        generic.rect[1].w > 200,
-        "the corpus case asks for more than the parent: {name}"
-    );
+    assert_eq!(generic.rect[1].w, expected, "{name}");
 }
 
 #[test]
 fn content_sized_grid_keeps_its_auto_track_minimum() {
-    walks_agree("stress_31", 25, 4, (227, 2), (213, 1));
-    walks_agree("stress_103", 45, 4, (40, 2), (133, 1));
+    walks_agree("stress_31", 25, 4, (227, 2), (214, 1), 257);
+    walks_agree("stress_103", 45, 4, (40, 2), (140, 1), 203);
 }

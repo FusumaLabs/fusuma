@@ -2181,20 +2181,21 @@ fn place_wrapped_resolved<T: Nodes>(
         };
         // A child over several explicit rows sits across all of them: its percentage height and
         // its alignment both use the whole spanned area, not the row it starts in.
-        let cross_span = if cs.row_span > 1 && grid.count() > 0 && cur.tracked_grid_span() {
+        let explicit_span = if cs.row_span > 1 && grid.count() > 0 && cur.tracked_grid_span() {
             view.explicit_row_span(
                 cur.lines().saturating_sub(1),
                 u32::from(cs.row_span),
                 wrap.row_gap,
             )
-            .unwrap_or(slot.line_h)
         } else {
-            slot.line_h
+            None
         };
+        // A first-row fallback is not a definite percentage basis for an implicit span.
+        let cross_span = explicit_span.unwrap_or(slot.line_h);
         let fixed = match cs.height {
             Length::Fixed(f) => Some(f),
             height @ (Length::Percent(_) | Length::PercentBasisPoints(_))
-                if grid.count() > 0 =>
+                if grid.count() > 0 && (cs.row_span <= 1 || explicit_span.is_some()) =>
             {
                 crate::wrap::grid_percent_height(
                     height,
@@ -3533,7 +3534,10 @@ mod extended_tree_tests {
         half.styles[2].row_span = 2;
         half.styles[2].height = Length::Percent(50);
         span(&mut half);
-        assert_eq!(half.rects[2].h, 114, "half of the spanned 228 px, not of row 0");
+        assert_eq!(
+            half.rects[2].h, 114,
+            "half of the spanned 228 px, not of row 0"
+        );
 
         let mut centre = Example::new();
         centre.styles[2].row_span = 2;

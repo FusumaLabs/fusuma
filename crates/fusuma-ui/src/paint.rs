@@ -4,6 +4,7 @@ use fusuma_anim::{Easing, Fx};
 use fusuma_render::{Color, Point, Rect, Renderer, Size};
 
 use crate::theme::{ButtonState, ButtonStyle, Theme};
+#[cfg(feature = "alloc")]
 use crate::toast::Phase;
 use crate::tree::{Flags, Kind, Tree};
 
