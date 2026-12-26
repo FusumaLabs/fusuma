@@ -206,3 +206,33 @@ also checks reuse and source-overlap rejection, duplicate names, and a mismatche
 expected archive version, plus stale lock rejection. This is a feasibility demonstration, not proof the
 actual 21 crates, their feature combinations, or their third-party inventory
 will package or resolve offline.
+
+### Rehearsal-only candidate index rows
+
+Once the **actual final candidate** has been locally packaged and its inputs
+have been bound to that commit, a fresh candidate-only row directory can be
+produced (this command does not produce candidate archives or publish):
+
+```nu
+nu scripts/registry/candidate_index_rows.nu --archives <cargo-package-directory> --destination <fresh-directory> --version 0.5.0
+```
+
+Rows are derived from each Cargo-normalized archive manifest, with archive
+SHA-256, renamed/target/optional dependencies and v2 feature definitions. The
+existing independent archive dependency and feature/links comparators must
+accept the generated row before it is returned. The helper requires a private,
+trusted, bounded and stable filesystem, regular archives, and a trusted system
+`tar`. Its destination must not exist, overlap the archives, or be reused after
+failure. It does not create `config.json`, third-party rows, a complete local
+registry, an attribution receipt, or a release receipt. Merge only through a
+separately verified candidate/index/inventory assembly, and re-run all bound
+checks: these locally generated rows do **not** show what a remote registry
+published. Git provenance, feature coverage, compilation and the full 0.5.0
+21-prefix run remain separate gates.
+
+`FUSUMA_TEST_RUST_190_INDEX=1 nu scripts/tests/test_registry_candidate_index_rows.nu`
+uses Cargo 1.90 to create two synthetic unpublished crates, then resolves an
+actual locked offline consumer through the generated rows with a renamed,
+optional target dependency, links, and v2 `dep:`/weak-feature expressions. It
+also verifies that omitting the dependency index entry in a fresh Cargo home
+fails. This fixture is not the final candidate and is metadata-only.
