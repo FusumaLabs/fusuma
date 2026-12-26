@@ -300,3 +300,39 @@ crate was published, or that a consumer compiled. Qualification still requires
 the independently verified candidate, complete registry assembly and real
 21-prefix rehearsal. `nu scripts/tests/test_registry_candidate_inventory.nu`
 exercises only synthetic archives, rows, Git and approval.
+
+### Optional sparse-cache text row extraction
+
+`scripts/registry/sparse_cache_rows.nu` reads a caller-selected Cargo sparse
+index `.cache` directory without modifying it. For each crates.io package in
+an exact supplied lockfile, it copies only the selected raw JSON row to a fresh
+text-index directory; `stage_third_party.nu` can consume that directory along
+with independently checksum-verified local archives. Example (paths are
+placeholders, not a release recipe):
+
+```sh
+nu scripts/registry/sparse_cache_rows.nu --lock /private/source/Cargo.lock --cache /private/cargo/registry/index/INDEX-ID/.cache --destination /private/fresh-text-index
+nu scripts/registry/stage_third_party.nu --lock /private/source/Cargo.lock --index /private/fresh-text-index --archives /private/archive-cache --destination /private/fresh-third-party-stage
+```
+
+This is deliberately pinned to the observed binary header `03 02 00 00 00`,
+a nonempty `etag: ` or `last-modified: ` validator, and NUL-delimited
+version/JSON pairs with a trailing NUL. The format is Cargo implementation
+detail, not a stable registry protocol; unsupported variants are rejected.
+All rows in a selected cache file must be well-formed, unambiguous and agree
+with their version keys. Selected row checksums must match the lockfile. Input
+files and the output are re-read; the source and private output parent must
+remain trusted and stable against concurrent mutation. An error after creation
+leaves a partial output that cannot be reused. Size limits are 32 MiB per cache
+file or lockfile. The extractor does not create config.json; the staging adapter
+creates its own synthetic one.
+
+The fixture checks exact row preservation, multiple locked versions, malformed
+and duplicate input, mismatched checksums, symlinks, overlapping destinations,
+and integration with `stage-third-party`. A read-only parse of the local Cargo
+cache's `semver` entry was also checked. The full Fusuma lockfile/cache was
+**not** extracted or staged, and local cache data does not prove authenticity,
+published state, archive provenance, locked consumer resolution, or release
+qualification. The cache's format or contents may not support all entries in a
+particular Cargo installation; validation may be slow because every version in
+each selected file is strictly parsed.
