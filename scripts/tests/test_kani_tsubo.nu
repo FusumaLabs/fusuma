@@ -40,15 +40,28 @@ def 'test kani: hosted pin and unavailable forge explicit' [] {
 
 def 'test kani: all named engine harnesses are independently recorded' [] {
     let h = (harnesses)
-    assert equal ($h | length) 12
-    assert equal ($h | get name | uniq | length) 12
-    assert equal ($h | where crate == tsubo | length) 6
-    for name in [tsubo_extended_batch_short_atomic tsubo_extended_batch_late_invalid_atomic tsubo_extended_batch_success_contract] {
+    assert equal ($h | length) 14
+    assert equal ($h | get name | uniq | length) 14
+    assert equal ($h | where crate == tsubo | length) 8
+    for name in [tsubo_extended_batch_short_output_atomic tsubo_extended_batch_short_scratch_atomic tsubo_extended_batch_short_extents_atomic tsubo_extended_batch_late_invalid_atomic tsubo_extended_batch_success_contract] {
         assert equal ($h | where name == $name | length) 1
     }
     assert equal ($h | where crate == sumie | length) 3
     assert equal ($h | where crate == fusuma-ui | length) 2
     assert equal ($h | where crate == fusuma-platform-desktop | get cargo_flags.0) [--no-default-features]
+    # Each selected partition uses the same helper and all three other inputs
+    # remain symbolic. Requiring all three residues covers every u8 selector.
+    let grid = (open --raw ($ROOT | path join 'crates' 'tsubo' 'src' 'kani_extended_grid.rs'))
+    let partitions = [
+        {name: tsubo_extended_batch_short_output_atomic, selector: '0'}
+        {name: tsubo_extended_batch_short_scratch_atomic, selector: '1'}
+        {name: tsubo_extended_batch_short_extents_atomic, selector: '2'}
+    ]
+    for p in $partitions {
+        let expected = (['#[cfg(kani)]' '(newline)' '#[kani::proof]' '(newline)' '#[kani::unwind(6)]' '(newline)' 'fn ' $p.name '() {' '(newline)' '    short_batch_is_atomic(' $p.selector ', kani::any(), kani::any(), kani::any());' '(newline)' '}'] | str join | str replace --all '(newline)' (char nl))
+        assert ($grid | str contains $expected)
+    }
+    assert ($grid | str contains 'match which % 3')
     let frame = (open --raw ($ROOT | path join 'crates' 'sumie' 'src' 'cpu' 'frame.rs'))
     let pixel = (open --raw ($ROOT | path join 'crates' 'sumie' 'src' 'cpu' 'pixel.rs'))
     let geometry = (open --raw ($ROOT | path join 'crates' 'tsubo' 'src' 'geometry.rs'))
