@@ -203,6 +203,17 @@ fn matched_gallery_native_and_external_copy() {
         "at least 1000 samples, divisible by four"
     );
     let selected = std::env::var("PERF02_CASE").ok();
+    run_gallery(Some(samples), selected.as_deref());
+}
+
+#[test]
+#[ignore = "manual full-gallery pixel check on the matched GPU paths"]
+fn matched_gallery_pixels_all_pages() {
+    run_gallery(None, None);
+}
+
+fn run_gallery(samples: Option<usize>, selected: Option<&str>) {
+    let trace = std::env::var_os("PERF02_TRACE_CHARTS").is_some_and(|value| value == "1");
     let mut g = Gpu::new(WIDTH, HEIGHT).expect("GPU adapter and device required");
     let device = g.device().clone();
     let queue = g.queue().clone();
@@ -215,7 +226,7 @@ fn matched_gallery_native_and_external_copy() {
     let sumie_format = g.texture().format();
     let vello_format = v.with_scene(|scene| scene.texture().format());
     eprintln!(
-        "PERF02_ADAPTER={:?} targets=sumie:{sumie_format:?},vello:{vello_format:?} extent={WIDTH}x{HEIGHT} samples={samples} warm={WARM}",
+        "PERF02_ADAPTER={:?} targets=sumie:{sumie_format:?},vello:{vello_format:?} extent={WIDTH}x{HEIGHT} samples={samples:?} warm={WARM}",
         device.adapter_info()
     );
     eprintln!(
@@ -228,7 +239,7 @@ fn matched_gallery_native_and_external_copy() {
         for dark in [true, false] {
             for page in Showcase::page_names() {
                 let case = format!("{design}/{dark}/{page}");
-                if selected.as_ref().is_some_and(|s| *s != case) {
+                if selected.is_some_and(|s| s != case) {
                     continue;
                 }
                 let (mut a, mut b) = (showcase(design, dark, page), showcase(design, dark, page));
@@ -254,6 +265,9 @@ fn matched_gallery_native_and_external_copy() {
                 );
                 g.status().expect("GPU failed during gate");
                 eprintln!("PERF02_GATE_PASS case={case}");
+                let Some(samples) = samples else { continue };
+                let chart_trace = trace && page == "Charts";
+                let mut chart_samples = Vec::new();
                 let mut observations: [[Vec<[u64; 3]>; 2]; 2] =
                     std::array::from_fn(|_| std::array::from_fn(|_| Vec::new()));
                 for i in 0..(WARM + samples) {
@@ -265,19 +279,26 @@ fn matched_gallery_native_and_external_copy() {
                                 b.invalidate();
                             }
                             let started = Instant::now();
+                            let scene_elapsed;
+                            let draw_elapsed;
                             if engine == 0 {
                                 a.frame(&mut g).expect("Sumie frame");
+                                scene_elapsed = chart_trace.then(|| started.elapsed());
                                 g.flush();
+                                draw_elapsed = chart_trace.then(|| started.elapsed());
                                 if mode == 1 {
                                     copy(&device, &queue, g.texture(), &sumie_shown);
                                 }
                             } else {
                                 b.frame(&mut v).expect("Vello frame");
-                                v.with_scene(|scene| {
+                                scene_elapsed = chart_trace.then(|| started.elapsed());
+                                draw_elapsed = v.with_scene(|scene| {
                                     scene.submit_checked().expect("Vello native submit");
+                                    let draw_elapsed = chart_trace.then(|| started.elapsed());
                                     if mode == 1 {
                                         copy(&device, &queue, scene.texture(), &vello_shown);
                                     }
+                                    draw_elapsed
                                 });
                             }
                             let submitted = started.elapsed();
@@ -286,6 +307,19 @@ fn matched_gallery_native_and_external_copy() {
                                 .expect("GPU completion");
                             let total = started.elapsed();
                             if i >= WARM {
+                                if let (Some(scene), Some(draw)) = (scene_elapsed, draw_elapsed) {
+                                    chart_samples.push((
+                                        mode,
+                                        engine,
+                                        i - WARM,
+                                        [
+                                            scene.as_nanos(),
+                                            draw.saturating_sub(scene).as_nanos(),
+                                            submitted.saturating_sub(draw).as_nanos(),
+                                            total.saturating_sub(submitted).as_nanos(),
+                                        ],
+                                    ));
+                                }
                                 observations[mode][engine].push([
                                     submitted.as_nanos().try_into().expect("submit ns overflow"),
                                     total
@@ -300,6 +334,12 @@ fn matched_gallery_native_and_external_copy() {
                     }
                 }
                 g.status().expect("GPU failed while timing");
+                // These are host call boundaries, not exclusive GPU execution intervals.
+                for (mode, engine, sample, [frame, flush, after, wait]) in chart_samples {
+                    println!(
+                        "PERF02_CHART_HOST case={case} mode={mode} engine={engine} sample={sample} frame_call_ns={frame} final_flush_ns={flush} after_flush_ns={after} completion_wait_ns={wait}"
+                    );
+                }
                 // Both copies reflect their latest copied frame; ensure outputs have
                 // remained correct after alternating both modes and engines.
                 let vt = v.with_scene(|scene| scene.texture().clone());
