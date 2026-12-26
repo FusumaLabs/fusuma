@@ -275,3 +275,81 @@ fn unrelated_accented_titles_do_not_amplify_counter_damage() {
         );
     }
 }
+
+#[test]
+fn steady_disjoint_toast_keeps_counter_damage_local_but_exit_damages_toast() {
+    let theme = Theme::FUSUMA.scaled(150);
+    let (mut tree, title) = sibling_scene(false);
+    let root = tree.root().unwrap();
+    let counter = tree.label(Some(root), "12", TextRole::Body).unwrap();
+    let toast = tree.toast(Some(root)).unwrap();
+    let mut retained = surface();
+    tree.update(&retained, &theme, SCREEN);
+    let initial_counter = tree.rect(counter).unwrap();
+    tree.set_style(
+        counter,
+        Style::new().width(Length::Fixed(initial_counter.w)),
+    );
+    tree.show_toast(toast, "Saved", 10_000);
+    tree.update(&retained, &theme, SCREEN);
+    tree.paint_frame(&mut retained, &theme, SCREEN).unwrap();
+    tree.advance(&theme, theme.motion.normal_ms);
+    tree.update(&retained, &theme, SCREEN);
+    tree.paint_frame(&mut retained, &theme, SCREEN).unwrap();
+    let title_rect = tree.rect(title).unwrap();
+    let counter_rect = tree.rect(counter).unwrap();
+    let toast_rect = tree.rect(toast).unwrap();
+    assert!(toast_rect.intersect(&title_rect).is_empty());
+    assert!(toast_rect.intersect(&counter_rect).is_empty());
+    assert!(outside_pixels(&retained, title_rect, theme.colors.background) > 0);
+    assert_pixels(&retained, &fresh(&tree, &theme), "steady toast");
+
+    tree.set_text(counter, "21");
+    tree.update(&retained, &theme, SCREEN);
+    assert_eq!(tree.rect(counter).unwrap(), counter_rect);
+    tree.paint_frame(&mut retained, &theme, SCREEN)
+        .unwrap()
+        .unwrap();
+    assert_eq!(
+        tree.frame_rects(),
+        [counter_rect],
+        "steady disjoint overlay must not expand the counter's damage"
+    );
+    assert_pixels(
+        &retained,
+        &fresh(&tree, &theme),
+        "counter under steady toast",
+    );
+
+    // Negative control: an overlay that changes is not a disjoint, steady layer.
+    // Its exiting shadow and panel have to be redrawn too, not just the counter.
+    let before = fresh(&tree, &theme);
+    tree.hide_toast(toast);
+    tree.advance(&theme, (theme.motion.normal_ms / 2).max(1));
+    tree.update(&retained, &theme, SCREEN);
+    tree.paint_frame(&mut retained, &theme, SCREEN)
+        .unwrap()
+        .unwrap();
+    let damage = tree.frame_rects();
+    assert!(damage.iter().any(|r| !r.intersect(&toast_rect).is_empty()));
+    assert!(
+        damage.iter().all(|r| *r != SCREEN),
+        "toast exit should stay local"
+    );
+    let after = fresh(&tree, &theme);
+    assert_pixels(&retained, &after, "toast exiting");
+    let mut changed = 0;
+    for y in 0..SCREEN.h as i32 {
+        for x in 0..SCREEN.w as i32 {
+            if before.pixel(x, y) != after.pixel(x, y) {
+                let point = Point::new(x, y);
+                assert!(
+                    damage.iter().any(|r| r.contains(point)),
+                    "changed pixel outside damage at ({x}, {y})"
+                );
+                changed += 1;
+            }
+        }
+    }
+    assert!(changed > 0, "exit must visibly change pixels");
+}
