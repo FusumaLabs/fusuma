@@ -389,6 +389,203 @@ fn run_gallery(samples: Option<usize>, selected: Option<&str>) {
     eprintln!("PERF02_RESULT=PASS cases={cases}");
 }
 
+// These are a separate experiment, not the measurement in `run_gallery`.
+// Both policies register the same queue-completion callback after submitting
+// the same work. Only the mechanism that drives that callback differs.
+fn completion_policy_order(cycle: usize, mode: usize, engine: usize) -> [usize; 2] {
+    engine_order(cycle + mode + 2 * engine)
+}
+
+fn await_completion(device: &wgpu::Device, queue: &wgpu::Queue, policy: usize) -> u64 {
+    use std::sync::{
+        Arc,
+        atomic::{AtomicBool, Ordering},
+    };
+    use std::time::Duration;
+
+    let done = Arc::new(AtomicBool::new(false));
+    let completed = Arc::clone(&done);
+    queue.on_submitted_work_done(move || completed.store(true, Ordering::Release));
+    let deadline = Instant::now() + Duration::from_secs(30);
+    let mut polls = 0u64;
+    while !done.load(Ordering::Acquire) {
+        let poll = match policy {
+            0 => wgpu::PollType::wait_indefinitely(),
+            1 => wgpu::PollType::Poll,
+            _ => unreachable!("unknown completion policy"),
+        };
+        device.poll(poll).expect("completion policy device poll");
+        polls += 1;
+        if policy == 1 && !done.load(Ordering::Acquire) {
+            // Deliberately give other host threads a chance; this is a policy
+            // intervention, not an estimate of GPU execution time.
+            std::thread::yield_now();
+            if polls.is_multiple_of(1024) {
+                assert!(Instant::now() < deadline, "completion callback timed out");
+            }
+        }
+    }
+    polls
+}
+
+#[test]
+#[ignore = "manual paired Charts completion policy A/B; requires exclusive GPU"]
+fn charts_completion_policy_ab() {
+    let samples = std::env::var("PERF02_COMPLETION_FRAMES")
+        .expect("set PERF02_COMPLETION_FRAMES to at least 1000")
+        .parse::<usize>()
+        .expect("PERF02_COMPLETION_FRAMES must be a positive integer");
+    let smoke = std::env::var_os("PERF02_COMPLETION_SMOKE").is_some_and(|v| v == "1");
+    assert!(
+        samples.is_multiple_of(4) && samples >= if smoke { 4 } else { 1000 },
+        "at least 1000 frames (4 for explicit smoke), divisible by four"
+    );
+    let selected =
+        std::env::var("PERF02_CASE").expect("set PERF02_CASE to 0/false/Charts or 1/false/Charts");
+    let design = match selected.as_str() {
+        "0/false/Charts" => 0,
+        "1/false/Charts" => 1,
+        _ => panic!("completion A/B requires one of the two light Charts cases"),
+    };
+    let mut g = Gpu::new(WIDTH, HEIGHT).expect("GPU adapter and device required");
+    let device = g.device().clone();
+    let queue = g.queue().clone();
+    g.set_fonts(fusuma_fonts::FontSet::default());
+    let mut v = vello_oracle::gpu::from_device(device.clone(), queue.clone(), WIDTH, HEIGHT)
+        .expect("Vello oracle on the same device and queue");
+    v.set_fonts(fusuma_fonts::FontSet::default());
+    let (mut a, mut b) = (
+        showcase(design, false, "Charts"),
+        showcase(design, false, "Charts"),
+    );
+    assert!(a.has_page("Charts") && b.has_page("Charts"));
+    let sumie_shown = shown(&device, g.texture().format());
+    let vello_shown = shown(&device, v.with_scene(|scene| scene.texture().format()));
+    a.frame(&mut g).expect("Sumie gate frame");
+    g.flush();
+    b.frame(&mut v).expect("Vello gate frame");
+    v.with_scene(|scene| scene.submit_checked().expect("Vello gate submit"));
+    let gt = g.texture().clone();
+    let vt = v.with_scene(|scene| scene.texture().clone());
+    copy(&device, &queue, &gt, &sumie_shown);
+    copy(&device, &queue, &vt, &vello_shown);
+    gate(
+        &pixels(&device, &queue, [&gt, &sumie_shown, &vt, &vello_shown]),
+        &selected,
+    );
+    g.status().expect("GPU failed during gate");
+    eprintln!(
+        "PERF02_COMPLETION_INFO case={selected} adapter={:?} n={samples} smoke={smoke} warm={WARM} policies=wait_indefinitely,poll_yield callback=queue_completion both_arms_callback=true no_extra_submits=true not_physical_presentation",
+        device.adapter_info()
+    );
+    let mut observations: [[[Vec<[u64; 4]>; 2]; 2]; 2] =
+        std::array::from_fn(|_| std::array::from_fn(|_| std::array::from_fn(|_| Vec::new())));
+    for i in 0..(WARM + samples) {
+        for mode in if i % 2 == 0 { [0, 1] } else { [1, 0] } {
+            for engine in engine_order(i) {
+                for policy in completion_policy_order(i, mode, engine) {
+                    if engine == 0 {
+                        a.invalidate();
+                    } else {
+                        b.invalidate();
+                    }
+                    let started = Instant::now();
+                    if engine == 0 {
+                        a.frame(&mut g).expect("Sumie frame");
+                        g.flush();
+                        if mode == 1 {
+                            copy(&device, &queue, g.texture(), &sumie_shown);
+                        }
+                    } else {
+                        b.frame(&mut v).expect("Vello frame");
+                        v.with_scene(|scene| {
+                            scene.submit_checked().expect("Vello native submit");
+                            if mode == 1 {
+                                copy(&device, &queue, scene.texture(), &vello_shown);
+                            }
+                        });
+                    }
+                    let submitted = started.elapsed();
+                    let polls = await_completion(&device, &queue, policy);
+                    let total = started.elapsed();
+                    if i >= WARM {
+                        observations[mode][engine][policy].push([
+                            submitted.as_nanos().try_into().expect("submit ns overflow"),
+                            total
+                                .saturating_sub(submitted)
+                                .as_nanos()
+                                .try_into()
+                                .expect("wait ns overflow"),
+                            total.as_nanos().try_into().expect("total ns overflow"),
+                            polls,
+                        ]);
+                    }
+                }
+            }
+        }
+    }
+    g.status().expect("GPU failed while timing");
+    let gt = g.texture().clone();
+    let vt = v.with_scene(|scene| scene.texture().clone());
+    copy(&device, &queue, &gt, &sumie_shown);
+    copy(&device, &queue, &vt, &vello_shown);
+    gate(
+        &pixels(&device, &queue, [&gt, &sumie_shown, &vt, &vello_shown]),
+        &selected,
+    );
+    for (mode, engines) in observations.iter().enumerate() {
+        for (engine, policies) in engines.iter().enumerate() {
+            for (policy, frames) in policies.iter().enumerate() {
+                assert_eq!(frames.len(), samples);
+                for (i, sample) in frames.iter().enumerate() {
+                    let cycle = i + WARM;
+                    let position =
+                        usize::from(completion_policy_order(cycle, mode, engine)[0] != policy);
+                    println!(
+                        "PERF02_COMPLETION_RAW case={selected} mode={} engine={} policy={} sample={i} cycle={cycle} policy_position={position} submit_ns={} wait_with_callback_ns={} total_ns={} polls={}",
+                        ["native", "copy"][mode],
+                        ["sumie", "vello"][engine],
+                        ["wait", "poll_yield"][policy],
+                        sample[0],
+                        sample[1],
+                        sample[2],
+                        sample[3]
+                    );
+                }
+                for (boundary, index) in [("submit", 0), ("wait_with_callback", 1), ("total", 2)] {
+                    if smoke {
+                        continue;
+                    }
+                    let data: Vec<_> = frames.iter().map(|sample| sample[index]).collect();
+                    let [p50, p95, p99] =
+                        matched_stats::percentiles(&data).expect("sufficient samples");
+                    println!(
+                        "PERF02_COMPLETION_STATS case={selected} mode={} engine={} policy={} boundary={boundary} n={} p50_ns={p50} p95_ns={p95} p99_ns={p99}",
+                        ["native", "copy"][mode],
+                        ["sumie", "vello"][engine],
+                        ["wait", "poll_yield"][policy],
+                        data.len()
+                    );
+                }
+            }
+        }
+    }
+    eprintln!("PERF02_COMPLETION_RESULT=PASS case={selected} pixel_gate=before_and_after");
+}
+
+#[test]
+fn completion_policy_ab_balances_each_engine_and_mode() {
+    for mode in 0..2 {
+        for engine in 0..2 {
+            let orders: Vec<_> = (0..4)
+                .map(|i| completion_policy_order(i, mode, engine))
+                .collect();
+            assert_eq!(orders.iter().filter(|order| order[0] == 0).count(), 2);
+            assert!(orders.iter().all(|order| order[0] != order[1]));
+        }
+    }
+}
+
 #[cfg(test)]
 mod readback_tests {
     use super::{HEIGHT, WIDTH, as_rgba};
