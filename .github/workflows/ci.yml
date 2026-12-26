@@ -44,6 +44,8 @@ jobs:
           version: "0.116.1"
       - name: Install system packages
         run: nu scripts/ci/apt.nu
+      - name: Install pinned git-cliff for release preflight tests
+        run: nu scripts/ci/ensure_git_cliff.nu
       - name: Quality gate
         run: nu scripts/ci/quality_gate.nu
 

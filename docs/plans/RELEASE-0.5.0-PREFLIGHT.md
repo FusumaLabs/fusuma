@@ -78,4 +78,9 @@ procedure.
 `nu scripts/tests/test_release_preflight.nu` exercises synthetic clean Git
 candidates, wrong SHA/dirty-source rejection, path-version and root/fuzz lock
 mismatches, and deterministic preview from a synthetic prior tag. It requires
-`git-cliff 2.14.2`. This is not a real 0.5.0 candidate or device test.
+`git-cliff 2.14.2` and does not skip the preview test if the tool is missing.
+GitHub and Gitea quality jobs run `scripts/ci/ensure_git_cliff.nu` first: that
+helper installs the pinned version with Cargo when necessary and checks the
+executable version. It is intended for disposable CI runners; local developers
+must make the same version available before running the test suite. This is not
+a real 0.5.0 candidate or device test.
