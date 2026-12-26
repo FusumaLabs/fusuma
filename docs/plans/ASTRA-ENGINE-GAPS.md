@@ -109,8 +109,12 @@ same `GridView` cursor interface as the generic walk. A private placement test
 also lends twelve resolved column widths and independent row heights, and a
 nested two-row fixture compares rectangles with `layout_extended_many`, including
 a percentage-height row span. Short borrowed column storage is rejected before
-that private placement begins. This is a placement seam, **not** an exposed
-extended toolkit layout API: whole-tree template preflight, measurement,
+that private placement begins. The toolkit's ordinary row-flow measurement also
+uses `GridView::size_in` through a private helper. Its twelve-column fixture
+checks borrowed widths and explicit row heights without writing geometry, while
+the compact view retains the existing `Wrap::size` result. This is a measurement
+and placement seam, **not** an exposed extended toolkit layout API: whole-tree
+template preflight, integrating borrowed tracks into the measurement/settle walk,
 incremental invalidation and descendants whose definite size depends on layout
 remain open, so CSS-06 is not complete. On the local host, the existing
 `walks_agree` suite passed with seed 7 and 40,000 cases in each of `box-model`
