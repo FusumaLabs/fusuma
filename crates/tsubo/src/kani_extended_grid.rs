@@ -178,23 +178,26 @@ fn successful_batch_contract(input: [u8; 10], marker: u32, frozen: bool) {
     assert!(b.occupied <= available1.max(fixed1 + min1 + gap1));
 }
 
+// At most two axes and two tracks per axis; backing arrays are at most five
+// slots. Keep unwinding assertions enabled: six must be proved sufficient, not
+// assumed sufficient. A too-small bound fails the hosted verifier.
 #[cfg(kani)]
 #[kani::proof]
-#[kani::unwind(16)]
+#[kani::unwind(6)]
 fn tsubo_extended_batch_short_atomic() {
     short_batch_is_atomic(kani::any(), kani::any(), kani::any(), kani::any());
 }
 
 #[cfg(kani)]
 #[kani::proof]
-#[kani::unwind(16)]
+#[kani::unwind(6)]
 fn tsubo_extended_batch_late_invalid_atomic() {
     late_invalid_batch_is_atomic(kani::any(), kani::any(), kani::any());
 }
 
 #[cfg(kani)]
 #[kani::proof]
-#[kani::unwind(24)]
+#[kani::unwind(6)]
 fn tsubo_extended_batch_success_contract() {
     successful_batch_contract(kani::any(), kani::any(), kani::any());
 }
