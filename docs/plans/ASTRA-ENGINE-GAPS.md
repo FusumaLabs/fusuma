@@ -110,6 +110,30 @@ whose definite size depends on layout cannot be supplied until their sizes are
 known. The standalone tests check failure atomicity; hosted feature, tree,
 browser, and performance gates remain required.
 
+### Open CSS-07 boundary: percentage height in a fixed-height wrapped column
+
+A fixed 100 × 100 column flow with two 20 px wide, 50%-height empty
+children and zero shrink remains a known layout discrepancy. The production
+walks use their children's intrinsic main size for a percentage in a wrapping
+flow: both children are 0 px tall and overlap at the start. Taffy 0.15.1
+instead returns 20 × 50 at y=0 and y=50. The executable
+`column_wrap_percent_height_fixed_parent_taffy_gap` test records both sides;
+`column_wrap_percent_height_fixed_parent_legacy_parity_on_resize` compares the
+toolkit and generic walks, and retained and fresh toolkit results, at parent
+heights 100, 80 and 120. These tests document the current gap, **not CSS
+compliance**. The browser corpus already excludes percentage children in
+wrapping flows, and this exact case has not yet been checked in Chrome.
+
+The 0 px result is an intentional existing compatibility rule, not evidence
+that Taffy agrees: each walk overrides the resolved percentage main size with
+the measured cell size before flexing. A correction must distinguish a truly
+definite parent content height from a finite intrinsic max-height, resolve
+before line breaking as well as placement, preserve the indefinite fallback,
+follow incremental reflow, and cover padding, bounds, margins, shrink and flex
+basis in both walks. It must not remove the existing row-flow compatibility
+rule accidentally. Keep this item open until browser-backed and independently
+qualified; the paired test must change with any accepted behavior change.
+
 ### API milestones and acceptance fixtures
 
 | Slice | Public behavior | Required regression examples |

@@ -132,3 +132,66 @@ fn generic_and_toolkit_agree_for_both_wrap_axes() {
         );
     }
 }
+
+/// CSS-07 remains open: both walks currently keep the intrinsic height (zero)
+/// of wrapped percentage-height children even when the parent height is fixed.
+#[test]
+fn column_wrap_percent_height_fixed_parent_legacy_parity_on_resize() {
+    let root_style = |h| {
+        Style::new()
+            .width(Length::Fixed(100))
+            .height(Length::Fixed(h))
+    };
+    let child_style = || {
+        Style::new()
+            .width(Length::Fixed(20))
+            .height(Length::Percent(50))
+    };
+    let mut toolkit = Tree::<8>::new();
+    let root = toolkit.column_flow(None, root_style(100)).unwrap();
+    let a = toolkit.spacer(Some(root), child_style()).unwrap();
+    let b = toolkit.spacer(Some(root), child_style()).unwrap();
+    let mut generic = Three {
+        style: [
+            GenericStyle {
+                wrap: true,
+                column_wrap: true,
+                width: Length::Fixed(100),
+                height: Length::Fixed(100),
+                ..GenericStyle::DEFAULT
+            },
+            GenericStyle {
+                width: Length::Fixed(20),
+                height: Length::Percent(50),
+                ..GenericStyle::DEFAULT
+            },
+            GenericStyle {
+                width: Length::Fixed(20),
+                height: Length::Percent(50),
+                ..GenericStyle::DEFAULT
+            },
+        ],
+        measured: [Size::new(0, 0); 3],
+        rect: [Rect::new(0, 0, 0, 0); 3],
+    };
+    let bounds = Rect::new(0, 0, 100, 200);
+    for h in [100, 80, 120] {
+        toolkit.set_style(root, root_style(h));
+        toolkit.update(&MeasureOnly, &Theme::default(), bounds);
+        generic.style[0].height = Length::Fixed(h);
+        tsubo::tree::layout(&mut generic, 0, bounds);
+        for (id, index) in [(a, 1), (b, 2)] {
+            assert_eq!(toolkit.rect(id), Some(generic.rect[index]), "height={h}");
+            assert_eq!(generic.rect[index], Rect::new(0, 0, 20, 0));
+        }
+        let mut fresh = Tree::<8>::new();
+        let r = fresh.column_flow(None, root_style(h)).unwrap();
+        let x = fresh.spacer(Some(r), child_style()).unwrap();
+        let y = fresh.spacer(Some(r), child_style()).unwrap();
+        fresh.update(&MeasureOnly, &Theme::default(), bounds);
+        assert_eq!(
+            (toolkit.rect(a), toolkit.rect(b)),
+            (fresh.rect(x), fresh.rect(y))
+        );
+    }
+}
