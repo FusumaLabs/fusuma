@@ -9,3 +9,24 @@ Astra's audit at `8e39c58f` found four maintenance warnings, not four known expl
 | `zvariant_derive 5.15.1` | Build-time proc macro used by `zvariant`; it supplies derives for the runtime types but is not shipped as runtime parser code. | Move with the matching `zvariant` version through the same upstream dependency path. |
 
 No dependency was upgraded solely to suppress these warnings. Recheck advisories and reverse paths after the next lockfile update.
+
+## Drift guard
+
+The Security workflows on GitHub and Gitea retain the full `cargo audit` and
+`cargo deny check` gates. After audit refreshes its advisory database,
+`nu scripts/ci/dependency_maintenance.nu` reads `cargo audit --no-fetch --format
+json` and requires no vulnerabilities and an exact match against the reviewed
+IDs, package names, versions and warning kinds in
+`scripts/ci/dependency_maintenance.toml`. It also requires cargo-audit's ignore
+list to remain empty and cargo-deny's reviewed ignore IDs to match, each with a
+reason. Unexpected warnings, changed or removed warnings, missing advisories,
+version drift, duplicate records and new unreviewed exceptions fail closed.
+The workflow triggers on changes to the guard and its inventory. Locally the
+same command uses the existing advisory database; it never fetches it. A stale
+database can still yield stale results: the normal scheduled audit must refresh.
+
+When a dependency or advisory changes, investigate exposure and reverse paths,
+then review this table, the inventory and `deny.toml` together; do not edit the
+inventory merely to silence a new warning. This is a maintenance-debt inventory,
+not an assertion of exploitability, a replacement for vulnerability audit, or
+proof that the optional accessibility path or generated font assets work.
