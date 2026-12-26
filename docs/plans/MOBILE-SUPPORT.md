@@ -204,7 +204,40 @@ nu scripts/mobile/device_evidence.nu /absolute/receipt.json <full-commit> linux-
 nu --no-config-file scripts/tests/test_mobile_device_evidence.nu
 ```
 
-The test uses synthetic files only; a synthetic complete inventory is not mobile
+For the five named Linux combinations there is also a matrix inventory gate,
+`scripts/mobile/linux_device_matrix.nu`. It requires separate receipts for
+postmarketOS/Phosh, PureOS/Phosh on Librem 5, postmarketOS/Plasma Mobile,
+postmarketOS/Sxmo, and Ubuntu Touch/Lomiri. Supply a separate independently
+prepared JSON expectations file (not generated from the receipts):
+
+```json
+{"schema":1,"targets":[
+  {"id":"postmarketos-phosh","model":"named phone","architecture":"aarch64",
+   "binary_sha256":"<64 lowercase hex>","receipt":"/absolute/path/phosh.json"}
+]}
+```
+
+The example is intentionally incomplete: include **exactly one** such row for
+each of `postmarketos-phosh`, `pureos-librem5-phosh`, `postmarketos-plasma`,
+`postmarketos-sxmo`, and `ubuntu-touch-lomiri`. The PureOS row must name
+`Librem 5`; the distribution and shell must match each named target. The operator
+must independently supply each expected model, architecture and deployed binary
+hash. The expected lockfile hash and full commit are separate arguments:
+
+```nu
+nu scripts/mobile/linux_device_matrix.nu /absolute/expected.json <full-commit> <lockfile-sha256>
+nu --no-config-file scripts/tests/test_linux_device_matrix.nu
+```
+
+The matrix validates the existing per-device receipts and local artifact hashes,
+not execution on those devices. Its only success is
+`complete-self-reported-linux-matrix-unverified`; it cannot authenticate the
+operator, source-to-binary relationship, target device or scenario observations.
+Use trusted private, non-concurrently-mutated files; ancestor symlinks are not a
+security boundary. Headless Sway is not an allowed substitute for any named shell.
+The matrix is an additional inventory gate, not a change to the acceptance bar.
+
+The tests use synthetic files only; a synthetic complete inventory is not mobile
 acceptance. The receipt's commit is an operator claim compared to the independently
 provided expected commit, not a proof linking the binary to the commit. Retain the
 independent build log, compare binary/package hashes to deployed bytes, and ask a
