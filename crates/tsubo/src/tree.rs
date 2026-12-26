@@ -3770,6 +3770,79 @@ mod extended_tree_tests {
     }
 
     #[test]
+    fn indexed_reused_slots_reject_template_from_a_previous_larger_subtree() {
+        use super::{
+            ExtendedIndexSlot, ExtendedTemplate, IndexedExtendedLayoutError,
+            layout_extended_many_indexed,
+        };
+        let root_columns = [Track::Fixed(1202)];
+        let root_rows = [Track::Fixed(300)];
+        let nested_columns = [Track::Fixed(91); 12];
+        let nested_rows = [Track::Fixed(40), Track::Fixed(180), Track::Fixed(64)];
+        let entries = [
+            ExtendedTemplate {
+                node: 1,
+                tracks: ExtendedTracks {
+                    columns: &nested_columns,
+                    rows: &nested_rows,
+                },
+            },
+            ExtendedTemplate {
+                node: 0,
+                tracks: ExtendedTracks {
+                    columns: &root_columns,
+                    rows: &root_rows,
+                },
+            },
+        ];
+        let bounds = Rect::new(0, 0, 1202, 300);
+        let mut tree = Nested::new();
+        tree.styles[0].cols = 1;
+        let mut output = [0; 17];
+        let mut scratch = [Scratch::default(); 17];
+        let mut index = [ExtendedIndexSlot::default(); 2];
+        // Both template IDs are in the first subtree and mark both index slots seen.
+        layout_extended_many_indexed(
+            &mut tree,
+            0,
+            bounds,
+            &entries,
+            ExtendedWorkspace {
+                output: &mut output,
+                scratch: &mut scratch,
+            },
+            &mut index,
+        )
+        .unwrap();
+        let before = tree.clone();
+        let before_output = output;
+        let before_scratch = scratch;
+        // Node 0 exists in the tree but is not in the subtree rooted at node 1.
+        // Reusing the index must not retain its earlier "seen" state.
+        assert_eq!(
+            layout_extended_many_indexed(
+                &mut tree,
+                1,
+                bounds,
+                &entries,
+                ExtendedWorkspace {
+                    output: &mut output,
+                    scratch: &mut scratch
+                },
+                &mut index,
+            ),
+            Err(IndexedExtendedLayoutError::Layout(
+                ExtendedLayoutError::InvalidTemplate
+            ))
+        );
+        assert_eq!(tree.rects, before.rects);
+        assert_eq!(tree.sizes, before.sizes);
+        assert_eq!(tree.dirty, before.dirty);
+        assert_eq!(output, before_output);
+        assert_eq!(scratch, before_scratch);
+    }
+
+    #[test]
     fn root_extended_grid_places_nested_span_and_reflows_on_template_change() {
         let mut tree = Example::new();
         let mut columns = [Track::Fixed(91); 12];
