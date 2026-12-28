@@ -1046,19 +1046,40 @@ impl<const N: usize> Tree<N> {
 
     /// A percentage is definite only when its ancestor chain supplies a
     /// definite height; a finite maximum or intrinsic rectangle is not one.
-    fn column_height_is_definite(&self, mut i: usize) -> bool {
+    pub(crate) fn column_height_is_definite(&self, mut i: usize) -> bool {
         loop {
             let height = self.nodes[i].style.height;
             if matches!(height, Length::Fixed(_)) {
                 return true;
             }
+            // The toolkit root is always assigned the supplied viewport bounds,
+            // irrespective of its style's requested height.
+            let Some(parent) = self.nodes[i].parent else {
+                return true;
+            };
             if !height.is_percent() {
                 return false;
             }
-            let Some(parent) = self.nodes[i].parent else {
-                return false;
-            };
             i = usize::from(parent);
+        }
+    }
+
+    /// A changed basis can alter descendants without changing their rectangles.
+    /// Request placement only for column flows reached through percent heights.
+    pub(crate) fn invalidate_percent_height_columns(&mut self, top: usize) {
+        let mut cur = self.nodes[top].first.map(usize::from);
+        while let Some(i) = cur {
+            if self.nodes[i].style.height.is_percent() {
+                if self.column_wrap(i) {
+                    self.request(i, Flags::PLACE);
+                }
+                cur = self.nodes[i]
+                    .first
+                    .map(usize::from)
+                    .or_else(|| self.after_subtree(i, top));
+            } else {
+                cur = self.after_subtree(i, top);
+            }
         }
     }
 
