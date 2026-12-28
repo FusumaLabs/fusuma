@@ -263,6 +263,9 @@ impl Dirty {
     /// It wraps at a width that the styles above it give whatever is in them ([`width_given`]), or such a one is or was
     /// under it. A layout leaves this one set, and a node that is moved to another parent may keep it.
     pub const FLOWS: Self = Self(32);
+    /// A percentage-height column flow is or was under this node. Retained
+    /// conservatively to skip unrelated definiteness invalidation walks.
+    const PERCENT_COLUMN: Self = Self(64);
     /// Everything: what a tree that keeps no marks says of every node.
     pub const ALL: Self = Self(15);
 
@@ -275,7 +278,7 @@ impl Dirty {
     /// The marks a byte holds.
     #[must_use]
     pub const fn from_bits(bits: u8) -> Self {
-        Self(bits & 63)
+        Self(bits & 127)
     }
 
     /// Whether any mark of `other` is set.
@@ -301,7 +304,7 @@ impl Dirty {
     const WORK: Self = Self(1 | 2 | 4);
     /// Whether nothing is marked but where a wrapping row with a known width is: nothing to do here or under it.
     const fn idle(self) -> bool {
-        self.0 & !Self::FLOWS.0 == 0
+        self.0 & !(Self::FLOWS.0 | Self::PERCENT_COLUMN.0) == 0
     }
     /// What sends the measuring walk into a node.
     const MEASURE: Self = Self(1 | 2 | 8);
@@ -1476,7 +1479,9 @@ fn layout_with_resolved_inner<T: Nodes>(
             || matches!(tree.style(root).height, Length::Fill(_)));
     if subtree_context {
         add(tree, root, Dirty::PLACE);
-        invalidate_percent_height_descendants(tree, root);
+        if tree.dirty(root).any(Dirty::PERCENT_COLUMN) {
+            invalidate_percent_height_descendants(tree, root);
+        }
     }
     // Nothing marked and the same bounds: everything is where it was put.
     if !tree.dirty(root).any(Dirty::WORK) && root_rect(tree, root, bounds) == tree.rect(root) {
@@ -1516,6 +1521,12 @@ fn layout_with_resolved_inner<T: Nodes>(
 fn mark_subtree_context<T: Nodes>(tree: &mut T, root: T::Id) {
     add(tree, root, Dirty::PLACE);
     let mut parent = tree.parent(root);
+    if let Some(id) = parent {
+        // The child's own rectangle may differ from its whole-tree placement;
+        // only its immediate parent can recompute that rectangle.
+        add(tree, id, Dirty::PLACE.with(Dirty::BELOW));
+        parent = tree.parent(id);
+    }
     while let Some(id) = parent {
         add(tree, id, Dirty::BELOW);
         parent = tree.parent(id);
@@ -1629,9 +1640,9 @@ pub fn measure<T: Nodes>(tree: &mut T, id: T::Id) -> Size {
 }
 
 /// Whether the measuring walk goes into a node with the marks `d`: `under` says a style above it changed (or the bounds
-/// did), so what wraps at a width that follows from the styles above it is measured again.
+/// did). Width-following flows are measured again; column summaries also travel to a changed parent after reparenting.
 const fn enters(d: Dirty, under: bool) -> bool {
-    d.any(Dirty::MEASURE) || (under && d.any(Dirty::FLOWS))
+    d.any(Dirty::MEASURE) || (under && d.any(Dirty::FLOWS.with(Dirty::PERCENT_COLUMN)))
 }
 
 /// Whether what wraps under the row `id` (marks `d`) is measured again for a change of one of its children: in a row
@@ -1707,6 +1718,10 @@ fn measure_walk<T: Nodes>(
             } else if tree.first_child(id).is_none() {
                 now = now.without(Dirty::FLOWS);
             }
+            let style = tree.style(id);
+            if style.wraps_column() && style.height.is_percent() {
+                now = now.with(Dirty::PERCENT_COLUMN);
+            }
             // A node that changed has its children placed. So has its parent: the length of a child is the parent's to share
             // out, and a child of another size moves the ones next to it.
             if d.any(Dirty::OWN) {
@@ -1727,18 +1742,29 @@ fn measure_walk<T: Nodes>(
                 // Where it is, for a later change of a style above it. Asked of every one that has the mark, not only of one
                 // that just got it: a box moved under another parent brings its mark along.
                 // (A tree that keeps no marks has none to bring.)
-                if now.any(Dirty::FLOWS) && tree.dirty(id).any(Dirty::FLOWS) {
-                    let mut up = Some(p);
-                    while let Some(u) = up {
-                        let du = tree.dirty(u);
-                        if du.any(Dirty::FLOWS) {
-                            break;
+                for summary in [Dirty::FLOWS, Dirty::PERCENT_COLUMN] {
+                    if now.any(summary) && tree.dirty(id).any(summary) {
+                        let mut up = Some(p);
+                        while let Some(u) = up {
+                            let du = tree.dirty(u);
+                            if du.any(summary) {
+                                break;
+                            }
+                            tree.set_dirty(u, du.with(summary));
+                            up = if u == top { None } else { tree.parent(u) };
                         }
-                        tree.set_dirty(u, du.with(Dirty::FLOWS));
-                        up = if u == top { None } else { tree.parent(u) };
                     }
                 }
             }
+        }
+        // A reparented clean subtree carries its summary bit. Propagate it
+        // to the new ancestors without remeasuring its unchanged contents.
+        if under.is_some()
+            && d.any(Dirty::PERCENT_COLUMN)
+            && id != top
+            && let Some(p) = tree.parent(id)
+        {
+            add(tree, p, Dirty::PERCENT_COLUMN);
         }
         if under == Some(id) {
             under = None;
@@ -1918,8 +1944,9 @@ fn place_walk<T: Nodes>(tree: &mut T, top: T::Id, last: bool) {
 fn invalidate_percent_height_descendants<T: Nodes>(tree: &mut T, top: T::Id) {
     let mut cur = tree.first_child(top);
     while let Some(id) = cur {
-        if tree.style(id).height.is_percent() {
-            let own = tree.dirty(id).any(Dirty::OWN);
+        let dirty = tree.dirty(id);
+        if dirty.any(Dirty::PERCENT_COLUMN) && tree.style(id).height.is_percent() {
+            let own = dirty.any(Dirty::OWN);
             add(tree, id, Dirty::PLACE);
             // An independently changed child will propagate when visited.
             // Avoid repeatedly traversing the same chain on an all-dirty tree.
@@ -1952,7 +1979,7 @@ fn place_walk_resolved<T: Nodes>(
             cur = after_subtree(tree, id, top);
             continue;
         }
-        if d.any(Dirty::OWN) {
+        if d.any(Dirty::OWN) && d.any(Dirty::PERCENT_COLUMN) {
             invalidate_percent_height_descendants(tree, id);
         }
         if d.any(Dirty::PLACE) {
@@ -3426,9 +3453,9 @@ mod dirty_tests {
 
     #[test]
     fn regression_measure_walk_enters_only_for_marks_or_affected_flows() {
-        for bits in 0..64 {
+        for bits in 0..128 {
             for under in [false, true] {
-                let expected = bits & (1 | 2 | 8) != 0 || (under && bits & 32 != 0);
+                let expected = bits & (1 | 2 | 8) != 0 || (under && bits & (32 | 64) != 0);
                 assert_eq!(
                     enters(Dirty::from_bits(bits), under),
                     expected,
@@ -3439,9 +3466,9 @@ mod dirty_tests {
     }
 
     #[test]
-    fn a_mark_byte_keeps_six_bits_and_round_trips() {
+    fn a_mark_byte_keeps_seven_bits_and_round_trips() {
         for b in 0..=u8::MAX {
-            assert_eq!(Dirty::from_bits(b).bits(), b & 63);
+            assert_eq!(Dirty::from_bits(b).bits(), b & 127);
         }
         assert!(Dirty::ALL.any(Dirty::OWN) && Dirty::ALL.any(Dirty::PLACE));
         assert!(!Dirty::CLEAN.any(Dirty::OWN));
@@ -3666,6 +3693,41 @@ mod extended_tree_tests {
         super::layout(&mut tree, 0, bounds);
         assert_eq!(tree.rects[1].h, 100);
         assert_eq!(tree.rects[2].h, 0);
+    }
+
+    #[test]
+    fn review_context_switch_restores_changed_subtree_rect() {
+        let mut tree = Nested::new();
+        tree.styles[0] = Style {
+            width: Length::Fixed(100),
+            height: Length::Fixed(200),
+            ..Style::DEFAULT
+        };
+        tree.styles[1] = Style {
+            wrap: true,
+            column_wrap: true,
+            width: Length::Fixed(100),
+            height: Length::Percent(50),
+            ..Style::DEFAULT
+        };
+        for style in &mut tree.styles[2..14] {
+            *style = Style {
+                width: Length::Fixed(20),
+                height: Length::Percent(50),
+                ..Style::DEFAULT
+            };
+        }
+        let bounds = Rect::new(0, 0, 100, 200);
+        super::layout(&mut tree, 0, bounds);
+        assert_eq!(tree.rects[1].h, 100);
+        super::layout(&mut tree, 1, Rect::new(0, 0, 100, 300));
+        assert_eq!(tree.rects[1].h, 150);
+        let mut fresh = tree.clone();
+        fresh.dirty = [Dirty::ALL; 14];
+        super::layout(&mut tree, 0, bounds);
+        super::layout(&mut fresh, 0, bounds);
+        assert_eq!(tree.rects[1], fresh.rects[1]);
+        assert_eq!(tree.rects[2], fresh.rects[2]);
     }
 
     #[test]
@@ -4548,3 +4610,5 @@ mod extended_tree_tests {
         );
     }
 }
+
+include!("review_ancestor_counts.rs");
