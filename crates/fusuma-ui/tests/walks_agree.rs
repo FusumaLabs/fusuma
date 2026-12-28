@@ -1459,6 +1459,37 @@ fn browser_column_ancestor_derived_percent_height() {
 }
 
 #[test]
+fn ancestor_fractional_column_combines_definiteness_and_edge_rounding() {
+    let mut outer = plain(What::Column, None);
+    (outer.width, outer.height) = (Length::Fixed(100), Length::Fixed(202));
+    let mut flow = plain(What::ColumnFlow, Some(0));
+    (flow.width, flow.height) = (Length::Fixed(100), Length::Percent(50));
+    let mut child = plain(What::Leaf, Some(1));
+    (child.width, child.height) = (Length::Fixed(20), Length::Percent(50));
+    let all = [outer, flow, child, child];
+    let expected = [
+        Rect::new(0, 0, 100, 202),
+        Rect::new(0, 0, 100, 101),
+        Rect::new(0, 0, 20, 51),
+        Rect::new(0, 51, 20, 50),
+    ];
+    let (mut tree, ids) = build_toolkit(&all);
+    let mut px = [0u16; 1];
+    let screen = Embedded::new(Frame::new(1, 1, &mut px[..]).unwrap());
+    tree.update(&screen, &Theme::CYBERDECK, Rect::new(0, 0, 100, 202));
+    let toolkit: Vec<_> = ids.iter().map(|&id| tree.rect(id).unwrap()).collect();
+    let mut flat = build_flat(&all, true, 128);
+    layout(&mut flat, 0, tsubo::Rect::new(0, 0, 100, 202));
+    let generic: Vec<_> = flat
+        .rect
+        .iter()
+        .map(|r| Rect::new(r.x, r.y, r.w, r.h))
+        .collect();
+    assert_eq!(toolkit, expected);
+    assert_eq!(generic, expected);
+}
+
+#[test]
 fn browser_column_intrinsic_height_is_indefinite() {
     ancestor_column_case(Length::Content, Length::Content, None, 0);
 }
