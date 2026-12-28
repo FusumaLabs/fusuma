@@ -2,6 +2,7 @@
 use std/assert
 use runner.nu *
 use ../ci/chromium_grid.nu [guard modes require-one-test]
+use ../layout-browser/ancestor-column-capture.nu observation
 
 const ROOT = (path self | path dirname | path join '..' '..')
 
@@ -50,6 +51,35 @@ def 'test grid CI: hosted routing capture and unavailable forge stay explicit' [
     assert ($oracle | str contains "github.event_name == 'schedule' || (github.event_name == 'workflow_dispatch' && inputs.chromium_sha != '')")
     assert ($oracle | str contains 'expected_sha: ${{ inputs.chromium_sha || github.sha }}')
     assert (not ($w | str contains '--no-sandbox'))
+}
+
+def 'test ancestor column observation: wrong SHA fails before browser access' [] {
+    let driver = ($ROOT | path join 'scripts' 'layout-browser' 'ancestor-column-capture.nu')
+    let result = (do { ^nu $driver bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb /tmp/fusuma-ancestor-never-used /missing /missing } | complete)
+    assert ($result.exit_code != 0)
+    assert ($result.stderr | str contains 'expected full checkout SHA must equal HEAD')
+    assert (not ('/tmp/fusuma-ancestor-never-used' | path exists))
+}
+
+def 'test ancestor column observation: validates shape not geometry' [] {
+    let c = {parent: [100 91], children: [[1 2 3 4] [5 6 7 8]]}
+    let good = {schema: 1, device_pixel_ratio: 2, user_agent: 'test Chrome', cases: [
+        ($c | insert id fixed) ($c | insert id percent)
+        ($c | insert id intrinsic) ($c | insert id max_only)
+    ]}
+    let dom = {|v| $'<pre id="result" data-state="done">($v | to json -r)</pre>' }
+    let observed = (observation (do $dom $good) 2.0 | from json)
+    assert equal $observed.cases.0.children.0 [1 2 3 4]
+    assert error {|| observation (do $dom ($good | update cases.1.id fixed)) 2.0 }
+    assert error {|| observation (do $dom ($good | update cases.0.children [[0 0 20 50]])) 2.0 }
+    assert error {|| observation (do $dom ($good | update cases.0.children.0 [0 0 20])) 2.0 }
+    assert error {|| observation (do $dom $good) 1.0 }
+    assert error {|| observation '<pre id="result" data-state="pending"></pre>' 2.0 }
+    let w = (open --raw ($ROOT | path join '.github' 'workflows' 'chromium-grid.yml'))
+    assert ($w | str contains 'inputs.ancestor_column')
+    assert ($w | str contains 'ancestor-column-capture.nu')
+    assert ($w | str contains 'chromium-ancestor-column-${{ github.sha }}-${{ github.run_attempt }}')
+    assert ($w | str contains '${{ env.COLUMN_OUTPUT }}/provenance.json')
 }
 
 def main [] { run-tests }
