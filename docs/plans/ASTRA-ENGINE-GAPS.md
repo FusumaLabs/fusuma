@@ -143,14 +143,21 @@ heights in other indefinite or parent-resolved cases remain separate work.
 percentage-height fractions through line fitting and round cumulative edges.
 Lines with a growing or shrinking child fall back to the existing integral flex
 solver, as do non-start justifications; their fractional behavior remains open.
+A non-fitting flex child does not change the previous line, and a zero-basis,
+zero-padding fill at the end of a fully occupied line remains zero-sized there.
 The cursor reuses flow-only bits and does not grow its fixed storage. An odd
 101px parent with two 50% children now places both in one column, and a third
 still wraps. Retained 101→100→101, reverse direction, padding/bounds and a
 real gap have regressions. Independent local replays of the supplied 100-case
 Chrome 154 capture found 12 cases outside 1px on baseline in both alloc and
-fixed builds; the initially tested candidate had none. The final saturation
-fallback adjustment and exact commit still need hosted browser/oracle and Cargo
-qualification. This is not a claim for inherited definiteness, flexible lines,
+fixed builds; this candidate had none. The assigned local build slot passed
+four UI library configurations, strict scoped Clippy and paired-walk seeded
+controls. Exact-SHA hosted browser/oracle and CI qualification remain required.
+A review caught and corrected a later-child fallback that moved already-fitted
+children; a no-percent fixed-column control observes 20 `flow_child` calls in
+both modes, not a timing result. The separately observed ancestor-derived
+percentage-height and zero-height intrinsic wrapping discrepancies remain
+open. This is not a claim for inherited definiteness, general flexible lines,
 non-start justifications, or unrestricted CSS.
 
 ### API milestones and acceptance fixtures

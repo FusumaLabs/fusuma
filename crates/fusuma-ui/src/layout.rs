@@ -1208,7 +1208,10 @@ impl<const N: usize> Tree<N> {
             let (height, y) = if st.justify_of() == tsubo::Justify::Start && !cur.flexible() {
                 (
                     if cur.fractional()
-                        && style.height.is_percent()
+                        && (style.height.is_percent()
+                            || (matches!(style.height, Length::Fill(_))
+                                && slot.x == inner.h
+                                && slot.w == 0))
                         && slot.x.saturating_add(slot.w) < u32::MAX
                     {
                         slot.w.saturating_sub(mt).saturating_sub(mb)
