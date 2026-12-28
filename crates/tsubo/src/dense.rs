@@ -2,9 +2,9 @@
 //! small one fills a hole an earlier row left, even though it comes later.
 //!
 //! The usual walk of a grid places each child once, in order, and never looks back, so it keeps a few bytes. Dense has to
-//! remember which cells of every row above are taken: one byte per row (a bit per column, so at most 8 columns). Nothing is
-//! allocated here: the caller lends the bytes, and a [`Packer`] says where each child goes. A grid never has more rows than its
-//! children cover between them (the sum of their row spans), so that many bytes are always enough.
+//! remember which cells of every row above are taken: one byte per row for up to eight columns and two for nine to sixteen.
+//! Nothing is allocated here: the caller lends the bytes, and a [`Packer`] says where each child goes. A grid never has more rows
+//! than its children cover between them (the sum of their row spans), so that many rows of scratch are always enough.
 //!
 //! The places go to the walk through [`Cells::placed`](crate::wrap::Cells::placed), with [`Wrap::dense`](crate::wrap::Wrap::dense)
 //! set and the children handed out in reading order (row by row, left to right).
@@ -18,10 +18,11 @@ pub struct Packer {
 }
 
 impl Packer {
-    /// The most columns a dense grid has (a bit of a byte each).
-    pub const MAX_COLS: u8 = 8;
+    /// The most columns a dense grid has (one bit per column).
+    pub const MAX_COLS: u8 = 16;
 
-    /// A packer for an empty grid of `cols` columns (1 to 8), with `taken` cleared: one byte for every row the grid may have.
+    /// A packer for an empty grid of `cols` columns (1 to 16), with `taken` cleared.
+    /// Supply one byte per possible row for at most eight columns, two above eight.
     #[must_use]
     pub fn new(cols: u8, taken: &mut [u8]) -> Self {
         taken.fill(0);
@@ -34,6 +35,9 @@ impl Packer {
     /// The row and the column of the next child, `span` columns wide and `rows` rows tall: the first place from the top left
     /// where every cell it covers is free. `None` when `taken` (the bytes given to [`new`](Self::new)) has too few rows.
     pub fn place(&mut self, taken: &mut [u8], span: u32, rows: u32) -> Option<(u32, u32)> {
+        if self.cols > 8 {
+            return self.place_wide(taken, span, rows);
+        }
         let cols = usize::from(self.cols);
         let span = (span.max(1) as usize).min(cols);
         let rows = rows.max(1) as usize;
@@ -57,6 +61,56 @@ impl Packer {
             self.from += 1;
         }
         Some((u32::try_from(row).ok()?, col as u32))
+    }
+
+    // Two bytes per row, low byte first; no alignment requirement or allocation.
+    fn place_wide(&mut self, taken: &mut [u8], span: u32, rows: u32) -> Option<(u32, u32)> {
+        let cols = usize::from(self.cols);
+        let span = (span.max(1) as usize).min(cols);
+        let rows = rows.max(1) as usize;
+        let full = ((1u32 << cols) - 1) as u16;
+        let mask = ((1u32 << span) - 1) as u16;
+        let mut row = self.from;
+        let col = loop {
+            let start = row.checked_mul(2)?;
+            let end = row.checked_add(rows)?.checked_mul(2)?;
+            let lines = taken.get(start..end)?;
+            let mut found = None;
+            for col in 0..=cols - span {
+                let bits = mask << col;
+                if lines
+                    .chunks_exact(2)
+                    .all(|pair| u16::from_le_bytes([pair[0], pair[1]]) & bits == 0)
+                {
+                    found = Some(col);
+                    break;
+                }
+            }
+            if let Some(col) = found {
+                break col;
+            }
+            row = row.checked_add(1)?;
+        };
+        let result = (u32::try_from(row).ok()?, u32::try_from(col).ok()?);
+        let start = row.checked_mul(2)?;
+        let end = row.checked_add(rows)?.checked_mul(2)?;
+        for pair in taken.get_mut(start..end)?.chunks_exact_mut(2) {
+            let bits = u16::from_le_bytes([pair[0], pair[1]]) | (mask << col);
+            let [lo, hi] = bits.to_le_bytes();
+            pair[0] = lo;
+            pair[1] = hi;
+        }
+        while let Some(pair) = self
+            .from
+            .checked_mul(2)
+            .and_then(|i| i.checked_add(2).and_then(|end| taken.get(i..end)))
+        {
+            if u16::from_le_bytes([pair[0], pair[1]]) != full {
+                break;
+            }
+            self.from += 1;
+        }
+        Some(result)
     }
 }
 
@@ -147,6 +201,80 @@ mod tests {
                     }
                 }
             }
+        }
+    }
+
+    #[test]
+    fn regression_wide_dense_backfills_and_fails_atomically() {
+        for cols in [9u8, 12, 16] {
+            let mut taken = [0u8; 8];
+            let mut packer = Packer::new(cols, &mut taken);
+            for span in [1, 2, 1, 1] {
+                assert!(packer.place(&mut taken, span, 1).is_some());
+            }
+            // A whole row cannot fit after the first five occupied cells.
+            assert_eq!(packer.place(&mut taken, u32::from(cols), 1), Some((1, 0)));
+            assert_eq!(packer.place(&mut taken, 1, 1), Some((0, 5)));
+            assert_eq!(packer.place(&mut taken, 2, 1), Some((0, 6)));
+            assert_eq!(packer.place(&mut taken, 1, 1), Some((0, 8)));
+            let before = taken;
+            assert_eq!(packer.place(&mut taken, 1, 9), None);
+            assert_eq!(taken, before);
+        }
+    }
+
+    #[test]
+    fn wide_packer_matches_independent_two_dimensional_first_fit() {
+        let mut seed = 7123u64;
+        for cols in 9usize..=16 {
+            for _ in 0..100 {
+                let mut taken = [0u8; 48];
+                let mut occupied = [[false; 16]; 24];
+                let mut packer = Packer::new(cols as u8, &mut taken);
+                for _ in 0..48 {
+                    seed = seed.wrapping_mul(6_364_136_223_846_793_005).wrapping_add(1);
+                    let span = 1 + ((seed >> 32) as usize % cols);
+                    seed = seed.wrapping_mul(6_364_136_223_846_793_005).wrapping_add(1);
+                    let rows = 1 + ((seed >> 32) as usize % 4);
+                    let mut expected = None;
+                    'rows: for row in 0..=occupied.len() - rows {
+                        for col in 0..=cols - span {
+                            if occupied[row..row + rows]
+                                .iter()
+                                .all(|line| line[col..col + span].iter().all(|used| !used))
+                            {
+                                for line in &mut occupied[row..row + rows] {
+                                    line[col..col + span].fill(true);
+                                }
+                                expected = Some((row as u32, col as u32));
+                                break 'rows;
+                            }
+                        }
+                    }
+                    let before = taken;
+                    assert_eq!(packer.place(&mut taken, span as u32, rows as u32), expected);
+                    if expected.is_none() {
+                        assert_eq!(taken, before);
+                    }
+                    for (row, line) in occupied.iter().enumerate() {
+                        let bits = u16::from_le_bytes([taken[2 * row], taken[2 * row + 1]]);
+                        for (col, used) in line[..cols].iter().enumerate() {
+                            assert_eq!((bits & (1 << col)) != 0, *used);
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn odd_and_short_wide_scratch_do_not_get_partially_written() {
+        for size in 0..4 {
+            let mut taken = [0xff; 4];
+            let mut packer = Packer::new(9, &mut taken[..size]);
+            let before = taken;
+            assert_eq!(packer.place(&mut taken[..size], 9, 2), None);
+            assert_eq!(taken, before);
         }
     }
 

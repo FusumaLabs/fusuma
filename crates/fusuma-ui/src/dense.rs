@@ -2,13 +2,13 @@
 //! small one fills a hole an earlier row left, even though it comes later in the view.
 //!
 //! The normal walk of a grid places each child once, in order, and never looks back, so it keeps no more than a few bytes. Dense
-//! has to remember which cells of every row above are taken, which is as many bytes as there are rows, so it needs `alloc`
-//! here (the search itself is `tsubo::dense::Packer`, over bytes it is lent). It
+//! has to remember which cells of every row above are taken: one byte per row up to eight columns, two above eight. It needs
+//! `alloc` here (the search itself is `tsubo::dense::Packer`, over bytes it is lent). It
 //! is worked out as a table, from the spans alone, before a grid is walked: where each child goes (row and column) and which child
 //! comes after which in reading order (row by row, left to right). The walk then takes the children in that order and the
 //! columns from the table; everything else (row heights, spans, stretching) is the walk it always was.
 //!
-//! A grid of more than 8 columns is not dense (spans below the first row are only tracked for 8), and neither is one without `alloc`.
+//! A grid of more than 16 columns is not dense, and neither is one without `alloc`.
 
 #[cfg(all(feature = "alloc", feature = "box-model"))]
 use crate::tree::Kind;
@@ -66,19 +66,26 @@ fn place(
     if let Some(at) = packer.place(taken, span, rows) {
         return at;
     }
-    let row = taken.len();
+    let stride = if cols > 8 { 2 } else { 1 };
+    let row = taken.len() / stride;
     let width = span.clamp(1, u32::from(cols));
-    let occupied = ((1u16 << width) - 1) as u8;
-    taken.resize(row + rows.max(1) as usize, occupied);
+    let occupied = ((1u32 << width) - 1) as u16;
+    let [lo, hi] = occupied.to_le_bytes();
+    for _ in 0..rows.max(1) {
+        taken.push(lo);
+        if stride == 2 {
+            taken.push(hi);
+        }
+    }
     (row as u32, 0)
 }
 
 impl<const N: usize> Tree<N> {
-    /// Whether grid `i` places its children dense (and can: `alloc`, and 2 to 8 columns).
+    /// Whether grid `i` places its children dense (and can: `alloc`, and 2 to 16 columns).
     #[cfg(all(feature = "alloc", feature = "box-model"))]
     pub(crate) fn dense_grid(&self, i: usize) -> bool {
         let n = &self.nodes[i];
-        n.style.is_dense() && matches!(n.kind, Kind::Flow { cols: 2..=8, .. })
+        n.style.is_dense() && matches!(n.kind, Kind::Flow { cols: 2..=16, .. })
     }
 
     #[cfg(not(all(feature = "alloc", feature = "box-model")))]
@@ -141,7 +148,8 @@ impl<const N: usize> Tree<N> {
         let Kind::Flow { cols, .. } = self.nodes[i].kind else {
             return;
         };
-        // A grid never has more rows than its children cover between them: one byte for each is enough for the search.
+        // A grid never has more rows than its children cover between them.
+        // Nine to sixteen columns need two occupancy bytes per row.
         let mut rows = 0usize;
         let mut c = self.live(self.nodes[i].first);
         while let Some(ci) = c {
@@ -149,7 +157,8 @@ impl<const N: usize> Tree<N> {
             rows = rows.saturating_add((n.style.rspan_of() as usize).max(1));
             c = self.live(n.next);
         }
-        let mut taken: Vec<u8> = alloc::vec![0; rows];
+        let stride = if cols > 8 { 2 } else { 1 };
+        let mut taken: Vec<u8> = alloc::vec![0; rows.saturating_mul(stride)];
         let mut packer = tsubo::dense::Packer::new(cols, &mut taken);
         let mut placed: Vec<(u32, u8, u16)> = Vec::new();
         let mut c = self.live(self.nodes[i].first);
@@ -203,6 +212,36 @@ mod tests {
     }
 
     #[test]
+    fn regression_wide_dense_table_backfills_after_a_full_row() {
+        use crate::tree::Style;
+        for cols in [9u8, 12, 16] {
+            let mut tree = Tree::<0>::new();
+            let grid = tree.grid(None, cols, Style::new().dense(true)).unwrap();
+            let a = tree.spacer(Some(grid), Style::new().span(1)).unwrap();
+            let b = tree.spacer(Some(grid), Style::new().span(2)).unwrap();
+            let c = tree.spacer(Some(grid), Style::new().span(1)).unwrap();
+            let d = tree.spacer(Some(grid), Style::new().span(1)).unwrap();
+            // A 15-span is representable by the toolkit, including for a
+            // 16-column grid; Style deliberately does not represent span 16.
+            let wide = tree
+                .spacer(Some(grid), Style::new().span(cols.min(15)))
+                .unwrap();
+            let later = tree.spacer(Some(grid), Style::new().span(1)).unwrap();
+            let _ = tree.first_in(usize::from(grid.index));
+            for (id, expected) in [
+                (a, (0, 0)),
+                (b, (0, 1)),
+                (c, (0, 3)),
+                (d, (0, 4)),
+                (wide, (1, 0)),
+                (later, (0, 5)),
+            ] {
+                assert_eq!(tree.dense_place(id.index), Some(expected));
+            }
+        }
+    }
+
+    #[test]
     fn regression_short_dense_scratch_never_reuses_the_origin() {
         let mut taken = alloc::vec![0; 1];
         let mut packer = tsubo::dense::Packer::new(2, &mut taken);
@@ -218,5 +257,12 @@ mod tests {
         assert_eq!(place(&mut packer, &mut taken, 3, 0, 2), (1, 0));
         assert_eq!(taken, [7, 1, 1]);
         assert_eq!(place(&mut packer, &mut taken, 3, 1, 2), (1, 1));
+
+        let mut wide = alloc::vec![0; 2];
+        let mut packer = tsubo::dense::Packer::new(12, &mut wide);
+        assert_eq!(place(&mut packer, &mut wide, 12, 12, 1), (0, 0));
+        assert_eq!(place(&mut packer, &mut wide, 12, 9, 2), (1, 0));
+        assert_eq!(wide, [255, 15, 255, 1, 255, 1]);
+        assert_eq!(place(&mut packer, &mut wide, 12, 1, 2), (1, 9));
     }
 }

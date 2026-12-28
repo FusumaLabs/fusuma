@@ -164,7 +164,7 @@ pub struct Style {
     pub basis: u16,
     #[cfg(feature = "box-model")]
     /// How many columns (low four bits, 0 and 1: one) and how many rows (high four bits, 0 and 1: one) of a grid this child
-    /// covers. A grid has at most eight columns, and only those can be spanned downwards.
+    /// covers. Spans are at most 15; row-span bookkeeping covers the first 16 columns.
     pub spans: u8,
     #[cfg(feature = "box-model")]
     /// Whether this child is out of the flow, pinned to a corner of its container (see [`Pin`]).
@@ -403,7 +403,7 @@ impl Style {
 
     /// A grid whose children each take the first place from the top left where they fit, so a small one fills a hole an earlier row
     /// left (CSS `grid-auto-flow: row dense`). The children are then laid out out of the order of the view. It needs the `alloc`
-    /// feature and 2 to 8 columns; otherwise the grid is as it was.
+    /// feature and 2 to 16 columns; otherwise the grid is as it was.
     #[cfg(feature = "box-model")]
     #[must_use]
     pub const fn dense(self, on: bool) -> Self {
@@ -2540,7 +2540,8 @@ impl<const N: usize> Tree<N> {
     /// between cells and between rows. Cells keep their own height unless the grid aligns with [`CrossAlign::Stretch`]. Give it
     /// `Length::Fill(1)` or a fixed width; else the columns are as wide as the widest cell. Up to 255 columns are supported
     /// (0 means 1). A child's row span is treated as one if its column span extends into zero-based column 16 or later;
-    /// explicit heights can still overflow a row. Dense packing is limited to eight columns.
+    /// explicit heights can still overflow a row. Dense packing is limited to sixteen columns;
+    /// the toolkit's per-child column span remains limited to fifteen.
     ///
     /// # Errors
     /// [`BuildError`] when the node cannot be added there.

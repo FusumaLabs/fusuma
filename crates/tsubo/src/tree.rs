@@ -117,7 +117,7 @@ pub struct Style {
     /// How many rows of its parent grid it covers (0 and 1: one). A child extending into column 16 or later spans one row.
     pub row_span: u8,
     /// Whether it is a grid whose children each take the first free place from the top left (CSS `grid-auto-flow: row dense`).
-    /// It needs 2 to 8 columns and bytes from the tree ([`Nodes::scratch`], [`Nodes::set_cell`]); else it places in order.
+    /// It needs 2 to 16 columns and bytes from the tree ([`Nodes::scratch`], [`Nodes::set_cell`]); else it places in order.
     pub dense: bool,
     /// Whether it is out of its parent's flow, at a corner of the parent's inside ([`Pin::Flow`]: in the flow).
     pub pin: Pin,
@@ -388,8 +388,8 @@ pub trait Nodes {
     fn set_cell(&mut self, id: Self::Id, cell: Option<(u32, u32)>) {
         let _ = (id, cell);
     }
-    /// Bytes a dense grid's placement may use while it is worked out: one for every row of the tallest dense grid (never more
-    /// than its children's row spans added up). None by default, and a grid that needs more places its children in order and
+    /// Bytes a dense grid's placement may use while it is worked out: one per row up to eight columns, two above eight.
+    /// A grid has at most its children's row spans added up in rows. None by default, and a grid that needs more places its children in order and
     /// clears every in-flow child's stored cell. If the caller changes scratch capacity, it must [`mark`] each affected grid
     /// before the next layout; a clean retained tree otherwise keeps its previous layout and cells.
     fn scratch(&mut self) -> &mut [u8] {
@@ -3046,6 +3046,62 @@ mod dirty_tests {
         assert!(shares_again(&tree, 0, Dirty::BELOW.with(Dirty::FLOWS)));
         tree.styles[0].axis = Axis::Column;
         assert!(!shares_again(&tree, 0, Dirty::BELOW.with(Dirty::FLOWS)));
+    }
+
+    #[test]
+    fn regression_wide_dense_pack_clears_all_cells_on_short_scratch() {
+        struct DenseTree {
+            cells: [Option<(u32, u32)>; 4],
+            scratch: [u8; 4],
+            len: usize,
+        }
+        impl Nodes for DenseTree {
+            type Id = usize;
+            fn style(&self, id: usize) -> Style {
+                let mut style = Style::DEFAULT;
+                style.span = if id == 2 { 12 } else { 1 };
+                style
+            }
+            fn parent(&self, id: usize) -> Option<usize> {
+                (id > 0).then_some(0)
+            }
+            fn first_child(&self, id: usize) -> Option<usize> {
+                (id == 0).then_some(1)
+            }
+            fn next_sibling(&self, id: usize) -> Option<usize> {
+                (id < 3).then_some(id + 1)
+            }
+            fn measured(&self, _: usize) -> Size {
+                Size::default()
+            }
+            fn set_measured(&mut self, _: usize, _: Size) {}
+            fn rect(&self, _: usize) -> Rect {
+                Rect::default()
+            }
+            fn set_rect(&mut self, _: usize, _: Rect) {}
+            fn cell(&self, id: usize) -> Option<(u32, u32)> {
+                self.cells[id]
+            }
+            fn set_cell(&mut self, id: usize, cell: Option<(u32, u32)>) {
+                self.cells[id] = cell;
+            }
+            fn scratch(&mut self) -> &mut [u8] {
+                &mut self.scratch[..self.len]
+            }
+        }
+        let mut tree = DenseTree {
+            cells: [Some((9, 9)); 4],
+            scratch: [255; 4],
+            len: 4,
+        };
+        super::pack(&mut tree, 0, 12);
+        assert_eq!(
+            &tree.cells[1..],
+            &[Some((0, 0)), Some((1, 0)), Some((0, 1))]
+        );
+        tree.len = 3; // fewer than two complete wide rows
+        super::pack(&mut tree, 0, 12);
+        assert_eq!(&tree.cells[1..], &[None, None, None]);
     }
 
     #[test]
