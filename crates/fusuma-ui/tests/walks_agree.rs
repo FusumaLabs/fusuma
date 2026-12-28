@@ -2422,3 +2422,78 @@ fn lay04_retained_flex_samples() {
     }
     println!("{json}");
 }
+
+/// Separate browser replay: dense backfilling after fixed-height overflow.
+/// A no-alloc toolkit and insufficient row scratch use different semantics and
+/// are intentionally not reported as dense results.
+#[cfg(feature = "alloc")]
+#[test]
+#[ignore = "requires an operator-generated case file and output path"]
+fn browser_dense_overflow_walks() {
+    use std::{fmt::Write as _, fs};
+    let input = fs::read_to_string(std::env::var("DENSE_CASES").unwrap()).unwrap();
+    let mut toolkit = Vec::new();
+    let mut generic = Vec::new();
+    let mut unindexed = Vec::new();
+    let mut seen: Vec<String> = Vec::new();
+    for line in input.lines() {
+        let fields: Vec<_> = line.split('\t').collect();
+        let [id, cols, width, height, gap, spans] = fields.as_slice() else {
+            panic!("bad fixture line")
+        };
+        assert!(
+            !id.is_empty()
+                && id
+                    .bytes()
+                    .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == b'_')
+        );
+        assert!(!seen.iter().any(|s| s == id));
+        seen.push((*id).into());
+        let cols: u8 = cols.parse().unwrap();
+        let width: u32 = width.parse().unwrap();
+        let height: u32 = height.parse().unwrap();
+        let gap: u8 = gap.parse().unwrap();
+        assert!(
+            (2..=8).contains(&cols)
+                && (1..=200).contains(&width)
+                && (1..=50).contains(&height)
+                && gap <= 10
+        );
+        let spans: Vec<u8> = spans.split(',').map(|s| s.parse().unwrap()).collect();
+        assert!((2..=16).contains(&spans.len()) && spans.iter().all(|&s| (1..=cols).contains(&s)));
+        let mut top = plain(What::Column, None);
+        top.width = Length::Fixed(SCREEN.0);
+        top.height = Length::Fixed(SCREEN.1);
+        let mut grid = plain(What::Grid(cols), Some(0));
+        grid.width = Length::Fixed(width);
+        grid.height = Length::Fixed(height);
+        grid.gap = gap;
+        grid.dense = true;
+        let mut all = vec![top, grid];
+        for span in spans {
+            let mut child = plain(What::Leaf, Some(1));
+            child.height = Length::Fixed(10);
+            child.width = Length::Fill(1);
+            child.span = span;
+            all.push(child);
+        }
+        let record = |rects: Vec<Rect>| {
+            let mut s = format!("{{\"id\":\"{id}\",\"rects\":[");
+            for (i, r) in rects.iter().enumerate() {
+                if i > 0 {
+                    s.push(',');
+                }
+                write!(s, "[{},{},{},{}]", r.x, r.y, r.w, r.h).unwrap();
+            }
+            s.push_str("]}");
+            s
+        };
+        toolkit.push(record(ours(&all)));
+        generic.push(record(theirs_with_index(&all, true)));
+        unindexed.push(record(theirs_with_index(&all, false)));
+    }
+    assert!(!seen.is_empty());
+    let file = std::env::var("DENSE_WALKS").unwrap();
+    assert!(!std::path::Path::new(&file).exists());
+    fs::write(file, format!("{{\"schema\":1,\"toolkit\":{{\"schema\":1,\"cases\":[{}]}},\"tsubo\":{{\"schema\":1,\"cases\":[{}]}},\"unindexed\":{{\"schema\":1,\"cases\":[{}]}}}}", toolkit.join(","), generic.join(","), unindexed.join(","))).unwrap();
+}

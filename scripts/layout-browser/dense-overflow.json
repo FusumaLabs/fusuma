@@ -1,0 +1,9 @@
+{
+  "schema": 1,
+  "description": "Dense row placement with fixed-height overflow and backfill; alloc and row scratch required.",
+  "cases": [
+    {"id":"overflow_backfill", "cols":3, "width":120, "height":10, "gap":0, "spans":[2,2,1,1,2,1,1]},
+    {"id":"overflow_gap", "cols":3, "width":120, "height":12, "gap":3, "spans":[2,2,1,1,2,1,1]},
+    {"id":"overflow_four", "cols":4, "width":160, "height":12, "gap":0, "spans":[3,2,1,2,3,1,1]}
+  ]
+}
