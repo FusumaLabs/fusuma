@@ -863,6 +863,12 @@ impl<Id: Copy> Cursor<Id> {
         self.col & 2 != 0
     }
 
+    /// Whether the last flow slot is a zero-basis fill on a full fractional line.
+    #[must_use]
+    pub const fn zero_fill(&self) -> bool {
+        self.col & 4 != 0
+    }
+
     /// After a grid slot, whether all its columns fit the row-span bookkeeping.
     #[must_use]
     pub const fn tracked_grid_span(&self) -> bool {
@@ -1636,8 +1642,9 @@ impl Wrap {
                 cur.spans.end_row(cur.y.saturating_add(cur.line_h));
             }
             cur.x = 0;
-            // Flows hold flex in bit 0, fractional mode in bit 1 and the
-            // fractional remainder in later bits; grids use a column number.
+            // Flows hold flex in bit 0, fractional mode in bit 1, the last
+            // zero-fill result in bit 2 and the fractional remainder above it;
+            // grids use a column number.
             cur.col = u32::from(cols == 0 && flexible) | (u32::from(fractional) << 1);
             cur.next = at;
             cur.after = d;
@@ -1779,7 +1786,7 @@ impl Wrap {
                 safe: false,
                 scrolls: false,
             };
-            let position = u64::from(cur.x) * 10_000 + u64::from(cur.col >> 2);
+            let position = u64::from(cur.x) * 10_000 + u64::from(cur.col >> 3);
             let zero_fill = position == u64::from(avail) * 10_000 && {
                 let (base, grows, _) = kids.flow_hint(ci, &n, &line);
                 grows && base == 0
@@ -1803,7 +1810,7 @@ impl Wrap {
                 .saturating_add(u64::from(gap) * 10_000)
                 .min(u64::from(u32::MAX) * 10_000);
             cur.x = (next / 10_000) as u32;
-            cur.col = (cur.col & 3) | (((next % 10_000) as u32) << 2);
+            cur.col = (cur.col & 3) | (u32::from(zero_fill) << 2) | (((next % 10_000) as u32) << 3);
             (start, width)
         } else {
             (cur.x, n.outer_w())
@@ -2649,7 +2656,7 @@ mod tests {
             Some(0)
         }
         fn after(&self, id: u8) -> Option<u8> {
-            (id < 2).then_some(id + 1)
+            (id < 3).then_some(id + 1)
         }
         fn cell(&self, id: u8) -> Cell {
             cell(20, if id == 2 { 20 } else { 0 })
@@ -2688,10 +2695,16 @@ mod tests {
         let grid = wrap.cols(&kids, 101, false, None);
         let mut cur = Cursor::new();
         let a = wrap.next(&kids, 101, &grid, &mut cur).unwrap();
+        assert!(!cur.zero_fill());
         let b = wrap.next(&kids, 101, &grid, &mut cur).unwrap();
+        assert!(!cur.zero_fill());
         assert_eq!((a.x, a.y, a.w, b.x, b.y, b.w), (0, 0, 51, 51, 0, 50));
         let c = wrap.next(&kids, 101, &grid, &mut cur).unwrap();
         assert_eq!((c.x, c.y, c.w), (101, 0, 0));
+        assert!(cur.zero_fill());
+        let fixed_zero = wrap.next(&kids, 101, &grid, &mut cur).unwrap();
+        assert_eq!((fixed_zero.x, fixed_zero.y, fixed_zero.w), (101, 0, 0));
+        assert!(!cur.zero_fill());
     }
 
     #[test]

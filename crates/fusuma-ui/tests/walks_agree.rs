@@ -1237,6 +1237,30 @@ fn regression_fractional_column_followed_by_fill_both_walks() {
 }
 
 #[test]
+fn regression_fractional_column_zero_fill_at_saturated_extent() {
+    let mut px = [0u16; 1];
+    let screen = Embedded::new(Frame::new(1, 1, &mut px[..]).unwrap());
+    for height in [101, u32::MAX - 1, u32::MAX] {
+        let mut flow = plain(What::ColumnFlow, None);
+        (flow.width, flow.height) = (Length::Fixed(100), Length::Fixed(height));
+        let mut half = plain(What::Leaf, Some(0));
+        (half.width, half.height) = (Length::Fixed(20), Length::Percent(50));
+        let mut fill = plain(What::Column, Some(0));
+        (fill.width, fill.height) = (Length::Fixed(20), Length::Fill(1));
+        let mut inner = plain(What::Leaf, Some(3));
+        (inner.width, inner.height) = (Length::Fixed(20), Length::Fixed(20));
+        let all = [flow, half, half, fill, inner];
+        let bounds = Rect::new(0, 0, 100, height);
+        let (mut ui, ids) = build_toolkit(&all);
+        ui.update(&screen, &Theme::CYBERDECK, bounds);
+        let mut flat = build_flat(&all, true, 128);
+        layout(&mut flat, 0, bounds);
+        assert_eq!(ui.rect(ids[3]).unwrap().h, 0, "toolkit height={height}");
+        assert_eq!(flat.rect[3].h, 0, "tsubo height={height}");
+    }
+}
+
+#[test]
 fn regression_column_flow_style_edits_match_fresh_walks() {
     let mut tree = Tree::<8>::new();
     let root = tree
