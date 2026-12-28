@@ -1,5 +1,5 @@
 #!/usr/bin/env nu
-# Explicit opt-in; actual Chrome DOM against three independently run layout walks.
+# Actual Chrome DOM against three independently run dense layout walks.
 use chromium_grid.nu [guard require-one-test]
 use ../layout-browser/grid-capture.nu [result-text]
 use ../layout-browser/driver.nu [validate-records]
@@ -14,7 +14,7 @@ export def validate [m: record] {
         if (($c | columns | sort) != [cols gap height id spans width]) { fail 'unsupported case fields' }
         if (($c.id | describe) != 'string') or ($c.id !~ '^[a-z][a-z0-9_]*$') or ($c.id in $ids) { fail 'bad or duplicate id' }
         $ids = ($ids | append $c.id)
-        for bound in [{key: cols, lo: 2, hi: 8} {key: width, lo: 1, hi: 200} {key: height, lo: 1, hi: 50} {key: gap, lo: 0, hi: 10}] {
+        for bound in [{key: cols, lo: 2, hi: 16} {key: width, lo: 1, hi: 200} {key: height, lo: 1, hi: 50} {key: gap, lo: 0, hi: 10}] {
             let x = ($c | get $bound.key)
             if (($x | describe) != 'int') or $x < $bound.lo or $x > $bound.hi { fail $'unsupported ($bound.key)' }
         }

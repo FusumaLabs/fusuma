@@ -34,6 +34,7 @@ def 'test grid CI: capture entrypoint rejects wrong revision before browser' [] 
 def 'test grid CI: hosted routing capture and unavailable forge stay explicit' [] {
     let w = (open --raw ($ROOT | path join '.github' 'workflows' 'chromium-grid.yml'))
     let g = (open --raw ($ROOT | path join '.gitea' 'workflows' 'chromium-grid.yml'))
+    let oracle = (open --raw ($ROOT | path join '.github' 'workflows' 'oracle.yml'))
     let s = (open --raw ($ROOT | path join 'scripts' 'ci' 'chromium_grid.nu'))
     assert ($w | str contains 'runs-on: ubuntu-24.04')
     assert (not ($w | str contains 'self-hosted'))
@@ -46,6 +47,8 @@ def 'test grid CI: hosted routing capture and unavailable forge stay explicit' [
     assert ($s | str contains '--test astra_intrinsic_grid_oracle')
     assert ($s | str contains 'ENVIRONMENT UNAVAILABLE')
     assert ($g | str contains 'ENVIRONMENT UNAVAILABLE')
+    assert ($oracle | str contains "github.event_name == 'schedule' || (github.event_name == 'workflow_dispatch' && inputs.chromium_sha != '')")
+    assert ($oracle | str contains 'expected_sha: ${{ inputs.chromium_sha || github.sha }}')
     assert (not ($w | str contains '--no-sandbox'))
 }
 

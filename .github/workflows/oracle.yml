@@ -19,12 +19,12 @@ env:
 
 jobs:
   chromium-grid:
-    if: github.event_name == 'workflow_dispatch' && inputs.chromium_sha != ''
+    if: github.event_name == 'schedule' || (github.event_name == 'workflow_dispatch' && inputs.chromium_sha != '')
     permissions:
       contents: read
     uses: ./.github/workflows/chromium-grid.yml
     with:
-      expected_sha: ${{ inputs.chromium_sha }}
+      expected_sha: ${{ inputs.chromium_sha || github.sha }}
   oracle:
     if: github.event_name != 'workflow_dispatch' || inputs.chromium_sha == ''
     name: flex and grid against Taffy

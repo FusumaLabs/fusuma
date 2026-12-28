@@ -1146,6 +1146,26 @@ impl Wrap {
         let shared = avail.saturating_sub(gaps);
         if tracks[0] == Track::EQUAL {
             let each = shared / u32::from(cols);
+            // Share the remainder at cumulative boundaries, rather than
+            // discarding it from every column. Intrinsic grids and the
+            // compact >8-column fallback retain their existing policy.
+            if !natural && cols <= 8 && !shared.is_multiple_of(u32::from(cols)) {
+                let mut w = [0; 8];
+                let count = u64::from(cols);
+                let mut start = 0;
+                for (i, width) in w.iter_mut().take(usize::from(cols)).enumerate() {
+                    let end = ((u64::from(shared) * (i as u64 + 1) + count / 2) / count) as u32;
+                    *width = end - start;
+                    start = end;
+                }
+                return Cols {
+                    n: cols,
+                    cell: each,
+                    tracks: true,
+                    w,
+                    ..Cols::NONE
+                };
+            }
             let cell = if natural {
                 let mut widest = 0;
                 self.each(kids, |n, _, span, _| {
@@ -2772,6 +2792,45 @@ mod tests {
             out[s.id] = (s.x, s.y, s.line_h, s.w);
         }
         out
+    }
+
+    #[test]
+    fn definite_equal_grid_tracks_preserve_rounded_boundaries_and_spans() {
+        let kids = Kids(&[]);
+        for cols in 2u8..=8 {
+            for gap in [0u32, 3, 10] {
+                for width in [0u32, 11, 79, 137, 200, u32::MAX] {
+                    let grid = Wrap::grid(cols, gap).cols(&kids, width, false, None);
+                    let shared = width.saturating_sub(gap * (u32::from(cols) - 1));
+                    let boundary = |i: u32| {
+                        ((u64::from(shared) * u64::from(i) + u64::from(cols) / 2) / u64::from(cols))
+                            as u32
+                    };
+                    for i in 0..u32::from(cols) {
+                        assert_eq!(grid.start(i, gap), boundary(i).saturating_add(gap * i));
+                        assert_eq!(grid.width(i), boundary(i + 1) - boundary(i));
+                        assert_eq!(
+                            grid.span(i, u32::from(cols) - i, gap),
+                            (shared - boundary(i)).saturating_add(gap * (u32::from(cols) - i - 1))
+                        );
+                    }
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn wider_equal_grids_keep_exact_divisible_track_geometry() {
+        let kids = Kids(&[]);
+        for cols in [9u8, 12, 16, 255] {
+            let width = u32::from(cols) * 7;
+            let grid = Wrap::grid(cols, 0).cols(&kids, width, false, None);
+            for i in 0..u32::from(cols) {
+                assert_eq!(grid.start(i, 0), i * 7);
+                assert_eq!(grid.width(i), 7);
+            }
+            assert_eq!(grid.span(0, u32::from(cols), 0), width);
+        }
     }
 
     #[test]

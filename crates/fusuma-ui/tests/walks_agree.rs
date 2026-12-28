@@ -2601,7 +2601,7 @@ fn browser_dense_overflow_walks() {
         let height: u32 = height.parse().unwrap();
         let gap: u8 = gap.parse().unwrap();
         assert!(
-            (2..=8).contains(&cols)
+            (2..=16).contains(&cols)
                 && (1..=200).contains(&width)
                 && (1..=50).contains(&height)
                 && gap <= 10

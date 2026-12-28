@@ -70,13 +70,13 @@ jobs:
           if-no-files-found: warn
           retention-days: 14
       - name: Capture alloc dense overflow and replay three walks
-        if: ${{ github.event_name == 'workflow_dispatch' && inputs.dense_overflow }}
+        if: ${{ github.event_name == 'workflow_call' || (github.event_name == 'workflow_dispatch' && inputs.dense_overflow) }}
         env:
           EXPECTED_SHA: ${{ inputs.expected_sha }}
           DENSE_OUTPUT: ${{ runner.temp }}/fusuma-dense-${{ github.run_id }}-${{ github.run_attempt }}
         run: nu scripts/ci/chromium_dense_overflow.nu "$EXPECTED_SHA" "$DENSE_OUTPUT" /opt/google/chrome/chrome /usr/bin/timeout
       - name: Preserve dense overflow evidence even on failure
-        if: ${{ always() && github.event_name == 'workflow_dispatch' && inputs.dense_overflow }}
+        if: ${{ always() && (github.event_name == 'workflow_call' || (github.event_name == 'workflow_dispatch' && inputs.dense_overflow)) }}
         uses: actions/upload-artifact@v7
         env:
           DENSE_OUTPUT: ${{ runner.temp }}/fusuma-dense-${{ github.run_id }}-${{ github.run_attempt }}
