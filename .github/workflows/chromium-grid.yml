@@ -5,6 +5,11 @@ name: Chromium intrinsic grid (manual exact SHA)
 on:
   workflow_dispatch:
     inputs:
+      ancestor_column:
+        description: Observe wrapped columns with ancestor-derived heights
+        required: false
+        default: false
+        type: boolean
       dense_overflow:
         description: Run alloc dense overflow differential
         required: false
@@ -46,6 +51,27 @@ jobs:
           version: '0.116.1'
       - name: Validate workflow and capture controls
         run: nu scripts/tests/test_chromium_grid_workflow.nu
+      - name: Observe ancestor-derived wrapped-column heights
+        if: ${{ github.event_name == 'workflow_dispatch' && inputs.ancestor_column }}
+        env:
+          EXPECTED_SHA: ${{ inputs.expected_sha }}
+          COLUMN_OUTPUT: ${{ runner.temp }}/fusuma-ancestor-column-${{ github.run_id }}-${{ github.run_attempt }}
+        run: nu scripts/layout-browser/ancestor-column-capture.nu "$EXPECTED_SHA" "$COLUMN_OUTPUT" /opt/google/chrome/chrome /usr/bin/timeout
+      - name: Preserve ancestor column observation even on failure
+        if: ${{ always() && github.event_name == 'workflow_dispatch' && inputs.ancestor_column }}
+        uses: actions/upload-artifact@v7
+        env:
+          COLUMN_OUTPUT: ${{ runner.temp }}/fusuma-ancestor-column-${{ github.run_id }}-${{ github.run_attempt }}
+        with:
+          name: chromium-ancestor-column-${{ github.sha }}-${{ github.run_attempt }}
+          path: |
+            ${{ env.COLUMN_OUTPUT }}/index.html
+            ${{ env.COLUMN_OUTPUT }}/dom.html
+            ${{ env.COLUMN_OUTPUT }}/browser.stderr
+            ${{ env.COLUMN_OUTPUT }}/browser.json
+            ${{ env.COLUMN_OUTPUT }}/provenance.json
+          if-no-files-found: warn
+          retention-days: 14
       - name: Obtain locked Cargo inputs
         run: cargo fetch --locked
       - name: Capture actual Chrome and compare both layout walks and storage modes
