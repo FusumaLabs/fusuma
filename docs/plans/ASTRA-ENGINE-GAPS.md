@@ -156,9 +156,14 @@ and generic walks. On baseline `84ae8597` both `box-model` and
 percentage and intrinsic failed identically in both walks. The percentage case
 resolved the flow to 100 px but gave children `(0,0,20,0)` and `(20,0,20,0)`.
 The intrinsic case gave the correct zero heights but placed the second child at
-`x=20`, rather than Chrome's `x=0`. These are intentionally failing tests on
-the baseline, not a parent-derived definiteness or placement fix; do not merge
-the test commit as a passing gate until the actual discrepancies are fixed.
+`x=20`, rather than Chrome's `x=0`. A subsequent candidate routes unbounded
+column flows vertically and uses a definite fixed/percentage ancestor chain
+to establish the placement basis. All four regressions pass locally in both
+feature configurations. A padded multi-level percentage chain and a retained
+200→100→200 ancestor resize also pass against fresh toolkit and generic walks.
+This covers those cases only: other sources of definiteness, including flex
+allocation and stretch, are not inferred. Exact-SHA hosted qualification and a
+fresh browser comparison of the integrated candidate remain required.
 
 ### API milestones and acceptance fixtures
 
