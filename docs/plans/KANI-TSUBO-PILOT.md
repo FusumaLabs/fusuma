@@ -58,16 +58,31 @@ harnesses cover three-track batches with uniform-but-arbitrary initial values,
 not every batch shape. The single-axis comparison reuses production sizing and
 therefore is a batch segmentation check, not an independent CSS reference.
 
-### Short-buffer selector partition (pending hosted proof)
+### Short-buffer partitions (pending hosted proof)
 
 Hosted `6c488860` timed out after 600 seconds on the unpartitioned short-buffer
-harness; late-invalid and success verified on that exact source. The independent
-damage-three proof also timed out in that run. The three required short-buffer
-harnesses call the same helper with selectors 0, 1, and 2, respectively. Since
-the original helper uses only `which % 3`, their union covers every original
-u8 selector; `short`, marker and frozen retain their original unconstrained
-symbolic inputs. Assertions and unwind 6 are unchanged, with unwinding checks
-still enabled. The original symbolic-selector harness remains available but is
-not a fourth required default verdict. This is a solver-cost experiment, not a
-verified speedup or a claim that the partitions pass: all three, and every
-other required proof, need successful hosted Kani verdicts on the exact commit.
+harness; late-invalid and success verified on that exact source. Hosted
+`60ea61d5` (`51984610340`) passed the output and scratch selector partitions,
+but the extents partition did not return a verdict within 600 seconds. The
+independent damage-three proof also failed to obtain a verdict in that run.
+A timeout is neither a counterexample nor a proof.
+
+The required output and scratch cases still use unconstrained `short`. For the
+extents selector, `(short % 3) % 2` yields exactly zero or one; two required
+harnesses call the unchanged full-backing-array assertion helper with those
+constant lengths. The original selector and short-byte domains are thus covered
+by the union. Marker and frozen remain symbolic, and unwind 6 and all unwind
+checks remain enabled. The original symbolic-selector harness remains available
+for comparison. The ordinary exhaustive selector/byte control checks the
+mapping, but is not a solver verdict.
+
+This split is a solver-cost experiment, not a verified speedup or passing proof.
+Run `scripts/ci/kani_tsubo.nu <exact-sha> <new-absolute-directory>` on the
+hosted Kani 0.69.0 runner. Also run both intentionally failing nonvacuity
+harnesses `tsubo_extended_batch_extents_zero_nonvacuity` and
+`tsubo_extended_batch_extents_one_nonvacuity` with the same Kani version and
+inspect each failure: it must reach its specifically named `reachable extents`
+assertion, rather than fail on an earlier property or timeout. These controls are
+not included in the mandatory success list. No claims follow until the exact
+candidate yields all required successful verdicts and both expected control
+failures.
