@@ -145,9 +145,10 @@ Lines with a growing or shrinking child fall back to the existing integral flex
 solver, as do non-start justifications; their fractional behavior remains open.
 A non-fitting flex child does not change the previous line, and a zero-basis,
 zero-padding fill at the end of a fully occupied line remains zero-sized there,
-including at `u32::MAX`. A dedicated last-slot cursor bit carries this fact
-without treating a saturated coordinate as a sentinel; generic and toolkit
-walks both have saturation regressions.
+including at `u32::MAX`. A mode-checked last-slot cursor bit carries this fact
+without treating a saturated coordinate as a sentinel or interpreting a grid
+column number as a flow flag; generic and toolkit walks have saturation
+regressions, and all 16 ordinary grid slots have a flag regression.
 The cursor reuses flow-only bits and does not grow its fixed storage. An odd
 101px parent with two 50% children now places both in one column, and a third
 still wraps. Retained 101→100→101, reverse direction, padding/bounds and a

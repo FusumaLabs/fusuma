@@ -795,6 +795,7 @@ impl<Id: Copy> Spans<Id> {
 pub struct Cursor<Id> {
     spans: Spans<Id>,
     started: bool,
+    flow: bool,
     left: u32,
     /// The column the next child of a grid goes in.
     col: u32,
@@ -821,6 +822,7 @@ impl<Id: Copy> Cursor<Id> {
         Self {
             spans: Spans::NEW,
             started: false,
+            flow: false,
             left: 0,
             col: 0,
             next: None,
@@ -863,10 +865,11 @@ impl<Id: Copy> Cursor<Id> {
         self.col & 2 != 0
     }
 
-    /// Whether the last flow slot is a zero-basis fill on a full fractional line.
+    /// Whether the last slot is a zero-basis fill on a full fractional flow line.
+    /// Returns false before the first slot and for grid slots.
     #[must_use]
     pub const fn zero_fill(&self) -> bool {
-        self.col & 4 != 0
+        self.flow && self.col & 4 != 0
     }
 
     /// After a grid slot, whether all its columns fit the row-span bookkeeping.
@@ -1493,6 +1496,7 @@ impl Wrap {
                     .saturating_add(self.row_gap);
             }
             cur.started = true;
+            cur.flow = cols == 0;
             if cols > 0 {
                 cur.spans.begin_row();
             }
@@ -2704,6 +2708,23 @@ mod tests {
         assert!(cur.zero_fill());
         let fixed_zero = wrap.next(&kids, 101, &grid, &mut cur).unwrap();
         assert_eq!((fixed_zero.x, fixed_zero.y, fixed_zero.w), (101, 0, 0));
+        assert!(!cur.zero_fill());
+    }
+
+    #[test]
+    fn zero_fill_signal_is_false_for_every_grid_slot() {
+        let cells = [cell(10, 10); 16];
+        let kids = Kids(&cells);
+        let wrap = Wrap::grid(16, 0);
+        let grid = wrap.cols(&kids, 160, false, None);
+        let mut cur = Cursor::new();
+        assert!(!cur.zero_fill());
+        for i in 0..16 {
+            let slot = wrap.next(&kids, 160, &grid, &mut cur).unwrap();
+            assert_eq!(slot.id, i);
+            assert!(!cur.zero_fill(), "grid slot {i}");
+        }
+        assert!(wrap.next(&kids, 160, &grid, &mut cur).is_none());
         assert!(!cur.zero_fill());
     }
 
