@@ -1,7 +1,7 @@
 #!/usr/bin/env nu
 use std/assert
 use runner.nu *
-use ../ci/chromium_dense_overflow.nu [validate generated differences]
+use ../ci/chromium_dense_overflow.nu [validate validate-wide generated differences]
 const ROOT = (path self | path dirname | path join '..' '..')
 
 def fake [m: record] {
@@ -26,6 +26,14 @@ def 'test dense overflow: generated cases and bounded inputs' [] {
     assert error {|| validate ($m | update cases.0.id $m.cases.1.id) }
     assert error {|| validate ($m | upsert cases.0.column_dense true) }
 }
+def 'test dense wide pilot: bounded comparable inputs' [] {
+    let m = (validate-wide (open ($ROOT | path join scripts layout-browser dense-wide.json)))
+    assert equal ($m.cases | get cols) [9 12 16]
+    assert ($m.cases | all {|c| $c.spans | all {|span| $span <= 15} })
+    assert error {|| validate-wide ($m | update cases.2.spans.4 16) }
+    assert error {|| validate-wide ($m | update cases.0.width 143) }
+    assert error {|| validate-wide ($m | update cases.0.cols 8) }
+}
 def 'test dense overflow: compare all coordinates and reject incomplete data' [] {
     let m = (validate (open ($ROOT | path join scripts layout-browser dense-overflow.json)))
     let b = (fake $m)
@@ -45,6 +53,10 @@ def 'test dense overflow: manual workflow opt-in preserves normal route' [] {
     assert ($wf | str contains 'scripts/ci/chromium_dense_overflow.nu')
     assert ($wf | str contains "github.event_name == 'workflow_call' || (github.event_name == 'workflow_dispatch' && inputs.dense_overflow)")
     assert ($wf | str contains '${{ env.DENSE_OUTPUT }}/comparison.json')
+    assert ($wf | str contains 'wide_dense:')
+    assert ($wf | str contains "github.event_name == 'workflow_dispatch' && inputs.wide_dense")
+    assert ($wf | str contains '"$EXPECTED_SHA" "$WIDE_OUTPUT" /opt/google/chrome/chrome /usr/bin/timeout --wide')
+    assert ($wf | str contains 'name: chromium-dense-wide-${{ github.sha }}-${{ github.run_attempt }}')
     assert ($wf | str contains 'scripts/ci/chromium_grid.nu')
 }
 def main [] { run-tests }

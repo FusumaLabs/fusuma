@@ -23,6 +23,14 @@ export def validate [m: record] {
     }
     $m
 }
+export def validate-wide [m: record] {
+    let m = (validate $m)
+    for c in $m.cases {
+        if $c.cols < 9 or ($c.spans | any {|span| $span > 15}) { fail 'unsupported wide toolkit span or column count' }
+        if (($c.width - ($c.cols - 1) * $c.gap) mod $c.cols) != 0 { fail 'wide pilot requires divisible equal tracks' }
+    }
+    $m
+}
 export def generated [m: record] {
     let tsv = (($m.cases | each {|c| [$c.id $c.cols $c.width $c.height $c.gap ($c.spans | each { into string } | str join ',')] | each { into string } | str join "\t" } | str join "\n") + "\n")
     let html = (open --raw $TEMPLATE | str replace '__CASES__' ($m.cases | to json -r | str replace -a '<' '\u003c'))
@@ -50,14 +58,14 @@ export def differences [m: record, browser: record, walks: record] {
     }
     $differences
 }
-def main [expected: string, output: path, browser: path, timer: path] {
+def main [expected: string, output: path, browser: path, timer: path, --wide] {
     let head = (^git -C $ROOT rev-parse HEAD | str trim)
     guard $expected $head (^git -C $ROOT status --porcelain --untracked-files=no)
     let out = ($output | path expand)
     if $out !~ '^/[A-Za-z0-9_./-]+$' or ($out | path exists) or $out == $ROOT or ($out | str starts-with $'($ROOT)/') { fail 'new simple absolute output outside source required' }
     if not ($browser | path exists) or not ($timer | path exists) { fail 'Chrome or timeout unavailable' }
-    let manifest = ($ROOT | path join scripts layout-browser dense-overflow.json)
-    let m = (validate (open $manifest)); let g = (generated $m)
+    let manifest = ($ROOT | path join scripts layout-browser (if $wide { 'dense-wide.json' } else { 'dense-overflow.json' }))
+    let m = (if $wide { validate-wide (open $manifest) } else { validate (open $manifest) }); let g = (generated $m)
     let executable = ($browser | path expand --strict); let timeout = ($timer | path expand --strict)
     let bin_hash = (open --raw $executable | hash sha256)
     let version = (do { ^$timeout 10s $executable --version } | complete)
