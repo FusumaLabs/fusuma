@@ -5,6 +5,11 @@ name: Chromium intrinsic grid (manual exact SHA)
 on:
   workflow_dispatch:
     inputs:
+      dense_overflow:
+        description: Run alloc dense overflow differential
+        required: false
+        default: false
+        type: boolean
       expected_sha:
         description: Full commit SHA of the dispatched ref
         required: true
@@ -62,5 +67,30 @@ jobs:
             ${{ env.Q18_OUTPUT }}/replay-*.json
             ${{ env.Q18_OUTPUT }}/taffy-*.json
             ${{ env.Q18_OUTPUT }}/comparison.json
+          if-no-files-found: warn
+          retention-days: 14
+      - name: Capture alloc dense overflow and replay three walks
+        if: ${{ github.event_name == 'workflow_dispatch' && inputs.dense_overflow }}
+        env:
+          EXPECTED_SHA: ${{ inputs.expected_sha }}
+          DENSE_OUTPUT: ${{ runner.temp }}/fusuma-dense-${{ github.run_id }}-${{ github.run_attempt }}
+        run: nu scripts/ci/chromium_dense_overflow.nu "$EXPECTED_SHA" "$DENSE_OUTPUT" /opt/google/chrome/chrome /usr/bin/timeout
+      - name: Preserve dense overflow evidence even on failure
+        if: ${{ always() && github.event_name == 'workflow_dispatch' && inputs.dense_overflow }}
+        uses: actions/upload-artifact@v7
+        env:
+          DENSE_OUTPUT: ${{ runner.temp }}/fusuma-dense-${{ github.run_id }}-${{ github.run_attempt }}
+        with:
+          name: chromium-dense-${{ github.sha }}-${{ github.run_attempt }}
+          path: |
+            ${{ env.DENSE_OUTPUT }}/index.html
+            ${{ env.DENSE_OUTPUT }}/cases.tsv
+            ${{ env.DENSE_OUTPUT }}/dom.html
+            ${{ env.DENSE_OUTPUT }}/browser.stderr
+            ${{ env.DENSE_OUTPUT }}/browser.json
+            ${{ env.DENSE_OUTPUT }}/provenance.json
+            ${{ env.DENSE_OUTPUT }}/replay.json
+            ${{ env.DENSE_OUTPUT }}/walks.json
+            ${{ env.DENSE_OUTPUT }}/comparison.json
           if-no-files-found: warn
           retention-days: 14

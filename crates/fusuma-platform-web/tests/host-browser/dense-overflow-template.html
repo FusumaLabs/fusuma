@@ -1,0 +1,19 @@
+<!doctype html><meta charset="utf-8"><title>Dense grid overflow observation</title>
+<style>
+html,body{margin:0;padding:0}.root{display:flex;flex-direction:column;align-items:flex-start;width:400px;height:300px}.grid{display:grid;grid-auto-flow:row dense;align-content:start;align-items:start;box-sizing:border-box;flex-shrink:0}.child{box-sizing:border-box;height:10px}
+</style>
+<main id="fixtures"></main><pre id="result" data-state="running"></pre>
+<script>
+const cases=__CASES__;
+const out=[];
+for(const c of cases){
+  const root=document.createElement('div');root.className='root';
+  const grid=document.createElement('div');grid.className='grid';
+  Object.assign(grid.style,{width:`${c.width}px`,height:`${c.height}px`,gap:`${c.gap}px`,gridTemplateColumns:`repeat(${c.cols},minmax(0,1fr))`});
+  const children=c.spans.map(span=>{const el=document.createElement('div');el.className='child';el.style.gridColumn=`span ${span}`;grid.append(el);return el});
+  root.append(grid);document.querySelector('#fixtures').append(root);
+  const base=root.getBoundingClientRect();const box=r=>[r.x-base.x,r.y-base.y,r.width,r.height];
+  out.push({id:c.id,rects:[box(base),box(grid.getBoundingClientRect()),...children.map(el=>box(el.getBoundingClientRect()))]});
+}
+const target=document.querySelector('#result');target.textContent=JSON.stringify({schema:1,user_agent:navigator.userAgent,device_pixel_ratio:window.devicePixelRatio,cases:out});target.dataset.state='done';
+</script>
