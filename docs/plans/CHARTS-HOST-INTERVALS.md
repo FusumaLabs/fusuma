@@ -42,5 +42,8 @@ or GPU-marker runs.
 `matched_host.rs` unit tests reject reversed elapsed points, conversion overflow,
 and insufficient/unbalanced sample counts. They do not prove GPU behavior.
 The isolated checked-duration and sampling controls passed standalone Rust
-2/2. This diagnostic has not yet been compiled or run with Cargo or on a GPU;
-hosted or local exact-source verification is still required.
+2/2. The release `gpu_pages` target compiled offline at `0a94120b`; scoped
+strict Clippy passed, and the two named host controls plus the two existing
+ordering/percentile controls each executed once and passed. This document-only
+follow-up does not change the measured code. No GPU smoke or timing has run;
+exact-source hosted qualification remains required.
