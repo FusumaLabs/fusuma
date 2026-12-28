@@ -2166,30 +2166,161 @@ impl Nodes for BenchFlat {
     }
 }
 
+/// A supported row-major grid: four equal tracks, twelve fixed-height children.
+/// The grid width edit changes track widths while leaving topology unchanged.
+fn grid_bench_fixture() -> FlexFixture {
+    use taffy::prelude as t;
+    use taffy::prelude::{FromLength as _, TaffyAuto as _};
+
+    let mut top = plain(What::Column, None);
+    (top.width, top.height) = (Length::Fixed(400), Length::Fixed(300));
+    let mut grid = plain(What::Grid(4), Some(0));
+    grid.width = Length::Fixed(120);
+    let mut specs = vec![top, grid];
+    let mut oracle = t::TaffyTree::<()>::new();
+    let mut children = Vec::new();
+    for _ in 0..12 {
+        let mut child = plain(What::Leaf, Some(1));
+        child.height = Length::Fixed(10);
+        specs.push(child);
+        children.push(
+            oracle
+                .new_leaf(t::Style {
+                    size: t::Size {
+                        width: t::Dimension::AUTO,
+                        height: t::Dimension::from_length(10.0),
+                    },
+                    ..Default::default()
+                })
+                .unwrap(),
+        );
+    }
+    let root = oracle
+        .new_with_children(
+            t::Style {
+                display: t::Display::Grid,
+                size: t::Size {
+                    width: t::Dimension::from_length(120.0),
+                    height: t::Dimension::AUTO,
+                },
+                align_items: t::AlignItems::START,
+                grid_template_columns: vec![t::fr(1.0); 4],
+                grid_auto_rows: vec![t::length(10.0)],
+                ..Default::default()
+            },
+            &children,
+        )
+        .unwrap();
+    FlexFixture {
+        name: "grid-equal-four",
+        specs,
+        oracle,
+        root,
+        children,
+        unsupported: false,
+    }
+}
+
+/// Every retained edit is checked against an independently rebuilt tree for each walk.
+fn grid_scratch_rects(width: u32) -> (Vec<Rect>, Vec<Rect>, Vec<Rect>) {
+    use taffy::prelude as t;
+    use taffy::prelude::{FromLength as _, TaffyMaxContent as _};
+    let mut f = grid_bench_fixture();
+    f.specs[1].width = Length::Fixed(width);
+    let mut style = f.oracle.style(f.root).unwrap().clone();
+    style.size.width = t::Dimension::from_length(width as f32);
+    f.oracle.set_style(f.root, style).unwrap();
+    let viewport = f
+        .oracle
+        .new_with_children(
+            t::Style {
+                size: t::Size {
+                    width: t::Dimension::from_length(400.0),
+                    height: t::Dimension::from_length(300.0),
+                },
+                flex_direction: t::FlexDirection::Column,
+                align_items: t::AlignItems::START,
+                ..Default::default()
+            },
+            &[f.root],
+        )
+        .unwrap();
+    f.oracle
+        .compute_layout(viewport, t::Size::MAX_CONTENT)
+        .unwrap();
+    let reference = std::iter::once(viewport)
+        .chain(std::iter::once(f.root))
+        .chain(f.children.iter().copied())
+        .map(|id| {
+            let r = f.oracle.layout(id).unwrap();
+            Rect::new(
+                r.location.x as i32,
+                r.location.y as i32,
+                r.size.width as u32,
+                r.size.height as u32,
+            )
+        })
+        .collect();
+    (ours(&f.specs), theirs(&f.specs), reference)
+}
+
+#[test]
+fn lay04_grid_scratch_geometry() {
+    for width in [120, 160] {
+        let (toolkit, standalone, oracle) = grid_scratch_rects(width);
+        assert_eq!(toolkit, oracle, "toolkit grid width {width}");
+        assert_eq!(standalone, oracle, "standalone grid width {width}");
+        assert_eq!(oracle.len(), 14);
+        assert_eq!(oracle[1], Rect::new(0, 0, width, 30));
+    }
+}
+
 /// Alternating a flow width or height in three retained trees. Batch averages are not per-layout p95.
 #[test]
 #[ignore = "a benchmark: run by hand"]
 #[allow(clippy::needless_range_loop)] // Sample-major iteration alternates engine order.
 fn lay04_retained_flex_samples() {
+    lay04_retained_samples(false);
+}
+
+#[test]
+#[ignore = "a benchmark: run by hand"]
+fn lay04_retained_grid_samples() {
+    lay04_retained_samples(true);
+}
+
+#[allow(clippy::needless_range_loop)]
+fn lay04_retained_samples(grid_only: bool) {
     use std::{fmt::Write as _, hint::black_box, time::Instant};
     use taffy::prelude as t;
     use taffy::prelude::{FromLength as _, TaffyMaxContent as _};
     let mut json = format!(
-        "{{\"schema_version\":2,\"toolkit_alloc_feature\":{},\"fixture_set\":\"lay04-flex-v1\",\"scope\":\"setup_first_layout_retained_edit\",\"unit\":\"nanoseconds_per_operation\",\"timing_allocator_instrumented\":true,\"samples_per_engine\":7,\"edits_per_sample\":200,\"standalone_row_scratch_bytes\":128,\"standalone_index_entries\":0,\"cases\":[",
-        cfg!(feature = "alloc")
+        "{{\"schema_version\":2,\"toolkit_alloc_feature\":{},\"fixture_set\":\"{}\",\"scope\":\"setup_first_layout_retained_edit\",\"unit\":\"nanoseconds_per_operation\",\"timing_allocator_instrumented\":true,\"samples_per_engine\":7,\"edits_per_sample\":200,\"standalone_row_scratch_bytes\":128,\"standalone_index_entries\":0,\"cases\":[",
+        cfg!(feature = "alloc"),
+        if grid_only {
+            "lay04-grid-v1"
+        } else {
+            "lay04-flex-v1"
+        }
     );
-    for (case_index, name) in [
-        "fractional-column-wrap",
-        "fractional-column-half",
-        "row-wrap-flex-grow",
-        "row-wrap-flex-shrink",
-        "column-wrap-flex-grow",
-        "column-wrap-flex-shrink",
-    ]
-    .into_iter()
-    .enumerate()
-    {
-        let mut fixture = flex_fixture(name);
+    let names: &[&str] = if grid_only {
+        &["grid-equal-four"]
+    } else {
+        &[
+            "fractional-column-wrap",
+            "fractional-column-half",
+            "row-wrap-flex-grow",
+            "row-wrap-flex-shrink",
+            "column-wrap-flex-grow",
+            "column-wrap-flex-shrink",
+        ]
+    };
+    for (case_index, &name) in names.iter().enumerate() {
+        let mut fixture = if grid_only {
+            grid_bench_fixture()
+        } else {
+            flex_fixture(name)
+        };
         let edit_height = matches!(name, "column-wrap-flex-grow" | "column-wrap-flex-shrink");
         let original = if edit_height {
             fixture.specs[1].height
@@ -2200,7 +2331,17 @@ fn lay04_retained_flex_samples() {
             Length::Fixed(n) => n,
             _ => unreachable!(),
         };
-        let widths = [initial, initial + if initial >= 190 { 16 } else { 20 }];
+        let widths = [
+            initial,
+            initial
+                + if grid_only {
+                    40
+                } else if initial >= 190 {
+                    16
+                } else {
+                    20
+                },
+        ];
         let set_taffy = |style: &mut t::Style, value: u32| {
             if edit_height {
                 style.size.height = t::Dimension::from_length(value as f32);
@@ -2301,6 +2442,12 @@ fn lay04_retained_flex_samples() {
                 .iter()
                 .map(|r| Rect::new(r.x, r.y, r.w, r.h))
                 .collect();
+            if grid_only {
+                let (fresh_ui, fresh_plain, fresh_oracle) = grid_scratch_rects(widths[i]);
+                assert_eq!(reference[i], fresh_oracle, "retained Taffy versus rebuild");
+                assert_eq!(ui, fresh_ui, "retained toolkit versus rebuild");
+                assert_eq!(plain, fresh_plain, "retained standalone versus rebuild");
+            }
             assert_eq!(ui, reference[i], "toolkit value {} case {name}", widths[i]);
             assert_eq!(
                 plain, reference[i],
