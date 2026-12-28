@@ -133,6 +133,17 @@ def 'test orchestration: paths are distinct before writes and verifier record re
         let sentinel = ($parent | path join attribution-sentinel)
         let assembly = ($parent | path join assembly)
         let rehearsal = ($parent | path join rehearsal)
+        # /usr/bin/false can be a symlink on hosted runners, which the
+        # production tool verifier correctly rejects before the version gate.
+        # Use a caller-owned regular executable with an explicitly wrong version.
+        let wrong_cargo = ($parent | path join wrong-cargo)
+        "#!/bin/sh\nprintf '%s\\n' 'cargo 0.0.0 (synthetic)'\n" | save --raw $wrong_cargo
+        let mode = (do { ^chmod 700 $wrong_cargo } | complete)
+        assert equal $mode.exit_code 0
+        assert equal (ls -l -D $wrong_cargo | first | get type) 'file'
+        let version = (do { ^$wrong_cargo --version } | complete)
+        assert equal $version.exit_code 0
+        assert equal ($version.stdout | str trim) 'cargo 0.0.0 (synthetic)'
         let roots = [$f.repo $f.registry $f.rows $f.third]
         let paths = (destinations $roots $sentinel $assembly $rehearsal)
         assert equal $paths {sentinel: $sentinel, assembly: $assembly, rehearsal: $rehearsal}
@@ -153,13 +164,28 @@ def 'test orchestration: paths are distinct before writes and verifier record re
         rm $sentinel
         assert (not ($assembly | path exists -n))
         let failure = (try {
-            assemble-and-rehearse $f.receipt $f.repo $f.revision $f.manifest $f.registry $f.rows $f.third $sentinel $assembly $rehearsal /usr/bin/false /usr/bin/false | ignore
+            assemble-and-rehearse $f.receipt $f.repo $f.revision $f.manifest $f.registry $f.rows $f.third $sentinel $assembly $rehearsal $wrong_cargo $wrong_cargo | ignore
             null
         } catch {|err| $err.msg })
         # Report the actual caught error on CI: an earlier filesystem, input,
         # or tool-type rejection is not equivalent to reaching the Cargo gate.
         assert equal $failure 'cargo is not version 1.90.0'
         assert ($assembly | path exists -n)
+        assert (not ($rehearsal | path exists -n))
+        assert (not ($sentinel | path exists -n))
+
+        # A symlink to the same executable must still be rejected by the
+        # production regular-file policy, not accepted as a tool.
+        let linked_cargo = ($parent | path join linked-cargo)
+        let link = (do { ^ln -s $wrong_cargo $linked_cargo } | complete)
+        assert equal $link.exit_code 0
+        let assembly_for_link = ($parent | path join assembly-for-link)
+        let link_failure = (try {
+            assemble-and-rehearse $f.receipt $f.repo $f.revision $f.manifest $f.registry $f.rows $f.third $sentinel $assembly_for_link $rehearsal $linked_cargo $wrong_cargo | ignore
+            null
+        } catch {|err| $err.msg })
+        assert equal $link_failure 'cargo must be a regular file'
+        assert ($assembly_for_link | path exists -n)
         assert (not ($rehearsal | path exists -n))
         assert (not ($sentinel | path exists -n))
         null
