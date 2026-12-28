@@ -1213,6 +1213,30 @@ fn regression_fractional_column_fit_and_real_overflow_both_walks() {
 }
 
 #[test]
+fn regression_fractional_column_followed_by_fill_both_walks() {
+    let mut top = plain(What::Column, None);
+    (top.width, top.height) = (Length::Fixed(SCREEN.0), Length::Fixed(SCREEN.1));
+    let mut flow = plain(What::ColumnFlow, Some(0));
+    (flow.width, flow.height) = (Length::Fixed(100), Length::Fixed(101));
+    let mut child = plain(What::Leaf, Some(1));
+    (child.width, child.height) = (Length::Fixed(20), Length::Percent(50));
+    let mut fill = child;
+    fill.height = Length::Fill(1);
+    for (basis, expected) in [
+        (0, Rect::new(0, 101, 20, 0)),
+        (20, Rect::new(20, 0, 20, 101)),
+    ] {
+        fill.basis = basis;
+        let all = [top, flow, child, child, fill];
+        let rects = ours(&all);
+        assert_eq!(rects, theirs(&all), "basis={basis}");
+        assert_eq!(rects[2], Rect::new(0, 0, 20, 51), "basis={basis}");
+        assert_eq!(rects[3], Rect::new(0, 51, 20, 50), "basis={basis}");
+        assert_eq!(rects[4], expected, "basis={basis}");
+    }
+}
+
+#[test]
 fn regression_column_flow_style_edits_match_fresh_walks() {
     let mut tree = Tree::<8>::new();
     let root = tree

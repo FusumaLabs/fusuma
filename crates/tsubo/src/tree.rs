@@ -2132,7 +2132,10 @@ fn place_column_wrap<T: Nodes>(tree: &mut T, id: T::Id, st: &Style, inner: Rect)
         let (height, y) = if st.justify == Justify::Start && !cur.flexible() {
             (
                 if cur.fractional()
-                    && cs.height.is_percent()
+                    && (cs.height.is_percent()
+                        || (matches!(cs.height, Length::Fill(_))
+                            && slot.x == inner.h
+                            && slot.w == 0))
                     && slot.x.saturating_add(slot.w) < u32::MAX
                 {
                     slot.w.saturating_sub(mt).saturating_sub(mb)
