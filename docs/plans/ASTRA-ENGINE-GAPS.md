@@ -139,6 +139,20 @@ these fixtures and seed-7 walk comparisons; the patch itself still requires
 exact-SHA hosted browser/oracle and complete quality qualification. Percentage
 heights in other indefinite or parent-resolved cases remain separate work.
 
+**Fractional fit slice:** definite, start-justified column flows preserve
+percentage-height fractions through line fitting and round cumulative edges.
+Lines with a growing or shrinking child fall back to the existing integral flex
+solver, as do non-start justifications; their fractional behavior remains open.
+The cursor reuses flow-only bits and does not grow its fixed storage. An odd
+101px parent with two 50% children now places both in one column, and a third
+still wraps. Retained 101→100→101, reverse direction, padding/bounds and a
+real gap have regressions. Independent local replays of the supplied 100-case
+Chrome 154 capture found 12 cases outside 1px on baseline in both alloc and
+fixed builds; the initially tested candidate had none. The final saturation
+fallback adjustment and exact commit still need hosted browser/oracle and Cargo
+qualification. This is not a claim for inherited definiteness, flexible lines,
+non-start justifications, or unrestricted CSS.
+
 ### API milestones and acceptance fixtures
 
 | Slice | Public behavior | Required regression examples |

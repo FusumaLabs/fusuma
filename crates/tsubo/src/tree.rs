@@ -708,6 +708,17 @@ impl<T: Nodes> Cells for Kids<'_, T> {
         )
     }
 
+    fn column_height_fraction(&self, id: Self::Id, room: u32) -> Option<u64> {
+        let st = self.tree.style(id);
+        let [_, t, _, b] = st.padding;
+        crate::wrap::column_height_fraction(
+            st.height,
+            room,
+            st.bounds(Axis::Column),
+            t.saturating_add(b),
+        )
+    }
+
     fn flow_child(&self, id: T::Id, cell: &Cell, line: &Line) -> Child {
         let style = self.tree.style(self.parent);
         let parent = Style {
@@ -1810,9 +1821,12 @@ fn measure_one<T: Nodes>(
             let padding = t.saturating_add(b);
             let height = st.clamp(Size::new(0, height.max(padding))).h;
             let size = st.wrapping(false).size(
-                &ColumnCells::new(&kids, None).with_height(
-                    matches!(st.height, Length::Fixed(_)).then_some(height.saturating_sub(padding)),
-                ),
+                &ColumnCells::new(&kids, None)
+                    .with_height(
+                        matches!(st.height, Length::Fixed(_))
+                            .then_some(height.saturating_sub(padding)),
+                    )
+                    .with_fractional(st.justify == Justify::Start),
                 height.saturating_sub(padding),
                 false,
             );
@@ -2088,7 +2102,9 @@ fn place_column_wrap<T: Nodes>(tree: &mut T, id: T::Id, st: &Style, inner: Rect)
             dense: false,
             batch: &batch,
         };
-        let columns = ColumnCells::new(&kids, cross).with_height(height);
+        let columns = ColumnCells::new(&kids, cross)
+            .with_height(height)
+            .with_fractional(st.justify == Justify::Start);
         let grid = wrap.cols(&columns, inner.h, false, None);
         let lines = wrap.shifts(&columns, (inner.h, inner.w), &grid, st.align_content);
         (grid, lines)
@@ -2103,16 +2119,28 @@ fn place_column_wrap<T: Nodes>(tree: &mut T, id: T::Id, st: &Style, inner: Rect)
             dense: false,
             batch: &batch,
         };
-        let columns = ColumnCells::new(&kids, cross).with_height(height);
+        let columns = ColumnCells::new(&kids, cross)
+            .with_height(height)
+            .with_fractional(st.justify == Justify::Start);
         let Some(slot) = wrap.next(&columns, inner.h, &grid, &mut cur) else {
             break;
         };
         let (cs, size) = (tree.style(slot.id), tree.measured(slot.id));
         let cell = columns.cell(slot.id);
         let cross_width = cell.size.h;
-        let [ml, mt, mr, _mb] = cs.margin;
+        let [ml, mt, mr, mb] = cs.margin;
         let (height, y) = if st.justify == Justify::Start && !cur.flexible() {
-            (cell.size.w, i64::from(slot.x.saturating_add(mt)))
+            (
+                if cur.fractional()
+                    && cs.height.is_percent()
+                    && slot.x.saturating_add(slot.w) < u32::MAX
+                {
+                    slot.w.saturating_sub(mt).saturating_sub(mb)
+                } else {
+                    cell.size.w
+                },
+                i64::from(slot.x.saturating_add(mt)),
+            )
         } else {
             let line = Line {
                 axis: Axis::Column,
@@ -2944,6 +2972,35 @@ mod dirty_tests {
         super::place_wrapped(&mut tree, 0, &root, Rect::new(0, 0, 100, 100));
         assert_eq!(tree.rects[1], Rect::new(0, 85, 30, 10));
         assert_eq!(tree.rects[2], Rect::new(37, 80, 40, 20));
+    }
+
+    #[test]
+    fn regression_column_percentage_halves_keep_odd_height() {
+        let mut tree = Tiny::new();
+        let mut root = Style {
+            width: Length::Fixed(100),
+            height: Length::Fixed(101),
+            wrap: true,
+            column_wrap: true,
+            ..Style::DEFAULT
+        };
+        tree.styles[1].width = Length::Fixed(20);
+        tree.styles[1].height = Length::Percent(50);
+        tree.styles[2] = tree.styles[1];
+        tree.sizes[1] = Size::new(20, 0);
+        tree.sizes[2] = Size::new(20, 0);
+        for (height, reverse) in [(101, false), (100, false), (101, true)] {
+            root.height = Length::Fixed(height);
+            root.wrap_reverse = reverse;
+            tree.styles[0] = root;
+            super::place_column_wrap(&mut tree, 0, &root, Rect::new(0, 0, 100, height));
+            let x = if reverse { 80 } else { 0 };
+            assert_eq!(tree.rects[1], Rect::new(x, 0, 20, height.div_ceil(2)));
+            assert_eq!(
+                tree.rects[2],
+                Rect::new(x, height.div_ceil(2) as i32, 20, height / 2)
+            );
+        }
     }
 
     #[test]

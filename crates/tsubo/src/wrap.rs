@@ -174,6 +174,18 @@ pub trait Cells {
     fn column_height(&self, _id: Self::Id, natural: u32, _room: u32) -> u32 {
         natural
     }
+    /// A resolved column-flow height in ten-thousandths of a pixel, if available.
+    fn column_height_fraction(&self, _id: Self::Id, _room: u32) -> Option<u64> {
+        None
+    }
+    /// Whether this flow can supply fractional main sizes.
+    fn fractional_flow(&self) -> bool {
+        false
+    }
+    /// An exact flow basis in ten-thousandths of a pixel, if available.
+    fn flow_fraction(&self, _id: Self::Id, _cell: &Cell, _line: &Line) -> Option<u64> {
+        None
+    }
     /// What a child of a wrapping row asks along its line. The default keeps its measured width.
     fn flow_child(&self, _id: Self::Id, cell: &Cell, _line: &Line) -> Child {
         Child {
@@ -220,6 +232,27 @@ pub fn column_cross_width(
     }
 }
 
+/// Resolve a percent height before pixel rounding while preserving the same bounds.
+#[must_use]
+pub fn column_height_fraction(
+    length: Length,
+    room: u32,
+    bounds: (u32, u32),
+    padding: u32,
+) -> Option<u64> {
+    let weight = match length {
+        Length::Percent(p) => u64::from(p) * 100,
+        Length::PercentBasisPoints(p) => u64::from(p),
+        _ => return None,
+    };
+    let min = bounds.0.max(padding.min(bounds.1));
+    let raw = (u64::from(room) * weight).min(u64::from(u32::MAX) * 10_000);
+    Some(
+        raw.min(u64::from(bounds.1) * 10_000)
+            .max(u64::from(min) * 10_000),
+    )
+}
+
 /// Presents children to the row-oriented wrapping cursor with their axes exchanged.
 ///
 /// The wrapped-line flex solver still receives `Axis::Column`, so ratios and main/cross
@@ -231,6 +264,7 @@ pub struct ColumnCells<'a, K> {
     kids: &'a K,
     room: Option<u32>,
     height: Option<u32>,
+    fractional: bool,
 }
 
 impl<'a, K> ColumnCells<'a, K> {
@@ -241,6 +275,7 @@ impl<'a, K> ColumnCells<'a, K> {
             kids,
             room,
             height: None,
+            fractional: true,
         }
     }
 
@@ -248,6 +283,13 @@ impl<'a, K> ColumnCells<'a, K> {
     #[must_use]
     pub const fn with_height(mut self, height: Option<u32>) -> Self {
         self.height = height;
+        self
+    }
+
+    /// Permit exact rounding for start-justified column placement.
+    #[must_use]
+    pub const fn with_fractional(mut self, enabled: bool) -> Self {
+        self.fractional = enabled;
         self
     }
 }
@@ -293,6 +335,19 @@ impl<K: Cells> Cells for ColumnCells<'_, K> {
             base != cell.size.w || item.fill.is_some() || child.auto_main.0 || child.auto_main.1,
             item.shrink > 0,
         )
+    }
+    fn fractional_flow(&self) -> bool {
+        self.height.is_some() && self.fractional
+    }
+    fn flow_fraction(&self, id: Self::Id, cell: &Cell, line: &Line) -> Option<u64> {
+        let (base, grows, _) = self.flow_hint(id, cell, line);
+        if grows || base != cell.size.w {
+            return None;
+        }
+        let exact = self.kids.column_height_fraction(id, self.height?)?;
+        // If flex sizing changes the effective integer basis, do not infer a
+        // fractional basis from a percentage alone.
+        ((exact + 5_000) / 10_000 == u64::from(base)).then_some(exact)
     }
 }
 
@@ -803,7 +858,13 @@ impl<Id: Copy> Cursor<Id> {
     /// Whether this flow line has growth, auto margins, or an oversized shrinking child.
     #[must_use]
     pub const fn flexible(&self) -> bool {
-        self.col != 0
+        self.col & 1 != 0
+    }
+
+    /// Whether a flow slot's main extent was rounded from fractional boundaries.
+    #[must_use]
+    pub const fn fractional(&self) -> bool {
+        self.col & 2 != 0
     }
 
     /// After a grid slot, whether all its columns fit the row-span bookkeeping.
@@ -1436,6 +1497,7 @@ impl Wrap {
             let (mut width, mut height, mut count, mut end) = (0u32, 0u32, 0u32, 0u32);
             // Preserve an oversized first child's full width for the next comparison.
             let mut exact_width = 0u64;
+            let mut fractional = cols == 0 && kids.fractional_flow();
             let mut flexible = false;
             let mut d = at;
             while let Some(di) = d {
@@ -1469,17 +1531,50 @@ impl Wrap {
                         scrolls: false,
                     };
                     let (base, grows, shrinks) = kids.flow_hint(di, &n, &line);
+                    if fractional && (grows || shrinks) {
+                        // The flex solver is integral. Keep its old behavior for
+                        // the whole line instead of mixing fractional fit with
+                        // integral flex placement.
+                        fractional = false;
+                        (width, height, count, end) = (0, 0, 0, 0);
+                        exact_width = 0;
+                        flexible = false;
+                        d = at;
+                        continue;
+                    }
                     // Compare in a wider type: saturation at u32::MAX would
                     // make an overfull line appear to fit at u32::MAX.
-                    let outer = u64::from(base) + u64::from(n.margin[0]) + u64::from(n.margin[2]);
-                    let add = outer + if count > 0 { u64::from(gap) } else { 0 };
-                    let total = exact_width + add;
-                    if count > 0 && total > u64::from(avail) {
-                        break;
+                    if fractional {
+                        let outer = kids
+                            .flow_fraction(di, &n, &line)
+                            .unwrap_or(u64::from(base) * 10_000)
+                            .saturating_add(u64::from(n.margin[0]) * 10_000)
+                            .saturating_add(u64::from(n.margin[2]) * 10_000);
+                        let add = outer.saturating_add(if count > 0 {
+                            u64::from(gap) * 10_000
+                        } else {
+                            0
+                        });
+                        let total = exact_width.saturating_add(add);
+                        if count > 0 && total > u64::from(avail) * 10_000 {
+                            break;
+                        }
+                        exact_width = total;
+                        width =
+                            (total.saturating_add(5_000) / 10_000).min(u64::from(u32::MAX)) as u32;
+                        flexible |= grows || (shrinks && outer > u64::from(avail) * 10_000);
+                    } else {
+                        let outer =
+                            u64::from(base) + u64::from(n.margin[0]) + u64::from(n.margin[2]);
+                        let add = outer + if count > 0 { u64::from(gap) } else { 0 };
+                        let total = exact_width + add;
+                        if count > 0 && total > u64::from(avail) {
+                            break;
+                        }
+                        exact_width = total;
+                        width = total.min(u64::from(u32::MAX)) as u32;
+                        flexible |= grows || (shrinks && outer > u64::from(avail));
                     }
-                    exact_width = total;
-                    width = total.min(u64::from(u32::MAX)) as u32;
-                    flexible |= grows || (shrinks && outer > u64::from(avail));
                 }
                 // A child that lies over rows below is as tall as them all: it does not set this row's height.
                 if cols == 0 || row_span <= 1 {
@@ -1515,8 +1610,9 @@ impl Wrap {
                 cur.spans.end_row(cur.y.saturating_add(cur.line_h));
             }
             cur.x = 0;
-            // `col` is otherwise used only by grids; a flow uses it for the line's flex fast path.
-            cur.col = u32::from(cols == 0 && flexible);
+            // Flows hold flex in bit 0, fractional mode in bit 1 and the
+            // fractional remainder in later bits; grids use a column number.
+            cur.col = u32::from(cols == 0 && flexible) | (u32::from(fractional) << 1);
             cur.next = at;
             cur.after = d;
             cur.widest = cur.widest.max(width);
@@ -1647,6 +1743,35 @@ impl Wrap {
                 view.widths.start(col, gap),
                 view.widths.span(col, span, gap),
             )
+        } else if cur.col & 2 != 0 {
+            let line = Line {
+                axis: Axis::Row,
+                main: avail,
+                cross: 0,
+                gap,
+                justify: Justify::Start,
+                safe: false,
+                scrolls: false,
+            };
+            let basis = kids
+                .flow_fraction(ci, &n, &line)
+                .unwrap_or(u64::from(n.size.w) * 10_000);
+            let position = u64::from(cur.x) * 10_000 + u64::from(cur.col >> 2);
+            let end = position
+                .saturating_add(basis)
+                .saturating_add(u64::from(n.margin[0]) * 10_000)
+                .saturating_add(u64::from(n.margin[2]) * 10_000);
+            let round = |value: u64| {
+                ((value.saturating_add(5_000) / 10_000).min(u64::from(u32::MAX))) as u32
+            };
+            let start = round(position);
+            let width = round(end).saturating_sub(start);
+            let next = end
+                .saturating_add(u64::from(gap) * 10_000)
+                .min(u64::from(u32::MAX) * 10_000);
+            cur.x = (next / 10_000) as u32;
+            cur.col = (cur.col & 3) | (((next % 10_000) as u32) << 2);
+            (start, width)
         } else {
             (cur.x, n.outer_w())
         };
@@ -1657,7 +1782,9 @@ impl Wrap {
             line_h: cur.line_h,
             w,
         };
-        cur.x = cur.x.saturating_add(w).saturating_add(gap);
+        if cols > 0 || cur.col & 2 == 0 {
+            cur.x = cur.x.saturating_add(w).saturating_add(gap);
+        }
         cur.next = kids.after(ci);
         cur.left -= 1;
         Some(out)
@@ -2480,6 +2607,127 @@ mod tests {
 
     fn cell(w: u32, h: u32) -> Cell {
         Cell::new(Size::new(w, h))
+    }
+
+    struct PercentColumns;
+
+    impl Cells for PercentColumns {
+        type Id = u8;
+        fn first(&self) -> Option<u8> {
+            Some(0)
+        }
+        fn after(&self, id: u8) -> Option<u8> {
+            (id == 0).then_some(1)
+        }
+        fn cell(&self, _: u8) -> Cell {
+            cell(20, 0)
+        }
+        fn column_height(&self, _: u8, _: u32, room: u32) -> u32 {
+            Length::Percent(50).percent_of(room).unwrap()
+        }
+        fn column_height_fraction(&self, _: u8, room: u32) -> Option<u64> {
+            column_height_fraction(Length::Percent(50), room, (0, u32::MAX), 0)
+        }
+    }
+
+    #[test]
+    fn fractional_column_height_respects_bounds_padding_and_overflow() {
+        assert_eq!(
+            column_height_fraction(Length::Percent(50), 101, (0, u32::MAX), 0),
+            Some(505_000)
+        );
+        assert_eq!(
+            column_height_fraction(Length::PercentBasisPoints(5000), 101, (0, u32::MAX), 0),
+            Some(505_000)
+        );
+        assert_eq!(
+            column_height_fraction(Length::Percent(50), 101, (52, 200), 0),
+            Some(520_000)
+        );
+        assert_eq!(
+            column_height_fraction(Length::Percent(50), 101, (0, 50), 0),
+            Some(500_000)
+        );
+        assert_eq!(
+            column_height_fraction(Length::Percent(50), 101, (0, 200), 60),
+            Some(600_000)
+        );
+        assert_eq!(
+            column_height_fraction(Length::Fixed(50), 101, (0, 200), 0),
+            None
+        );
+        assert_eq!(
+            column_height_fraction(Length::Percent(255), u32::MAX, (0, u32::MAX), 0),
+            Some(u64::from(u32::MAX) * 10_000)
+        );
+    }
+
+    #[test]
+    fn fractional_column_halves_with_gap_really_wrap() {
+        let kids = ColumnCells::new(&PercentColumns, None).with_height(Some(101));
+        let wrap = Wrap::flow(1);
+        let grid = wrap.cols(&kids, 101, false, None);
+        let mut cur = Cursor::new();
+        let a = wrap.next(&kids, 101, &grid, &mut cur).unwrap();
+        let b = wrap.next(&kids, 101, &grid, &mut cur).unwrap();
+        assert_eq!((a.x, a.y, a.w), (0, 0, 51));
+        assert_eq!((b.x, b.y, b.w), (0, 21, 51));
+    }
+
+    struct PercentColumnsWithGrow;
+    impl Cells for PercentColumnsWithGrow {
+        type Id = u8;
+        fn first(&self) -> Option<u8> {
+            Some(0)
+        }
+        fn after(&self, id: u8) -> Option<u8> {
+            (id == 0).then_some(1)
+        }
+        fn cell(&self, _: u8) -> Cell {
+            cell(20, 0)
+        }
+        fn column_height(&self, _: u8, _: u32, room: u32) -> u32 {
+            Length::Percent(50).percent_of(room).unwrap()
+        }
+        fn column_height_fraction(&self, _: u8, room: u32) -> Option<u64> {
+            column_height_fraction(Length::Percent(50), room, (0, u32::MAX), 0)
+        }
+        fn flow_child(&self, id: u8, cell: &Cell, _: &Line) -> Child {
+            Child {
+                item: Item {
+                    natural: cell.size.w,
+                    hi: u32::MAX,
+                    fill: (id == 1).then_some(1),
+                    ..Item::default()
+                },
+                ..Child::default()
+            }
+        }
+    }
+
+    #[test]
+    fn fractional_column_falls_back_when_a_child_can_grow() {
+        let kids = ColumnCells::new(&PercentColumnsWithGrow, None).with_height(Some(101));
+        let wrap = Wrap::flow(0);
+        let grid = wrap.cols(&kids, 101, false, None);
+        let mut cur = Cursor::new();
+        let first = wrap.next(&kids, 101, &grid, &mut cur).unwrap();
+        let second = wrap.next(&kids, 101, &grid, &mut cur).unwrap();
+        assert_eq!((first.x, first.y, first.w), (0, 0, 51));
+        assert_eq!((second.x, second.y, second.w), (51, 0, 51));
+        assert!(cur.flexible());
+    }
+
+    #[test]
+    fn regression_column_percent_halves_share_odd_height() {
+        let kids = ColumnCells::new(&PercentColumns, None).with_height(Some(101));
+        let wrap = Wrap::flow(0);
+        let grid = wrap.cols(&kids, 101, false, None);
+        let mut cur = Cursor::new();
+        let a = wrap.next(&kids, 101, &grid, &mut cur).unwrap();
+        let b = wrap.next(&kids, 101, &grid, &mut cur).unwrap();
+        assert_eq!((a.x, a.y, a.w), (0, 0, 51));
+        assert_eq!((b.x, b.y, b.w), (51, 0, 50));
     }
 
     struct FlexKids<'a>(&'a [Child]);
