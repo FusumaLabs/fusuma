@@ -1101,7 +1101,14 @@ fn a_grid_view_makes_equal_columns_and_a_keypad_of_buttons_presses() {
                 .unwrap()
         })
         .collect();
-    assert!(rects.iter().all(|r| r.w == rects[0].w), "equal columns");
+    let widths = [rects[0].w, rects[1].w, rects[2].w];
+    assert!(
+        widths.iter().max().unwrap() - widths.iter().min().unwrap() <= 1,
+        "equal fractional columns differ by at most one pixel"
+    );
+    for (i, rect) in rects.iter().enumerate() {
+        assert_eq!((rect.x, rect.w), (rects[i % 3].x, widths[i % 3]));
+    }
     assert_eq!(rects[0].x, rects[3].x);
     assert_eq!(rects[1].x, rects[0].x + rects[0].w as i32 + 4);
     assert_eq!(rects[3].y, rects[0].y + rects[0].h as i32 + 4);
