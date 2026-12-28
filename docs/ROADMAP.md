@@ -15,6 +15,18 @@ Waveshare ESP32-S3-Touch-AMOLED-2.06 (410x502), the P4 the Waveshare ESP32-P4 7"
 6. **One screen description, phones and e-paper** (built, not run on hardware; see [Screens](#screens-one-description-on-every-platform),
    [E-paper](#e-paper-reflective-panels) and [Mobile](#mobile)): the Sticky and the phone hosts are next to test.
 
+## 0.5.0 qualification and open work
+
+0.4.0 is published. This is the 0.5.0 implementation queue, not a release sign-off.
+
+- [x] **Disjoint toast ink (`cc7b2ab7`):** preserve overhanging label ink outside the active toast's travel and shadow bounds. Retained/fresh rendering and toast-exit damage have targeted regressions. Hosted CI, Chromium, seed-7 oracle and Security passed.
+- [x] **Fixed wrapped-column percentages (`748d5a2b`):** both walks resolve child percentage heights against the fixed parent's inner height. Intrinsic parents with merely a finite maximum keep the indefinite fallback. Folded, inherited and other sources of definiteness are not covered by this fix.
+- [x] **Dense overflow oracle (`ef90cc7a`):** three alloc row-dense overflow and backfill cases match Chrome within 1 px in the toolkit and both Tsubo walks. [Scope and reproduction](plans/DENSE-OVERFLOW-BROWSER.md). This is not coverage of spans, explicit placement, no-alloc dense or column-dense flow.
+- [ ] **Layout and proofs:** whole-tree borrowed toolkit templates and incremental invalidation; remaining CSS alignment and sizing boundaries; hosted short-extents and three-rectangle damage proof verdicts without reducing domains, assertions or unwinding checks.
+- [ ] **Renderer performance:** continue Cyberdeck hatch and endpoint-cache profiling without sacrificing full-frame parity. Charts external-copy tails remain open; keep blocking completion until matched evidence supports a change. Host submission timings and GPU timestamps are separate observations.
+- [ ] **Release:** complete [0.5.0 preflight](plans/RELEASE-0.5.0-PREFLIGHT.md), package and independently approve all 21 real archives, execute every offline registry prefix, and qualify the exact release commit including native macOS. Synthetic fixtures and routine Darling CI are not substitutes. Do not tag before qualification.
+- [ ] **Device and consumer acceptance:** execute Android, iOS and named Linux shell/Lomiri acceptance on authorized hosts. Doctor checks are host indicators, not hardware acceptance. Tectum uses published Fusuma; consumer validation against 0.5.0 is separate from main-branch verification.
+
 ## Open now (2026-12-16, from `docs/plans/`)
 
 The plans' packages in their order (`docs/plans/README.md`); each line names what is left, the entries below have the
