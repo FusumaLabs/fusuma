@@ -139,6 +139,16 @@ these fixtures and seed-7 walk comparisons; the patch itself still requires
 exact-SHA hosted browser/oracle and complete quality qualification. Percentage
 heights in other indefinite or parent-resolved cases remain separate work.
 
+An opt-in observation fixture isolates a 100 px fixed wrapped column, a 50%
+wrapped column inside a fixed 200 px ancestor, an intrinsic-height control, and
+an intrinsic column with only a 100 px maximum. Each has two 50%-height
+children. Dispatch `chromium-grid.yml` with `expected_sha` set to the candidate
+SHA and `ancestor_column=true`; inspect the `chromium-ancestor-column-*`
+artifact. The driver validates capture framing but intentionally asserts no
+rectangle values and does not replay either Fusuma walk. No Chrome result or
+parent-derived definiteness fix is claimed until the captured rectangles are
+compared against equivalent generic and toolkit trees.
+
 ### API milestones and acceptance fixtures
 
 | Slice | Public behavior | Required regression examples |
