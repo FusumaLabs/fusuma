@@ -161,9 +161,18 @@ column flows vertically and uses a definite fixed/percentage ancestor chain
 to establish the placement basis. All four regressions pass locally in both
 feature configurations. A padded multi-level percentage chain and a retained
 200→100→200 ancestor resize also pass against fresh toolkit and generic walks.
-This covers those cases only: other sources of definiteness, including flex
-allocation and stretch, are not inferred. Exact-SHA hosted qualification and a
-fresh browser comparison of the integrated candidate remain required.
+Independent review found two regressions in that first candidate: generic root
+percent/fill and explicit subtree layouts ignored supplied bounds, and a
+fixed-to-intrinsic definiteness change with unchanged rectangles could leave
+clean descendants stale. A subsequent candidate threads the actual layout
+root through placement and invalidates affected percentage chains. The six
+review cases, including switching between whole-tree and subtree layouts,
+pass standalone; toolkit and generic retained transitions in both directions
+match fresh layouts. A percentage- or fill-height subtree layout leaves its
+placement path dirty for a subsequent whole-tree walk to restore its original
+basis. These are local results; exact-SHA hosted qualification remains open.
+Other sources of definiteness, including non-root flex allocation and stretch,
+are not inferred.
 
 ### API milestones and acceptance fixtures
 

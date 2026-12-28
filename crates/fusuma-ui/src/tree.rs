@@ -3571,8 +3571,13 @@ impl<const N: usize> Tree<N> {
     pub fn set_style(&mut self, id: NodeId, style: Style) {
         let Some(i) = self.slot(id) else { return };
         if self.nodes[i].style != style {
+            let definite_before = self.column_height_is_definite(i);
             self.nodes[i].style = style;
+            let definite_after = self.column_height_is_definite(i);
             self.request(i, Flags::LAYOUT | Flags::PAINT);
+            if definite_before != definite_after {
+                self.invalidate_percent_height_columns(i);
+            }
         }
     }
 
