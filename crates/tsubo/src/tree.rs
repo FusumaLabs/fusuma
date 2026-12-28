@@ -2778,6 +2778,36 @@ mod grid_explicit_overflow_tests {
     }
 
     #[test]
+    fn ancestor_percent_column_preserves_fractional_half_edges() {
+        let root = Style {
+            width: Length::Fixed(100),
+            height: Length::Fixed(202),
+            ..Style::DEFAULT
+        };
+        let flow = Style {
+            width: Length::Fixed(100),
+            height: Length::Percent(50),
+            wrap: true,
+            column_wrap: true,
+            ..Style::DEFAULT
+        };
+        let child = Style {
+            width: Length::Fixed(20),
+            height: Length::Percent(50),
+            ..Style::DEFAULT
+        };
+        let mut tree = OffsetGrid {
+            styles: [root, flow, child, child],
+            sizes: [Size::default(); 4],
+            rects: [Rect::default(); 4],
+        };
+        layout(&mut tree, 0, Rect::new(0, 0, 100, 202));
+        assert_eq!(tree.rects[1], Rect::new(0, 0, 100, 101));
+        assert_eq!(tree.rects[2], Rect::new(0, 0, 20, 51));
+        assert_eq!(tree.rects[3], Rect::new(0, 51, 20, 50));
+    }
+
+    #[test]
     fn grid_walk_keeps_explicit_width_beside_offset_span() {
         let mut tracks = [Track::EQUAL; 8];
         tracks[..3].copy_from_slice(&[Track::fixed(20), Track::fill(2), Track::fill(1)]);
@@ -3073,7 +3103,7 @@ mod dirty_tests {
             ],
             rects: [Rect::new(0, 0, 0, 0); 4],
         };
-        super::place_column_wrap(&mut tree, 0, &root, Rect::new(0, 0, 100, u32::MAX));
+        super::place_column_wrap(&mut tree, 0, 0, &root, Rect::new(0, 0, 100, u32::MAX));
         assert_eq!(tree.rects[3].h, 0);
     }
 
@@ -3237,7 +3267,7 @@ mod dirty_tests {
             root.height = Length::Fixed(height);
             root.wrap_reverse = reverse;
             tree.styles[0] = root;
-            super::place_column_wrap(&mut tree, 0, &root, Rect::new(0, 0, 100, height));
+            super::place_column_wrap(&mut tree, 0, 0, &root, Rect::new(0, 0, 100, height));
             let x = if reverse { 80 } else { 0 };
             assert_eq!(tree.rects[1], Rect::new(x, 0, 20, height.div_ceil(2)));
             assert_eq!(
