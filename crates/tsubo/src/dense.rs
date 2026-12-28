@@ -79,8 +79,10 @@ impl Packer {
             for col in 0..=cols - span {
                 let bits = mask << col;
                 if lines
-                    .chunks_exact(2)
-                    .all(|pair| u16::from_le_bytes([pair[0], pair[1]]) & bits == 0)
+                    .as_chunks::<2>()
+                    .0
+                    .iter()
+                    .all(|pair| u16::from_le_bytes(*pair) & bits == 0)
                 {
                     found = Some(col);
                     break;
@@ -94,11 +96,9 @@ impl Packer {
         let result = (u32::try_from(row).ok()?, u32::try_from(col).ok()?);
         let start = row.checked_mul(2)?;
         let end = row.checked_add(rows)?.checked_mul(2)?;
-        for pair in taken.get_mut(start..end)?.chunks_exact_mut(2) {
-            let bits = u16::from_le_bytes([pair[0], pair[1]]) | (mask << col);
-            let [lo, hi] = bits.to_le_bytes();
-            pair[0] = lo;
-            pair[1] = hi;
+        for pair in taken.get_mut(start..end)?.as_chunks_mut::<2>().0 {
+            let bits = u16::from_le_bytes(*pair) | (mask << col);
+            *pair = bits.to_le_bytes();
         }
         while let Some(pair) = self
             .from
