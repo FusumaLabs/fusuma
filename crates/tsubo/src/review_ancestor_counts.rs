@@ -173,9 +173,9 @@ mod review_reparent_percent_summary {
             rects: [Rect::new(0, 0, 0, 0); 5],
             dirty: [Dirty::ALL; 5],
         };
-        for id in 0..3 {
-            tree.styles[id].width = Length::Fixed(100);
-            tree.styles[id].height = Length::Fixed(200);
+        for style in &mut tree.styles[..3] {
+            style.width = Length::Fixed(100);
+            style.height = Length::Fixed(200);
         }
         tree.styles[3] = Style {
             wrap: true,
