@@ -1207,11 +1207,10 @@ impl<const N: usize> Tree<N> {
             let [ml, mt, mr, mb] = style.margins();
             let (height, y) = if st.justify_of() == tsubo::Justify::Start && !cur.flexible() {
                 (
-                    if cur.fractional()
-                        && (style.height.is_percent()
-                            || (matches!(style.height, Length::Fill(_))
-                                && slot.x == inner.h
-                                && slot.w == 0))
+                    if cur.zero_fill() {
+                        0
+                    } else if cur.fractional()
+                        && style.height.is_percent()
                         && slot.x.saturating_add(slot.w) < u32::MAX
                     {
                         slot.w.saturating_sub(mt).saturating_sub(mb)

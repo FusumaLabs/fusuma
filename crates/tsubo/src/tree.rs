@@ -2131,11 +2131,10 @@ fn place_column_wrap<T: Nodes>(tree: &mut T, id: T::Id, st: &Style, inner: Rect)
         let [ml, mt, mr, mb] = cs.margin;
         let (height, y) = if st.justify == Justify::Start && !cur.flexible() {
             (
-                if cur.fractional()
-                    && (cs.height.is_percent()
-                        || (matches!(cs.height, Length::Fill(_))
-                            && slot.x == inner.h
-                            && slot.w == 0))
+                if cur.zero_fill() {
+                    0
+                } else if cur.fractional()
+                    && cs.height.is_percent()
                     && slot.x.saturating_add(slot.w) < u32::MAX
                 {
                     slot.w.saturating_sub(mt).saturating_sub(mb)
@@ -2883,6 +2882,71 @@ mod dirty_tests {
                 self.marks[id] = dirty;
             }
         }
+    }
+
+    struct ReviewThree {
+        styles: [Style; 4],
+        sizes: [Size; 4],
+        rects: [Rect; 4],
+    }
+    impl Nodes for ReviewThree {
+        type Id = usize;
+        fn style(&self, id: usize) -> Style {
+            self.styles[id]
+        }
+        fn parent(&self, id: usize) -> Option<usize> {
+            (id > 0).then_some(0)
+        }
+        fn first_child(&self, id: usize) -> Option<usize> {
+            (id == 0).then_some(1)
+        }
+        fn next_sibling(&self, id: usize) -> Option<usize> {
+            (id > 0 && id < 3).then_some(id + 1)
+        }
+        fn measured(&self, id: usize) -> Size {
+            self.sizes[id]
+        }
+        fn set_measured(&mut self, id: usize, size: Size) {
+            self.sizes[id] = size;
+        }
+        fn rect(&self, id: usize) -> Rect {
+            self.rects[id]
+        }
+        fn set_rect(&mut self, id: usize, rect: Rect) {
+            self.rects[id] = rect;
+        }
+    }
+    #[test]
+    fn regression_zero_fill_after_full_max_height_line() {
+        let root = Style {
+            width: Length::Fixed(100),
+            height: Length::Fixed(u32::MAX),
+            wrap: true,
+            column_wrap: true,
+            ..Style::DEFAULT
+        };
+        let pct = Style {
+            width: Length::Fixed(20),
+            height: Length::Percent(50),
+            ..Style::DEFAULT
+        };
+        let fill = Style {
+            width: Length::Fixed(20),
+            height: Length::Fill(1),
+            ..Style::DEFAULT
+        };
+        let mut tree = ReviewThree {
+            styles: [root, pct, pct, fill],
+            sizes: [
+                Size::new(0, 0),
+                Size::new(20, 0),
+                Size::new(20, 0),
+                Size::new(20, 20),
+            ],
+            rects: [Rect::new(0, 0, 0, 0); 4],
+        };
+        super::place_column_wrap(&mut tree, 0, &root, Rect::new(0, 0, 100, u32::MAX));
+        assert_eq!(tree.rects[3].h, 0);
     }
 
     #[test]
