@@ -116,11 +116,108 @@ fn damage_three_nondeterministic_waste() {
     }
 }
 
-// The real waste implementation must be safe and at most 361 for every pair
-// permitted by the assertions in pilot_waste, including intermediate unions.
+// Postcondition slicing: the domain, additions, length checks and bound
+// existence are identical to the original harness. The three required proof
+// harnesses below cover the original final loop, one fixed index at a time.
+fn pilot_target<const TARGET: usize>() {
+    let x: [u8; 3] = kani::any();
+    let y: [u8; 3] = kani::any();
+    let w: [u8; 3] = kani::any();
+    let h: [u8; 3] = kani::any();
+    for i in 0..3 {
+        kani::assume(x[i] <= 15 && y[i] <= 15);
+        kani::assume((1..=4).contains(&w[i]) && (1..=4).contains(&h[i]));
+    }
+    let rects = core::array::from_fn::<_, 3, _>(|i| {
+        Rect::new(
+            i32::from(x[i]),
+            i32::from(y[i]),
+            u32::from(w[i]),
+            u32::from(h[i]),
+        )
+    });
+    let mut pieces = Pieces::new();
+    for rect in rects {
+        pieces.add(rect);
+        assert!(pieces.as_slice().len() <= MAX_PIECES);
+    }
+    let bounds = pieces.bounds().expect("three nonempty rectangles");
+    let rect = rects[TARGET];
+    assert!(pieces.covers(&rect));
+    assert!(bounds.x <= rect.x && bounds.y <= rect.y);
+    assert!(bounds.right() >= rect.right() && bounds.bottom() >= rect.bottom());
+}
+
 #[kani::proof]
 #[kani::unwind(6)]
-fn damage_bounded_real_waste() {
+#[kani::stub(super::waste, pilot_waste)]
+fn damage_pilot_target_zero() {
+    pilot_target::<0>();
+}
+
+#[kani::proof]
+#[kani::unwind(6)]
+#[kani::stub(super::waste, pilot_waste)]
+fn damage_pilot_target_one() {
+    pilot_target::<1>();
+}
+
+#[kani::proof]
+#[kani::unwind(6)]
+#[kani::stub(super::waste, pilot_waste)]
+fn damage_pilot_target_two() {
+    pilot_target::<2>();
+}
+
+// Expected-failure controls run separately: reaching the named assertion
+// verifies that the full shared target helper is not vacuous for each index.
+#[kani::proof]
+#[kani::unwind(6)]
+#[kani::stub(super::waste, pilot_waste)]
+fn damage_pilot_target_zero_reachable() {
+    pilot_target::<0>();
+    assert!(false, "reachable target zero");
+}
+
+#[kani::proof]
+#[kani::unwind(6)]
+#[kani::stub(super::waste, pilot_waste)]
+fn damage_pilot_target_one_reachable() {
+    pilot_target::<1>();
+    assert!(false, "reachable target one");
+}
+
+#[kani::proof]
+#[kani::unwind(6)]
+#[kani::stub(super::waste, pilot_waste)]
+fn damage_pilot_target_two_reachable() {
+    pilot_target::<2>();
+    assert!(false, "reachable target two");
+}
+
+// Check Kani actually substitutes the stub and can choose either result. The
+// real waste for these overlapping rectangles is zero, never 2^32.
+#[kani::proof]
+#[kani::unwind(6)]
+#[kani::stub(super::waste, pilot_waste)]
+fn damage_pilot_stub_zero_reachable() {
+    let a = Rect::new(0, 0, 1, 1);
+    let b = Rect::new(0, 0, 1, 1);
+    assert!(super::waste(&a, &b) != 0, "stub zero reachable");
+}
+
+#[kani::proof]
+#[kani::unwind(6)]
+#[kani::stub(super::waste, pilot_waste)]
+fn damage_pilot_stub_large_reachable() {
+    let a = Rect::new(0, 0, 1, 1);
+    let b = Rect::new(0, 0, 1, 1);
+    assert!(super::waste(&a, &b) != 1_u128 << 32, "stub large reachable");
+}
+
+// The real waste implementation must be safe and at most 361 for every pair
+// permitted by the assertions in pilot_waste, including intermediate unions.
+fn check_bounded_real_waste() {
     let x: [u8; 2] = kani::any();
     let y: [u8; 2] = kani::any();
     let w: [u8; 2] = kani::any();
@@ -147,4 +244,17 @@ fn damage_bounded_real_waste() {
     assert!(waste <= 361);
     assert!(super::area(&a) + super::area(&b) <= 722);
     assert!(waste * 4 <= 1444);
+}
+
+#[kani::proof]
+#[kani::unwind(6)]
+fn damage_bounded_real_waste() {
+    check_bounded_real_waste();
+}
+
+#[kani::proof]
+#[kani::unwind(6)]
+fn damage_bounded_real_waste_reachable() {
+    check_bounded_real_waste();
+    assert!(false, "reachable bounded real waste");
 }

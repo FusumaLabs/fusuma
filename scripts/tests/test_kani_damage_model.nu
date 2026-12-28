@@ -1,7 +1,7 @@
 #!/usr/bin/env nu
 use std/assert
 use runner.nu *
-use ../ci/kani_damage_model.nu [model-flags models]
+use ../ci/kani_damage_model.nu [controls model-flags models require-control require-stub]
 use ../ci/kani_tsubo.nu [harnesses]
 
 const ROOT = (path self | path dirname | path join '..' '..')
@@ -20,10 +20,30 @@ def 'test model: exact baseline body and registered additive harnesses' [] {
     assert ($source | str contains 'assert!(r.right() <= 19 && r.bottom() <= 19);')
     assert ($source | str contains 'assert!(waste <= 361);')
     assert ($source | str contains 'assert!(super::area(&a) + super::area(&b) <= 722);')
-    assert equal (models) [damage_bounded_real_waste damage_three_nondeterministic_waste]
+    let target = ($source | split row 'fn pilot_target<const TARGET: usize>() {' | get 1 | split row "\n}\n" | first)
+    let prefix = {|body| $body | split row '    let x: [u8; 3] = kani::any();' | get 1 | split row '    let bounds = pieces.bounds().expect("three nonempty rectangles");' | first }
+    assert equal (do $prefix $target) (do $prefix $baseline)
+    for statement in [
+        'assert!(pieces.covers(&rect));'
+        'assert!(bounds.x <= rect.x && bounds.y <= rect.y);'
+        'assert!(bounds.right() >= rect.right() && bounds.bottom() >= rect.bottom());'
+    ] {
+        assert ($baseline | str contains $statement)
+        assert ($target | str contains $statement)
+    }
+    for pair in [[zero 0] [one 1] [two 2]] {
+        let name = $'damage_pilot_target_($pair.0)'
+        let call = ('() {' + (char newline) + '    pilot_target::<' + ($pair.1 | into string) + '>();')
+        assert ($source | str contains ('fn ' + $name + $call))
+        assert ($source | str contains ('fn ' + $name + '_reachable' + $call))
+    }
+    assert equal (models) [damage_bounded_real_waste damage_pilot_target_zero damage_pilot_target_one damage_pilot_target_two]
+    assert equal (controls | get name) [damage_bounded_real_waste_reachable damage_pilot_target_zero_reachable damage_pilot_target_one_reachable damage_pilot_target_two_reachable damage_pilot_stub_zero_reachable damage_pilot_stub_large_reachable]
+    assert ($source | str contains ('fn damage_bounded_real_waste() {' + (char newline) + '    check_bounded_real_waste();'))
+    assert ($source | str contains ('fn damage_bounded_real_waste_reachable() {' + (char newline) + '    check_bounded_real_waste();'))
     let original = (harnesses | get name)
     assert ('damage_three_rectangles_coverage_and_bounds' in $original)
-    for name in (models) { assert ($name not-in $original) }
+    for name in ((models) | append ((controls) | get name)) { assert ($name not-in $original) }
 }
 
 def 'test model: extreme decisions cover every bounded area sum' [] {
@@ -59,11 +79,31 @@ def 'test model: exact dispatch and required individual verdicts'  [] {
     assert equal ($workflow.jobs.damage-model | get if) "github.event_name == 'workflow_dispatch' && inputs.damage_pilot == true"
     assert ($driver | str contains 'for name in (models)')
     assert ($driver | str contains 'require-verdict $result')
+    assert ($driver | str contains 'require-stub $result')
     assert ($driver | str contains '^timeout 600s cargo kani -p fusuma-ui --harness $name --no-default-features ...$flags')
     assert equal (model-flags damage_three_nondeterministic_waste) ['-Z' 'stubbing']
+    for name in ((models | skip 1) | append (controls | get name | skip 1)) {
+        assert equal (model-flags $name) ['-Z' 'stubbing']
+    }
     assert equal (model-flags damage_bounded_real_waste) []
+    assert equal (model-flags damage_bounded_real_waste_reachable) []
     assert equal (model-flags damage_three_rectangles_coverage_and_bounds) []
     assert ($driver | str contains '$failed | append $name')
+}
+
+def 'test model: expected failures reject timeouts, build errors and unrelated failures' [] {
+    let good = {exit_code: 1, stdout: "Check 1: sample.assertion.1\n\t - Status: FAILURE\n\t - Description: \"reachable target zero\"\nVERIFICATION:- FAILED\n"}
+    require-control $good 'reachable target zero'
+    assert error {|| require-control ($good | update exit_code 124) 'reachable target zero' }
+    assert error {|| require-control ($good | update stdout 'error: compilation failed') 'reachable target zero' }
+    assert error {|| require-control $good 'reachable target one' }
+    let wrong = {exit_code: 1, stdout: "Check 1: sample.assertion.1\n\t - Status: FAILURE\n\t - Description: \"other failure\"\nCheck 2: sample.assertion.2\n\t - Status: SUCCESS\n\t - Description: \"reachable target zero\"\nVERIFICATION:- FAILED\n"}
+    assert error {|| require-control $wrong 'reachable target zero' }
+    let two = {exit_code: 1, stdout: ($good.stdout + "\nCheck 2: another.assertion.1\n - Status: FAILURE\n - Description: \"unexpected\"\n")}
+    assert error {|| require-control $two 'reachable target zero' }
+    let with_stub = ($good | update stdout ($good.stdout + "\n  - Stub: super :: waste -> pilot_waste\n"))
+    require-stub $with_stub
+    assert error {|| require-stub $good }
 }
 
 def main [] { run-tests }

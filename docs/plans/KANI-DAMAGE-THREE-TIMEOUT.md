@@ -41,34 +41,43 @@ harness timed out too. The full logs and prior pilot are preserved at
 `f65f3441298cd860ee7bf5443f0e60963414311e`; this candidate does not re-run the
 same split.
 
-## Real-waste / nondeterministic decision pilot (not yet verified)
+## Real-waste and postcondition-partition pilot (not yet verified)
 
-Hosted `51979714702` exhausted the 600-second limit on all four coordinate
-partitions; splitting only the first x coordinate did not solve this workload.
-An additive pilot now explores a different decomposition. The baseline harness
-and the ordinary Kani gate remain unchanged. The pilot has two required proofs:
+Hosted run [52350599018](https://github.com/FusumaLabs/fusuma/actions/runs/52350599018)
+on `ad139658082138e6bdfe8b4e7d693cb28032250e` verified the real-waste
+bound in 0.79 s. Kani recognized `super::waste -> pilot_waste`, but the
+nondeterministic three-rectangle harness exhausted 600 s without a verdict.
+The ordinary three-rectangle harness also timed out; neither timeout is a
+counterexample. The four short-output/scratch/extent partitions and two other
+batch proofs passed in the ordinary job. The original, unchanged damage
+harness remains a required ordinary gate.
 
-1. `damage_bounded_real_waste` calls the **actual** `waste` on every pair of
-   nonempty rectangles with origins in 0..=15 and right/bottom at most 19. It
-   checks `waste <= 361`, summed area <= 722, and the multiplication by four.
-   These include all intermediate unions of the original inputs.
-2. `damage_three_nondeterministic_waste` has a byte-identical original body,
-   including every length, coverage and bounds assertion. Its Kani-only stub
-   checks (not assumes) those pair preconditions at each production `waste`
-   call and returns nondeterministically either 0 or 2^32. The former makes
-   the comparison true, the latter false since the sum of areas is <= 722.
-   Thus it overapproximates both outcomes of each real bounded comparison;
-   production touch short-circuit and all actual geometry operations are kept.
-   No assumption restricts the choice or original input domain. Both harnesses
-   retain unwind checks at 6.
+The next additive experiment retains the original nondeterministic harness for
+comparison but slices its final loop by rect index:
 
-Neither a script guard nor a successful one of the two harnesses establishes the
-baseline property. Inspect every actual verifier result, including stub matching,
-assertions and unwinding. Confirm nonvacuity by running disposable variants
-with an unconditional false assertion in each harness, without weakening input
-constraints or leaving those changes in the candidate. A proof claim also needs
-independent review of the overapproximation argument and all gates. No local
-Kani verdict exists; this pilot may still time out or expose unsupported stubs.
-Run opt-in through the registered workflow with `damage_pilot=true`; artifact
-`kani-damage-model-*` retains both logs and statuses. The ordinary job remains
-unconditional and its timeout is not hidden.
+1. `damage_bounded_real_waste` calls the production `waste` on every pair of
+   nonempty rectangles with origins in 0..=15 and right/bottom at most 19,
+   checking `waste <= 361`, summed area <= 722, and multiplication by four.
+2. `damage_pilot_target_zero`, `_one`, and `_two` use the same arbitrary inputs,
+   three production adds, intermediate length checks, and bound existence as
+   the original. Each checks all three original final-loop assertions for one
+   fixed input rectangle. All three are required; their union covers all
+   original input choices and all three observed rectangle indices.
+3. The Kani-only `pilot_waste` checks (does not assume) its input bounds on
+   each intercepted call and nondeterministically returns 0 or 2^32. With the
+   real area bound these respectively represent either outcome of the merge
+   comparison. Touch short-circuit and production geometry operations remain.
+   Every proof retains unwind checks at 6.
+
+The opt-in driver requires each verifier success and an explicit stub-match
+message. Six separately run expected-failure controls check the shared real
+bound helper, each target helper, and both stub outcomes. They must fail at the
+single named assertion; compilation errors, timeouts, an unrelated property,
+missing stub matching, or multiple failures are not nonvacuity witnesses.
+The driver keeps source, tool version, per-harness logs and verdicts in the
+`kani-damage-model-*` artifact. The controls use a 120-second limit; a timeout
+is a failed experiment, not evidence of vacuity. No Kani run exists for this
+new split. Even if all pilot proofs and controls pass, independent review of
+the decomposition is required and the ordinary gate remains unconditional;
+this pilot is not release qualification. Dispatch `kani-tsubo.yml` with the
+exact full `expected_sha` and `damage_pilot=true`.
