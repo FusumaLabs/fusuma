@@ -95,7 +95,7 @@ jobs:
       - uses: hustcer/setup-nu@v3
         with:
           version: '0.116.1'
-      - uses: actions/download-artifact@v7
+      - uses: actions/download-artifact@v8
         with:
           pattern: mutation-*-${{ github.sha }}-${{ github.run_attempt }}
           path: ${{ runner.temp }}/mutation-receipts
