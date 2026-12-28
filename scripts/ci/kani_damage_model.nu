@@ -7,6 +7,10 @@ export def models [] {
     [damage_bounded_real_waste damage_three_nondeterministic_waste]
 }
 
+export def model-flags [name: string] {
+    if $name == 'damage_three_nondeterministic_waste' { ['-Z' 'stubbing'] } else { [] }
+}
+
 def main [expected: string, output: path] {
     let head = (^git -C $ROOT rev-parse HEAD | str trim)
     let status = (^git -C $ROOT status --porcelain --untracked-files=no)
@@ -26,7 +30,8 @@ def main [expected: string, output: path] {
     for name in (models) {
         print $'Proving fusuma-ui::($name)'
         let started = (date now)
-        let result = (do { ^timeout 600s cargo kani -p fusuma-ui --harness $name --no-default-features } | complete)
+        let flags = (model-flags $name)
+        let result = (do { ^timeout 600s cargo kani -p fusuma-ui --harness $name --no-default-features ...$flags } | complete)
         let elapsed_ms = (((date now) - $started) / 1ms | into int)
         $result.stdout | ansi strip | save ($out | path join $'($name).stdout.log')
         $result.stderr | ansi strip | save ($out | path join $'($name).stderr.log')

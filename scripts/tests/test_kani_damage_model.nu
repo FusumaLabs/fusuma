@@ -1,7 +1,7 @@
 #!/usr/bin/env nu
 use std/assert
 use runner.nu *
-use ../ci/kani_damage_model.nu [models]
+use ../ci/kani_damage_model.nu [model-flags models]
 use ../ci/kani_tsubo.nu [harnesses]
 
 const ROOT = (path self | path dirname | path join '..' '..')
@@ -59,7 +59,10 @@ def 'test model: exact dispatch and required individual verdicts'  [] {
     assert equal ($workflow.jobs.damage-model | get if) "github.event_name == 'workflow_dispatch' && inputs.damage_pilot == true"
     assert ($driver | str contains 'for name in (models)')
     assert ($driver | str contains 'require-verdict $result')
-    assert ($driver | str contains '^timeout 600s cargo kani')
+    assert ($driver | str contains '^timeout 600s cargo kani -p fusuma-ui --harness $name --no-default-features ...$flags')
+    assert equal (model-flags damage_three_nondeterministic_waste) ['-Z' 'stubbing']
+    assert equal (model-flags damage_bounded_real_waste) []
+    assert equal (model-flags damage_three_rectangles_coverage_and_bounds) []
     assert ($driver | str contains '$failed | append $name')
 }
 
