@@ -66,3 +66,85 @@ fn damage_fifth_disjoint_rect_preserves_coverage() {
         assert!(bounds.right() >= rect.right() && bounds.bottom() >= rect.bottom());
     }
 }
+
+// Kani-only overapproximation: every call may make either merge decision.
+// These assertions are proof obligations, not assumptions. They establish the
+// preconditions of the separate real-waste bound for every intercepted call.
+fn pilot_waste(a: &Rect, b: &Rect) -> u128 {
+    for r in [a, b] {
+        assert!((0..=15).contains(&r.x) && (0..=15).contains(&r.y));
+        assert!((1..=19).contains(&r.w) && (1..=19).contains(&r.h));
+        assert!(r.right() <= 19 && r.bottom() <= 19);
+    }
+    if kani::any() { 0 } else { 1_u128 << 32 }
+}
+
+// This body is byte-for-byte identical to the baseline. The stub replaces only
+// `waste`, never the production merge loop, bounds, or coverage checks.
+#[kani::proof]
+#[kani::unwind(6)]
+#[kani::stub(super::waste, pilot_waste)]
+fn damage_three_nondeterministic_waste() {
+    // All coordinates are 0..=15 and sizes are 1..=4. This excludes empty
+    // rectangles and i32 saturation; overlapping and disjoint inputs remain.
+    let x: [u8; 3] = kani::any();
+    let y: [u8; 3] = kani::any();
+    let w: [u8; 3] = kani::any();
+    let h: [u8; 3] = kani::any();
+    for i in 0..3 {
+        kani::assume(x[i] <= 15 && y[i] <= 15);
+        kani::assume((1..=4).contains(&w[i]) && (1..=4).contains(&h[i]));
+    }
+    let rects = core::array::from_fn::<_, 3, _>(|i| {
+        Rect::new(
+            i32::from(x[i]),
+            i32::from(y[i]),
+            u32::from(w[i]),
+            u32::from(h[i]),
+        )
+    });
+    let mut pieces = Pieces::new();
+    for rect in rects {
+        pieces.add(rect);
+        assert!(pieces.as_slice().len() <= MAX_PIECES);
+    }
+    let bounds = pieces.bounds().expect("three nonempty rectangles");
+    for rect in rects {
+        assert!(pieces.covers(&rect));
+        assert!(bounds.x <= rect.x && bounds.y <= rect.y);
+        assert!(bounds.right() >= rect.right() && bounds.bottom() >= rect.bottom());
+    }
+}
+
+// The real waste implementation must be safe and at most 361 for every pair
+// permitted by the assertions in pilot_waste, including intermediate unions.
+#[kani::proof]
+#[kani::unwind(6)]
+fn damage_bounded_real_waste() {
+    let x: [u8; 2] = kani::any();
+    let y: [u8; 2] = kani::any();
+    let w: [u8; 2] = kani::any();
+    let h: [u8; 2] = kani::any();
+    for i in 0..2 {
+        kani::assume(x[i] <= 15 && y[i] <= 15);
+        kani::assume((1..=19).contains(&w[i]) && (1..=19).contains(&h[i]));
+        kani::assume(u16::from(x[i]) + u16::from(w[i]) <= 19);
+        kani::assume(u16::from(y[i]) + u16::from(h[i]) <= 19);
+    }
+    let a = Rect::new(
+        i32::from(x[0]),
+        i32::from(y[0]),
+        u32::from(w[0]),
+        u32::from(h[0]),
+    );
+    let b = Rect::new(
+        i32::from(x[1]),
+        i32::from(y[1]),
+        u32::from(w[1]),
+        u32::from(h[1]),
+    );
+    let waste = super::waste(&a, &b);
+    assert!(waste <= 361);
+    assert!(super::area(&a) + super::area(&b) <= 722);
+    assert!(waste * 4 <= 1444);
+}

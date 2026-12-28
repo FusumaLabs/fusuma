@@ -31,44 +31,44 @@ infer that a lower unwind bound covers the same paths without unwinding checks.
 The hosted trace contains loop-unwinding messages, but symbolic execution did
 complete; the timeout was not simply an uncompleted unwinding pass.
 
-## Lossless candidate experiment, not yet implemented
+## Exact-domain partition pilot (unsuccessful)
 
-On a separate exact candidate branch and the pinned hosted toolchain, try four
-independent harnesses that call a common body containing the **unchanged**
-construction, production calls and assertions. Partition only `x[0]` into the
-closed intervals `0..=3`, `4..=7`, `8..=11`, `12..=15`. Keep every other
-coordinate `0..=15`, all six dimensions `1..=4`, and the unwind bound and
-unwinding assertions unchanged. The intervals are nonempty, disjoint, and
-cover the original `x[0]` domain exactly; their union therefore covers every
-original tuple, without translation or symmetry assumptions. No partition may
-be skipped, allowed to time out, or reported as the original proof on its own.
-This split may not reduce solver cost enough; it is an experiment, not a fix.
+Hosted run [51979714702](https://github.com/FusumaLabs/fusuma/actions/runs/51979714702)
+tried four nonoverlapping `x[0]` intervals, covering the original domain.
+Each partition ran for about the 600-second limit without a successful verifier
+verdict. This is neither a proof nor a counterexample. The ordinary three-input
+harness timed out too. The full logs and prior pilot are preserved at
+`f65f3441298cd860ee7bf5443f0e60963414311e`; this candidate does not re-run the
+same split.
 
-Register each exact harness name in the CI driver and its tests; retain the
-original until all partitions have successfully verified and registration and
-coverage checks prove none is omitted. Add concrete tests of interval boundaries
-and a deliberately false assertion to each partition in a disposable local
-experiment to check nonvacuity; restore it before final verification. Report
-per-partition runtime, exit status, complete Kani verdict, and any unwinding or
-unsupported-operation failures. Compare the same input domain and every original
-postcondition, including the length check after **each** insertion, `covers`
-for each input and all four bounds inequalities. The proof still excludes empty
-rectangles and saturating extremes and says nothing about viewport clipping.
+## Real-waste / nondeterministic decision pilot (not yet verified)
 
-For a focused reproduction of the existing timeout on an authorized Linux
-runner with the pinned prerequisites, set `CARGO_NET_OFFLINE=true` and run
-`timeout 600s cargo kani -p fusuma-ui --harness damage_three_rectangles_coverage_and_bounds --no-default-features`,
-saving stdout, stderr, exit status, exact source SHA and tool versions. The
-complete project driver additionally verifies exact clean source and writes a
-receipt for every harness:
+Hosted `51979714702` exhausted the 600-second limit on all four coordinate
+partitions; splitting only the first x coordinate did not solve this workload.
+An additive pilot now explores a different decomposition. The baseline harness
+and the ordinary Kani gate remain unchanged. The pilot has two required proofs:
 
-```sh
-nu scripts/ci/kani_tsubo.nu <exact-full-commit-sha> <new-absolute-output-directory>
-```
+1. `damage_bounded_real_waste` calls the **actual** `waste` on every pair of
+   nonempty rectangles with origins in 0..=15 and right/bottom at most 19. It
+   checks `waste <= 361`, summed area <= 722, and the multiplication by four.
+   These include all intermediate unions of the original inputs.
+2. `damage_three_nondeterministic_waste` has a byte-identical original body,
+   including every length, coverage and bounds assertion. Its Kani-only stub
+   checks (not assumes) those pair preconditions at each production `waste`
+   call and returns nondeterministically either 0 or 2^32. The former makes
+   the comparison true, the latter false since the sum of areas is <= 722.
+   Thus it overapproximates both outcomes of each real bounded comparison;
+   production touch short-circuit and all actual geometry operations are kept.
+   No assumption restricts the choice or original input domain. Both harnesses
+   retain unwind checks at 6.
 
-A targeted success is insufficient to replace the full exact-SHA lane. If the
-partitions time out too, retain the original proof as open and investigate a
-separately verified decomposition; do not silently relax the contract, disable
-unwinding checks, or extend the timeout as a substitute for a verdict. Kani was
-not installed on the local host for this investigation; no proof experiment was
-run locally.
+Neither a script guard nor a successful one of the two harnesses establishes the
+baseline property. Inspect every actual verifier result, including stub matching,
+assertions and unwinding. Confirm nonvacuity by running disposable variants
+with an unconditional false assertion in each harness, without weakening input
+constraints or leaving those changes in the candidate. A proof claim also needs
+independent review of the overapproximation argument and all gates. No local
+Kani verdict exists; this pilot may still time out or expose unsupported stubs.
+Run opt-in through the registered workflow with `damage_pilot=true`; artifact
+`kani-damage-model-*` retains both logs and statuses. The ordinary job remains
+unconditional and its timeout is not hidden.
