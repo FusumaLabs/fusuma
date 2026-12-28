@@ -214,6 +214,7 @@ mod tests {
     #[test]
     fn regression_wide_dense_table_backfills_after_a_full_row() {
         use crate::tree::Style;
+        assert_eq!(Style::new().span(16).span_of(), 15);
         for cols in [9u8, 12, 16] {
             let mut tree = Tree::<0>::new();
             let grid = tree.grid(None, cols, Style::new().dense(true)).unwrap();

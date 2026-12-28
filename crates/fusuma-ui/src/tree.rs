@@ -989,7 +989,7 @@ impl Style {
         Self { basis, ..self }
     }
 
-    /// How many columns of a grid this child covers.
+    /// How many columns of a grid this child covers, clamped to 15.
     #[cfg(feature = "box-model")]
     #[must_use]
     pub const fn span(self, span: u8) -> Self {

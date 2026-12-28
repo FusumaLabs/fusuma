@@ -32,6 +32,7 @@ def 'test dense wide pilot: bounded comparable inputs' [] {
     assert ($m.cases | all {|c| $c.spans | all {|span| $span <= 15} })
     assert error {|| validate-wide ($m | update cases.2.spans.4 16) }
     assert error {|| validate-wide ($m | update cases.0.width 143) }
+    assert error {|| validate-wide ($m | update cases.0.width 6 | update cases.0.gap 3) }
     assert error {|| validate-wide ($m | update cases.0.cols 8) }
 }
 def 'test dense overflow: compare all coordinates and reject incomplete data' [] {

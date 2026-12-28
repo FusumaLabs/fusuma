@@ -27,7 +27,8 @@ export def validate-wide [m: record] {
     let m = (validate $m)
     for c in $m.cases {
         if $c.cols < 9 or ($c.spans | any {|span| $span > 15}) { fail 'unsupported wide toolkit span or column count' }
-        if (($c.width - ($c.cols - 1) * $c.gap) mod $c.cols) != 0 { fail 'wide pilot requires divisible equal tracks' }
+        let gaps = (($c.cols - 1) * $c.gap)
+        if $c.width < $gaps or (($c.width - $gaps) mod $c.cols) != 0 { fail 'wide pilot requires nonnegative divisible equal tracks' }
     }
     $m
 }
