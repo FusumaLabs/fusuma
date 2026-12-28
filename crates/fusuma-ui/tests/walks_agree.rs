@@ -1197,6 +1197,22 @@ fn regression_column_flow_both_walks_agree() {
 }
 
 #[test]
+fn regression_fractional_column_fit_and_real_overflow_both_walks() {
+    let mut top = plain(What::Column, None);
+    (top.width, top.height) = (Length::Fixed(SCREEN.0), Length::Fixed(SCREEN.1));
+    let mut flow = plain(What::ColumnFlow, Some(0));
+    (flow.width, flow.height) = (Length::Fixed(100), Length::Fixed(101));
+    let mut child = plain(What::Leaf, Some(1));
+    (child.width, child.height) = (Length::Fixed(20), Length::Percent(50));
+    let all = [top, flow, child, child, child];
+    let rects = ours(&all);
+    assert_eq!(rects, theirs(&all));
+    assert_eq!(rects[2], Rect::new(0, 0, 20, 51));
+    assert_eq!(rects[3], Rect::new(0, 51, 20, 50));
+    assert_eq!(rects[4], Rect::new(20, 0, 20, 51));
+}
+
+#[test]
 fn regression_column_flow_style_edits_match_fresh_walks() {
     let mut tree = Tree::<8>::new();
     let root = tree
@@ -1288,6 +1304,8 @@ fn column_flows_of_both_walks_agree() {
             if r.one_in(3) {
                 child.height = Length::Fill(1 + r.next(3) as u16);
                 child.basis = (5 + r.next(80)) as u16;
+            } else if r.one_in(3) {
+                child.height = Length::PercentBasisPoints((1 + r.next(9999)) as u16);
             } else {
                 child.height = Length::Fixed(5 + r.next(80));
             }

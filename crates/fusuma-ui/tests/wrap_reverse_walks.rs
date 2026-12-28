@@ -173,7 +173,7 @@ fn column_wrap_percent_height_fixed_parent_parity_on_resize() {
         measured: [Size::new(0, 0); 3],
         rect: [Rect::new(0, 0, 0, 0); 3],
     };
-    for h in [100, 80, 120] {
+    for h in [100, 101, 100, 101, 80, 120] {
         let bounds = Rect::new(0, 0, 100, h);
         toolkit.set_style(root, root_style(h));
         toolkit.update(&MeasureOnly, &Theme::default(), bounds);
@@ -183,7 +183,12 @@ fn column_wrap_percent_height_fixed_parent_parity_on_resize() {
             assert_eq!(toolkit.rect(id), Some(generic.rect[index]), "height={h}");
             assert_eq!(
                 generic.rect[index],
-                Rect::new(0, if index == 1 { 0 } else { (h / 2) as i32 }, 20, h / 2)
+                Rect::new(
+                    0,
+                    if index == 1 { 0 } else { h.div_ceil(2) as i32 },
+                    20,
+                    if index == 1 { h.div_ceil(2) } else { h / 2 }
+                )
             );
         }
         let mut fresh = Tree::<8>::new();

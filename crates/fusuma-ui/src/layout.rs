@@ -180,6 +180,19 @@ impl<const N: usize> Cells for Kids<'_, N> {
         )
     }
 
+    fn column_height_fraction(&self, id: Self::Id, room: u32) -> Option<u64> {
+        let n = &self.tree.nodes[usize::from(id)];
+        let style = self.tree.effective_style(n);
+        #[cfg(feature = "box-model")]
+        let style = style.with_bounds_in((None, Some(room)));
+        tsubo::wrap::column_height_fraction(
+            style.height,
+            room,
+            style.bounds(Axis::Column),
+            style.pad_h(),
+        )
+    }
+
     fn flow_child(&self, id: u16, cell: &Cell, line: &Line) -> Child {
         let node = &self.tree.nodes[usize::from(id)];
         let parent = self.tree.effective_style(&self.tree.nodes[self.i]);
@@ -1106,9 +1119,12 @@ impl<const N: usize> Tree<N> {
         // A definite cross width is imposed on the container, so only the
         // indefinite-width case contributes to its measured size here.
         let size = self.wrap_of(i).size(
-            &ColumnCells::new(&self.kids(i), None).with_height(
-                matches!(style.height, Length::Fixed(_)).then_some(height.saturating_sub(padding)),
-            ),
+            &ColumnCells::new(&self.kids(i), None)
+                .with_height(
+                    matches!(style.height, Length::Fixed(_))
+                        .then_some(height.saturating_sub(padding)),
+                )
+                .with_fractional(style.justify_of() == tsubo::Justify::Start),
             height.saturating_sub(padding),
             false,
         );
@@ -1158,7 +1174,9 @@ impl<const N: usize> Tree<N> {
         let height = matches!(st.height, Length::Fixed(_)).then_some(inner.h);
         let (grid, lines) = {
             let kids = self.kids(i);
-            let columns = ColumnCells::new(&kids, cross).with_height(height);
+            let columns = ColumnCells::new(&kids, cross)
+                .with_height(height)
+                .with_fractional(st.justify_of() == tsubo::Justify::Start);
             let grid = wrap.cols(&columns, inner.h, false, None);
             let lines = wrap.shifts(&columns, (inner.h, inner.w), &grid, st.content_align());
             (grid, lines)
@@ -1175,7 +1193,9 @@ impl<const N: usize> Tree<N> {
         let mut flow_row = 0;
         loop {
             let kids = self.kids(i);
-            let columns = ColumnCells::new(&kids, cross).with_height(height);
+            let columns = ColumnCells::new(&kids, cross)
+                .with_height(height)
+                .with_fractional(st.justify_of() == tsubo::Justify::Start);
             let Some(slot) = wrap.next(&columns, inner.h, &grid, &mut cur) else {
                 break;
             };
@@ -1184,9 +1204,19 @@ impl<const N: usize> Tree<N> {
             let (size, style) = (n.size, n.style);
             let cell = columns.cell(slot.id);
             let cross_width = cell.size.h;
-            let [ml, mt, mr, _] = style.margins();
+            let [ml, mt, mr, mb] = style.margins();
             let (height, y) = if st.justify_of() == tsubo::Justify::Start && !cur.flexible() {
-                (cell.size.w, i64::from(slot.x.saturating_add(mt)))
+                (
+                    if cur.fractional()
+                        && style.height.is_percent()
+                        && slot.x.saturating_add(slot.w) < u32::MAX
+                    {
+                        slot.w.saturating_sub(mt).saturating_sub(mb)
+                    } else {
+                        cell.size.w
+                    },
+                    i64::from(slot.x.saturating_add(mt)),
+                )
             } else {
                 let line = Line {
                     axis: Axis::Column,
