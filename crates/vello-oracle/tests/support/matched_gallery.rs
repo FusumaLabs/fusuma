@@ -10,6 +10,8 @@
 use super::{Gpu, Metrics, Showcase, wgpu};
 use std::time::Instant;
 
+#[path = "matched_host.rs"]
+mod matched_host;
 #[path = "matched_stats.rs"]
 mod matched_stats;
 #[path = "matched_timestamp.rs"]
@@ -387,6 +389,174 @@ fn run_gallery(samples: Option<usize>, selected: Option<&str>) {
     }
     assert!(cases > 0, "no gallery case selected");
     eprintln!("PERF02_RESULT=PASS cases={cases}");
+}
+
+use matched_host::{host_intervals, host_report_stats, host_sample_count_valid};
+
+/// Separate matched external-copy diagnostic. These intervals are host calls,
+/// not GPU execution time: renderer-internal submissions remain opaque. Copy
+/// recording includes encoder creation, copy encoding, and `finish`.
+#[test]
+#[ignore = "manual matched Charts host boundaries; requires exclusive GPU"]
+fn charts_external_copy_host_intervals() {
+    let samples = std::env::var("PERF02_HOST_FRAMES")
+        .expect("set PERF02_HOST_FRAMES to at least 1000")
+        .parse::<usize>()
+        .expect("PERF02_HOST_FRAMES must be a positive integer");
+    let smoke = std::env::var_os("PERF02_HOST_SMOKE").is_some_and(|v| v == "1");
+    assert!(
+        host_sample_count_valid(samples, smoke),
+        "at least 1000 frames, divisible by four; explicit smoke requires exactly four"
+    );
+    let selected =
+        std::env::var("PERF02_CASE").expect("set PERF02_CASE to 0/false/Charts or 1/false/Charts");
+    let design = match selected.as_str() {
+        "0/false/Charts" => 0,
+        "1/false/Charts" => 1,
+        _ => panic!("host diagnostic requires one of the two light Charts cases"),
+    };
+    let mut g = Gpu::new(WIDTH, HEIGHT).expect("GPU adapter and device required");
+    let device = g.device().clone();
+    let queue = g.queue().clone();
+    g.set_fonts(fusuma_fonts::FontSet::default());
+    let mut v = vello_oracle::gpu::from_device(device.clone(), queue.clone(), WIDTH, HEIGHT)
+        .expect("Vello oracle on the same device and queue");
+    v.set_fonts(fusuma_fonts::FontSet::default());
+    let (mut a, mut b) = (
+        showcase(design, false, "Charts"),
+        showcase(design, false, "Charts"),
+    );
+    assert!(a.has_page("Charts") && b.has_page("Charts"));
+    let sumie_shown = shown(&device, g.texture().format());
+    let vello_shown = shown(&device, v.with_scene(|scene| scene.texture().format()));
+    a.frame(&mut g).expect("Sumie gate frame");
+    g.flush();
+    b.frame(&mut v).expect("Vello gate frame");
+    v.with_scene(|scene| scene.submit_checked().expect("Vello gate submit"));
+    let gt = g.texture().clone();
+    let vt = v.with_scene(|scene| scene.texture().clone());
+    copy(&device, &queue, &gt, &sumie_shown);
+    copy(&device, &queue, &vt, &vello_shown);
+    gate(
+        &pixels(&device, &queue, [&gt, &sumie_shown, &vt, &vello_shown]),
+        &selected,
+    );
+    g.status().expect("GPU failed during gate");
+    eprintln!(
+        "PERF02_HOST_INFO case={selected} adapter={:?} n={samples} smoke={smoke} warm={WARM} mode=external_copy order=abba boundaries=host_only internal_submissions=opaque pixel_gate=before_and_after not_physical_presentation",
+        device.adapter_info()
+    );
+    let mut observations: [Vec<[u64; 5]>; 2] = std::array::from_fn(|_| Vec::new());
+    let cycles = WARM.checked_add(samples).expect("frame count overflow");
+    for cycle in 0..cycles {
+        for engine in engine_order(cycle) {
+            if engine == 0 {
+                a.invalidate();
+            } else {
+                b.invalidate();
+            }
+            let start = Instant::now();
+            let elapsed = || {
+                Instant::now()
+                    .checked_duration_since(start)
+                    .expect("host monotonic clock")
+            };
+            let (scene_done, flush_done, texture) = if engine == 0 {
+                a.frame(&mut g).expect("Sumie frame");
+                let scene_done = elapsed();
+                g.flush();
+                let flush_done = elapsed();
+                (scene_done, flush_done, g.texture().clone())
+            } else {
+                b.frame(&mut v).expect("Vello frame");
+                let scene_done = elapsed();
+                let (flush_done, texture) = v.with_scene(|scene| {
+                    scene.submit_checked().expect("Vello final flush");
+                    (elapsed(), scene.texture().clone())
+                });
+                (scene_done, flush_done, texture)
+            };
+            let target = if engine == 0 {
+                &sumie_shown
+            } else {
+                &vello_shown
+            };
+            assert_eq!(texture.format(), target.format());
+            assert_eq!(texture.size(), target.size());
+            let mut encoder = device.create_command_encoder(&wgpu::CommandEncoderDescriptor {
+                label: Some("matched Charts host diagnostic copy"),
+            });
+            encoder.copy_texture_to_texture(
+                texture.as_image_copy(),
+                target.as_image_copy(),
+                texture.size(),
+            );
+            let command = encoder.finish();
+            let copy_done = elapsed();
+            queue.submit([command]);
+            let submit_done = elapsed();
+            device
+                .poll(wgpu::PollType::wait_indefinitely())
+                .expect("GPU completion");
+            let wait_done = elapsed();
+            let intervals = host_intervals([
+                std::time::Duration::ZERO,
+                scene_done,
+                flush_done,
+                copy_done,
+                submit_done,
+                wait_done,
+            ])
+            .expect("ordered host intervals must fit u64 nanoseconds");
+            if cycle >= WARM {
+                observations[engine].push(intervals);
+            }
+        }
+    }
+    g.status().expect("GPU failed while timing");
+    let gt = g.texture().clone();
+    let vt = v.with_scene(|scene| scene.texture().clone());
+    copy(&device, &queue, &gt, &sumie_shown);
+    copy(&device, &queue, &vt, &vello_shown);
+    gate(
+        &pixels(&device, &queue, [&gt, &sumie_shown, &vt, &vello_shown]),
+        &selected,
+    );
+    for (engine, frames) in observations.iter().enumerate() {
+        assert_eq!(frames.len(), samples);
+        for (i, frame) in frames.iter().enumerate() {
+            let cycle = i + WARM;
+            let position = usize::from(engine_order(cycle)[0] != engine);
+            println!(
+                "PERF02_HOST_RAW case={selected} engine={} sample={i} cycle={cycle} engine_position={position} scene_ns={} final_flush_ns={} copy_record_ns={} copy_submit_ns={} blocking_completion_ns={}",
+                ["sumie", "vello"][engine],
+                frame[0],
+                frame[1],
+                frame[2],
+                frame[3],
+                frame[4]
+            );
+        }
+        if host_report_stats(smoke) {
+            for (boundary, index) in [
+                ("scene", 0),
+                ("final_flush", 1),
+                ("copy_record", 2),
+                ("copy_submit", 3),
+                ("blocking_completion", 4),
+            ] {
+                let data: Vec<_> = frames.iter().map(|sample| sample[index]).collect();
+                let [p50, p95, p99] =
+                    matched_stats::percentiles(&data).expect("sufficient samples");
+                println!(
+                    "PERF02_HOST_STATS case={selected} engine={} boundary={boundary} n={} p50_ns={p50} p95_ns={p95} p99_ns={p99}",
+                    ["sumie", "vello"][engine],
+                    data.len()
+                );
+            }
+        }
+    }
+    eprintln!("PERF02_HOST_RESULT=PASS case={selected} smoke={smoke} pixel_gate=before_and_after");
 }
 
 // These are a separate experiment, not the measurement in `run_gallery`.
