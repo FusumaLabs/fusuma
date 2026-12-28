@@ -83,7 +83,7 @@ jobs:
           IOS_RUNTIME: ${{ inputs.ios_runtime }}
         run: >-
           nu -c '{sha: $env.MOBILE_SHA, scope: "named-xcuitest-simulator-not-device", device_type: $env.IOS_DEVICE_TYPE, runtime: $env.IOS_RUNTIME} | to json | save target/mobile-headless/ios/ci-provenance.json'
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         with:
           name: mobile-headless-ios-${{ github.sha }}
           path: |
@@ -122,7 +122,7 @@ jobs:
           MOBILE_SHA: ${{ github.sha }}
         run: >-
           nu -c '{sha: $env.MOBILE_SHA, scope: "headless-sway-window-geometry-only", binary_sha256: (open --raw target/release/fusuma-showcase-mobile | hash sha256)} | to json | save target/mobile-headless/linux/ci-provenance.json'
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         with:
           name: mobile-headless-linux-${{ github.sha }}
           path: |

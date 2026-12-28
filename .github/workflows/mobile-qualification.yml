@@ -67,13 +67,13 @@ jobs:
           version: '0.116.1'
       - run: nu scripts/ci/apt.nu
       - run: nu scripts/ci/mobile_qualification.nu android
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         with:
           name: mobile-android-debug-apk
           path: target/android/fusuma.apk
           if-no-files-found: error
           retention-days: 7
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         with:
           name: mobile-android-experimental-editor-debug-apk
           path: target/android/fusuma-editor.apk
@@ -95,7 +95,7 @@ jobs:
         with:
           version: '0.116.1'
       - run: nu scripts/ci/mobile_qualification.nu ios
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         with:
           name: mobile-ios-compile-only
           path: |
@@ -120,7 +120,7 @@ jobs:
           version: '0.116.1'
       - run: nu scripts/ci/apt.nu
       - run: nu scripts/ci/mobile_qualification.nu linux-arm64
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         with:
           name: mobile-linux-arm64-binary
           path: target/release/fusuma-showcase-mobile
