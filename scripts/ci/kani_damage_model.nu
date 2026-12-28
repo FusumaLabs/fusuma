@@ -9,17 +9,25 @@ export def models [] {
 
 export def controls [] {
     [
-        {name: damage_bounded_real_waste_reachable, marker: 'reachable bounded real waste'}
-        {name: damage_pilot_target_zero_reachable, marker: 'reachable target zero'}
-        {name: damage_pilot_target_one_reachable, marker: 'reachable target one'}
-        {name: damage_pilot_target_two_reachable, marker: 'reachable target two'}
-        {name: damage_pilot_stub_zero_reachable, marker: 'stub zero reachable'}
-        {name: damage_pilot_stub_large_reachable, marker: 'stub large reachable'}
+        {name: reach_real_waste, marker: 'reachable bounded real waste'}
+        {name: reach_target_zero, marker: 'reachable target zero'}
+        {name: reach_target_one, marker: 'reachable target one'}
+        {name: reach_target_two, marker: 'reachable target two'}
+        {name: reach_stub_zero, marker: 'stub zero reachable'}
+        {name: reach_stub_large, marker: 'stub large reachable'}
     ]
 }
 
 export def model-flags [name: string] {
-    if ($name | str starts-with 'damage_pilot_') or $name == 'damage_three_nondeterministic_waste' { ['-Z' 'stubbing'] } else { [] }
+    if ($name | str starts-with 'damage_pilot_') or ($name | str starts-with 'reach_target_') or ($name | str starts-with 'reach_stub_') or $name == 'damage_three_nondeterministic_waste' { ['-Z' 'stubbing'] } else { [] }
+}
+
+# Kani --harness is substring-matched, not an exact-name selector. Reject
+# both collisions and a selected control when the requested proof differs.
+export def require-selection [r: record, name: string] {
+    let actual = ($r.stdout | ansi strip | lines | where { |line| $line | str starts-with 'Checking harness ' })
+    let expected = $'Checking harness pieces::kani_damage::($name)...'
+    if $actual != [$expected] { error make {msg: 'KANI FAILURE: expected exactly the named harness'} }
 }
 
 # A compiler error, timeout, or any unexpected failing property is not a
@@ -67,6 +75,7 @@ def main [expected: string, output: path] {
         $result.stdout | ansi strip | save ($out | path join $'($name).stdout.log')
         $result.stderr | ansi strip | save ($out | path join $'($name).stderr.log')
         let success = (try {
+            require-selection $result $name
             require-verdict $result
             if not ($flags | is-empty) { require-stub $result }
             true
@@ -86,6 +95,7 @@ def main [expected: string, output: path] {
         $result.stdout | ansi strip | save ($out | path join $'($name).stdout.log')
         $result.stderr | ansi strip | save ($out | path join $'($name).stderr.log')
         let success = (try {
+            require-selection $result $name
             require-control $result $control.marker
             if not ($flags | is-empty) { require-stub $result }
             true

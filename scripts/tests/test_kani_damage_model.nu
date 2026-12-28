@@ -1,7 +1,7 @@
 #!/usr/bin/env nu
 use std/assert
 use runner.nu *
-use ../ci/kani_damage_model.nu [controls model-flags models require-control require-stub]
+use ../ci/kani_damage_model.nu [controls model-flags models require-control require-selection require-stub]
 use ../ci/kani_tsubo.nu [harnesses]
 
 const ROOT = (path self | path dirname | path join '..' '..')
@@ -13,7 +13,13 @@ def 'test model: exact baseline body and registered additive harnesses' [] {
     assert equal $pilot $baseline
     assert ($source | str contains '#[kani::stub(super::waste, pilot_waste)]')
     let stub = ($source | split row 'fn pilot_waste(a: &Rect, b: &Rect) -> u128 {' | get 1 | split row "\n}\n" | first)
+    let check_rect = ($source | split row 'fn pilot_check_rect(r: &Rect) {' | get 1 | split row "\n}\n" | first)
     assert (not ($stub | str contains 'kani::assume'))
+    assert (not ($check_rect | str contains 'kani::assume'))
+    assert ($stub | str contains "    pilot_check_rect(a);\n    pilot_check_rect(b);")
+    assert ($check_rect | str contains 'assert!((0..=15).contains(&r.x) && (0..=15).contains(&r.y));')
+    assert ($check_rect | str contains 'assert!((1..=19).contains(&r.w) && (1..=19).contains(&r.h));')
+    assert ($check_rect | str contains 'assert!(r.right() <= 19 && r.bottom() <= 19);')
     assert ($stub | str contains 'if kani::any()')
     assert ($stub | str contains '1_u128 << 32')
     assert ($source | str contains '#[kani::unwind(6)]')
@@ -35,12 +41,12 @@ def 'test model: exact baseline body and registered additive harnesses' [] {
         let name = $'damage_pilot_target_($pair.0)'
         let call = ('() {' + (char newline) + '    pilot_target::<' + ($pair.1 | into string) + '>();')
         assert ($source | str contains ('fn ' + $name + $call))
-        assert ($source | str contains ('fn ' + $name + '_reachable' + $call))
+        assert ($source | str contains ('fn reach_target_' + $pair.0 + $call))
     }
     assert equal (models) [damage_bounded_real_waste damage_pilot_target_zero damage_pilot_target_one damage_pilot_target_two]
-    assert equal (controls | get name) [damage_bounded_real_waste_reachable damage_pilot_target_zero_reachable damage_pilot_target_one_reachable damage_pilot_target_two_reachable damage_pilot_stub_zero_reachable damage_pilot_stub_large_reachable]
+    assert equal (controls | get name) [reach_real_waste reach_target_zero reach_target_one reach_target_two reach_stub_zero reach_stub_large]
     assert ($source | str contains ('fn damage_bounded_real_waste() {' + (char newline) + '    check_bounded_real_waste();'))
-    assert ($source | str contains ('fn damage_bounded_real_waste_reachable() {' + (char newline) + '    check_bounded_real_waste();'))
+    assert ($source | str contains ('fn reach_real_waste() {' + (char newline) + '    check_bounded_real_waste();'))
     let original = (harnesses | get name)
     assert ('damage_three_rectangles_coverage_and_bounds' in $original)
     for name in ((models) | append ((controls) | get name)) { assert ($name not-in $original) }
@@ -79,6 +85,7 @@ def 'test model: exact dispatch and required individual verdicts'  [] {
     assert equal ($workflow.jobs.damage-model | get if) "github.event_name == 'workflow_dispatch' && inputs.damage_pilot == true"
     assert ($driver | str contains 'for name in (models)')
     assert ($driver | str contains 'require-verdict $result')
+    assert ($driver | str contains 'require-selection $result $name')
     assert ($driver | str contains 'require-stub $result')
     assert ($driver | str contains '^timeout 600s cargo kani -p fusuma-ui --harness $name --no-default-features ...$flags')
     assert equal (model-flags damage_three_nondeterministic_waste) ['-Z' 'stubbing']
@@ -86,9 +93,29 @@ def 'test model: exact dispatch and required individual verdicts'  [] {
         assert equal (model-flags $name) ['-Z' 'stubbing']
     }
     assert equal (model-flags damage_bounded_real_waste) []
-    assert equal (model-flags damage_bounded_real_waste_reachable) []
+    assert equal (model-flags reach_real_waste) []
     assert equal (model-flags damage_three_rectangles_coverage_and_bounds) []
     assert ($driver | str contains '$failed | append $name')
+}
+
+def 'test model: Kani substring selection identifies exactly one registered proof' [] {
+    let files = (glob ($ROOT | path join crates fusuma-ui src '**' '*.rs'))
+    let proofs = ($files | each { |path|
+        open --raw $path | split row '#[kani::proof]' | skip 1 | each { |chunk|
+            $chunk | parse -r '(?m)^fn (?<name>[A-Za-z0-9_]+)\(' | first | get name
+        }
+    } | flatten)
+    for name in ((models) | append ((controls) | get name)) {
+        let selected = ($proofs | where { |proof| $proof | str contains $name })
+        assert equal $selected [$name]
+    }
+    let good = {stdout: "Checking harness pieces::kani_damage::damage_bounded_real_waste...\nVERIFICATION:- SUCCESSFUL\n"}
+    require-selection $good damage_bounded_real_waste
+    let both = {stdout: "Checking harness pieces::kani_damage::reach_real_waste...\nChecking harness pieces::kani_damage::damage_bounded_real_waste...\nVERIFICATION:- SUCCESSFUL\n"}
+    assert error {|| require-selection $both damage_bounded_real_waste }
+    let wrong = {stdout: "Checking harness pieces::kani_damage::reach_target_zero...\n"}
+    assert error {|| require-selection $wrong damage_pilot_target_zero }
+    assert error {|| require-selection {stdout: ''} damage_pilot_target_zero }
 }
 
 def 'test model: expected failures reject timeouts, build errors and unrelated failures' [] {

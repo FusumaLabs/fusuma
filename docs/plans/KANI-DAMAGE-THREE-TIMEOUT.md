@@ -52,6 +52,16 @@ counterexample. The four short-output/scratch/extent partitions and two other
 batch proofs passed in the ordinary job. The original, unchanged damage
 harness remains a required ordinary gate.
 
+An attempted postcondition-slice run on `bfc150fd` did **not** establish
+whether any target proof can complete. Kani `--harness` uses substring
+selection: each target model name also selected its `_reachable` control, and
+the latter was the only harness reached before each 600-second timeout. The
+real-waste model did report success, but its command selected the failing
+expected-failure control as well and therefore correctly exited 1. Its exit
+status must not be reclassified as a successful standalone proof. The two
+stub-outcome controls did return their expected failures. The receipts are
+`/tmp/sumie/kani-bfc-model/`; none of the timeouts is a counterexample.
+
 The next additive experiment retains the original nondeterministic harness for
 comparison but slices its final loop by rect index:
 
@@ -67,9 +77,16 @@ comparison but slices its final loop by rect index:
    each intercepted call and nondeterministically returns 0 or 2^32. With the
    real area bound these respectively represent either outcome of the merge
    comparison. Touch short-circuit and production geometry operations remain.
-   Every proof retains unwind checks at 6.
+   Each stub call checks the same two argument invariants without a loop, so
+   the verifier need not repeatedly unwind the two-element check loop; this
+   is an unmeasured solver-cost change, not a result. Every proof retains
+   unwind checks at 6.
 
-The opt-in driver requires each verifier success and an explicit stub-match
+The renamed expected-failure harnesses do not contain any model harness name.
+The script tests compare every registered proof name against each requested
+substring, and the opt-in driver requires exactly one `Checking harness`
+line naming the requested proof before accepting either success or an expected
+failure. The driver also requires each verifier success and an explicit stub-match
 message. Six separately run expected-failure controls check the shared real
 bound helper, each target helper, and both stub outcomes. They must fail at the
 single named assertion; compilation errors, timeouts, an unrelated property,

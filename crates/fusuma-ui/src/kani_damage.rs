@@ -70,12 +70,17 @@ fn damage_fifth_disjoint_rect_preserves_coverage() {
 // Kani-only overapproximation: every call may make either merge decision.
 // These assertions are proof obligations, not assumptions. They establish the
 // preconditions of the separate real-waste bound for every intercepted call.
+fn pilot_check_rect(r: &Rect) {
+    assert!((0..=15).contains(&r.x) && (0..=15).contains(&r.y));
+    assert!((1..=19).contains(&r.w) && (1..=19).contains(&r.h));
+    assert!(r.right() <= 19 && r.bottom() <= 19);
+}
+
 fn pilot_waste(a: &Rect, b: &Rect) -> u128 {
-    for r in [a, b] {
-        assert!((0..=15).contains(&r.x) && (0..=15).contains(&r.y));
-        assert!((1..=19).contains(&r.w) && (1..=19).contains(&r.h));
-        assert!(r.right() <= 19 && r.bottom() <= 19);
-    }
+    // Avoid re-unwinding a two-iteration loop at every stub call; check the
+    // same independent preconditions on both arguments without assumptions.
+    pilot_check_rect(a);
+    pilot_check_rect(b);
     if kani::any() { 0 } else { 1_u128 << 32 }
 }
 
@@ -174,7 +179,7 @@ fn damage_pilot_target_two() {
 #[kani::proof]
 #[kani::unwind(6)]
 #[kani::stub(super::waste, pilot_waste)]
-fn damage_pilot_target_zero_reachable() {
+fn reach_target_zero() {
     pilot_target::<0>();
     assert!(false, "reachable target zero");
 }
@@ -182,7 +187,7 @@ fn damage_pilot_target_zero_reachable() {
 #[kani::proof]
 #[kani::unwind(6)]
 #[kani::stub(super::waste, pilot_waste)]
-fn damage_pilot_target_one_reachable() {
+fn reach_target_one() {
     pilot_target::<1>();
     assert!(false, "reachable target one");
 }
@@ -190,7 +195,7 @@ fn damage_pilot_target_one_reachable() {
 #[kani::proof]
 #[kani::unwind(6)]
 #[kani::stub(super::waste, pilot_waste)]
-fn damage_pilot_target_two_reachable() {
+fn reach_target_two() {
     pilot_target::<2>();
     assert!(false, "reachable target two");
 }
@@ -200,7 +205,7 @@ fn damage_pilot_target_two_reachable() {
 #[kani::proof]
 #[kani::unwind(6)]
 #[kani::stub(super::waste, pilot_waste)]
-fn damage_pilot_stub_zero_reachable() {
+fn reach_stub_zero() {
     let a = Rect::new(0, 0, 1, 1);
     let b = Rect::new(0, 0, 1, 1);
     assert!(super::waste(&a, &b) != 0, "stub zero reachable");
@@ -209,7 +214,7 @@ fn damage_pilot_stub_zero_reachable() {
 #[kani::proof]
 #[kani::unwind(6)]
 #[kani::stub(super::waste, pilot_waste)]
-fn damage_pilot_stub_large_reachable() {
+fn reach_stub_large() {
     let a = Rect::new(0, 0, 1, 1);
     let b = Rect::new(0, 0, 1, 1);
     assert!(super::waste(&a, &b) != 1_u128 << 32, "stub large reachable");
@@ -254,7 +259,7 @@ fn damage_bounded_real_waste() {
 
 #[kani::proof]
 #[kani::unwind(6)]
-fn damage_bounded_real_waste_reachable() {
+fn reach_real_waste() {
     check_bounded_real_waste();
     assert!(false, "reachable bounded real waste");
 }
