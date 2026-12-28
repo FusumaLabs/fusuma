@@ -156,8 +156,9 @@ def 'test orchestration: paths are distinct before writes and verifier record re
             assemble-and-rehearse $f.receipt $f.repo $f.revision $f.manifest $f.registry $f.rows $f.third $sentinel $assembly $rehearsal /usr/bin/false /usr/bin/false | ignore
             null
         } catch {|err| $err.msg })
-        assert ($failure != null)
-        assert ($failure | str contains 'cargo is not version 1.90.0')
+        # Report the actual caught error on CI: an earlier filesystem, input,
+        # or tool-type rejection is not equivalent to reaching the Cargo gate.
+        assert equal $failure 'cargo is not version 1.90.0'
         assert ($assembly | path exists -n)
         assert (not ($rehearsal | path exists -n))
         assert (not ($sentinel | path exists -n))
