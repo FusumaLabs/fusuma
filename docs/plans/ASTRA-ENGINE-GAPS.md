@@ -144,10 +144,21 @@ wrapped column inside a fixed 200 px ancestor, an intrinsic-height control, and
 an intrinsic column with only a 100 px maximum. Each has two 50%-height
 children. Dispatch `chromium-grid.yml` with `expected_sha` set to the candidate
 SHA and `ancestor_column=true`; inspect the `chromium-ancestor-column-*`
-artifact. The driver validates capture framing but intentionally asserts no
-rectangle values and does not replay either Fusuma walk. No Chrome result or
-parent-derived definiteness fix is claimed until the captured rectangles are
-compared against equivalent generic and toolkit trees.
+artifact. The capture driver validates framing but does not itself replay
+Fusuma. Hosted Chrome 158 run `52350366102` at `2057ad20` gave 100×100 flow
+boxes with children `(0,0,20,50)` and `(0,50,20,50)` in both fixed and
+ancestor-percentage cases. Intrinsic and max-only flows were 100×0, with both
+children `(0,0,20,0)`.
+
+Four `browser_column_*` tests compare those exact rectangles with both toolkit
+and generic walks. On baseline `84ae8597` both `box-model` and
+`box-model,alloc` ran all four tests: fixed and max-only passed; ancestor-derived
+percentage and intrinsic failed identically in both walks. The percentage case
+resolved the flow to 100 px but gave children `(0,0,20,0)` and `(20,0,20,0)`.
+The intrinsic case gave the correct zero heights but placed the second child at
+`x=20`, rather than Chrome's `x=0`. These are intentionally failing tests on
+the baseline, not a parent-derived definiteness or placement fix; do not merge
+the test commit as a passing gate until the actual discrepancies are fixed.
 
 ### API milestones and acceptance fixtures
 

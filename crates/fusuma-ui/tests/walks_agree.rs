@@ -1340,6 +1340,68 @@ fn regression_integer_percentage_overflow_in_both_walks() {
     }
 }
 
+/// Exact rectangles captured from HeadlessChrome 158 by run 52350366102.
+/// The outer element is a separate ancestor: the percentage case must not
+/// be reduced to the already-covered fixed-height flow case.
+fn ancestor_column_case(
+    outer_height: Length,
+    flow_height: Length,
+    max_height: Option<u16>,
+    height: u32,
+) {
+    let mut root = plain(What::Column, None);
+    (root.width, root.height) = (Length::Fixed(400), Length::Fixed(300));
+    let mut outer = plain(What::Column, Some(0));
+    (outer.width, outer.height) = (Length::Fixed(100), outer_height);
+    let mut flow = plain(What::ColumnFlow, Some(1));
+    (flow.width, flow.height) = (Length::Fixed(100), flow_height);
+    flow.max = max_height.map(|h| (u16::MAX, h));
+    let mut child = plain(What::Leaf, Some(2));
+    (child.width, child.height) = (Length::Fixed(20), Length::Percent(50));
+    let all = [root, outer, flow, child, child];
+    let expected = [
+        Rect::new(0, 0, 100, height),
+        Rect::new(0, 0, 20, height / 2),
+        Rect::new(0, (height / 2) as i32, 20, height / 2),
+    ];
+    let relative = |boxes: Vec<Rect>| {
+        let parent = boxes[2];
+        let rel =
+            |actual: Rect| Rect::new(actual.x - parent.x, actual.y - parent.y, actual.w, actual.h);
+        [
+            Rect::new(0, 0, parent.w, parent.h),
+            rel(boxes[3]),
+            rel(boxes[4]),
+        ]
+    };
+    assert_eq!(
+        [relative(ours(&all)), relative(theirs(&all))],
+        [expected, expected],
+        "toolkit and generic versus Chrome: {}",
+        show(&all)
+    );
+}
+
+#[test]
+fn browser_column_fixed_height() {
+    ancestor_column_case(Length::Fixed(200), Length::Fixed(100), None, 100);
+}
+
+#[test]
+fn browser_column_ancestor_derived_percent_height() {
+    ancestor_column_case(Length::Fixed(200), Length::Percent(50), None, 100);
+}
+
+#[test]
+fn browser_column_intrinsic_height_is_indefinite() {
+    ancestor_column_case(Length::Content, Length::Content, None, 0);
+}
+
+#[test]
+fn browser_column_finite_max_is_not_definite() {
+    ancestor_column_case(Length::Content, Length::Content, Some(100), 0);
+}
+
 #[test]
 fn regression_column_cross_percent_padding_bounds_and_indefinite_width() {
     let mut top = plain(What::Column, None);
