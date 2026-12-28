@@ -263,8 +263,8 @@ impl Dirty {
     /// It wraps at a width that the styles above it give whatever is in them ([`width_given`]), or such a one is or was
     /// under it. A layout leaves this one set, and a node that is moved to another parent may keep it.
     pub const FLOWS: Self = Self(32);
-    /// A percentage-height column flow is or was under this node. Retained
-    /// conservatively to skip unrelated definiteness invalidation walks.
+    /// A percentage-height column flow is under this node. Retained as a
+    /// subtree summary to skip unrelated definiteness invalidation walks.
     const PERCENT_COLUMN: Self = Self(64);
     /// Everything: what a tree that keeps no marks says of every node.
     pub const ALL: Self = Self(15);
@@ -1017,8 +1017,9 @@ fn root_rect<T: Nodes>(tree: &T, root: T::Id, bounds: Rect) -> Rect {
 /// Measures the tree under `root` and places it: `root` gets `bounds` where it fills or asks for a percent, its own size
 /// otherwise, at the corner of `bounds`. Only what changed is looked at, in a tree that says what did ([`mark`]).
 /// A percent- or fill-height subtree root uses these bounds as its independent
-/// basis. On a retained tree, this leaves a placement path to its parent dirty
-/// so a later whole-tree layout can restore the parent-derived basis.
+/// basis. If the root's rectangle changes, or its independent height basis may
+/// differ, a retained tree keeps the placement path to its parent dirty so a
+/// later whole-tree layout restores the parent-derived geometry.
 pub fn layout<T: Nodes>(tree: &mut T, root: T::Id, bounds: Rect) {
     layout_with_resolved(tree, root, bounds, None);
 }
@@ -1485,7 +1486,9 @@ fn layout_with_resolved_inner<T: Nodes>(
     // A subtree root resolves percentages and fill against these bounds,
     // independently of its real parent. Revisit that context even when its
     // rectangle happens to match the preceding whole-tree placement.
-    let subtree_context = tree.parent(root).is_some()
+    let has_parent = tree.parent(root).is_some();
+    let original_rect = tree.rect(root);
+    let subtree_context = has_parent
         && (tree.style(root).height.is_percent()
             || matches!(tree.style(root).height, Length::Fill(_)));
     if subtree_context {
@@ -1505,7 +1508,7 @@ fn layout_with_resolved_inner<T: Nodes>(
     // With no wrapping row waiting for its width, this is the last walk: it clears the marks as it goes.
     place_walk_resolved(tree, root, !met.soft, resolved, templates, output, index);
     if !met.soft {
-        if subtree_context {
+        if subtree_context || (has_parent && tree.rect(root) != original_rect) {
             mark_subtree_context(tree, root);
         }
         return;
@@ -1521,7 +1524,7 @@ fn layout_with_resolved_inner<T: Nodes>(
         place_walk_resolved(tree, root, false, resolved, templates, output, index);
     }
     clear(tree, root);
-    if subtree_context {
+    if subtree_context || (has_parent && tree.rect(root) != original_rect) {
         mark_subtree_context(tree, root);
     }
 }
@@ -1768,10 +1771,26 @@ fn measure_walk<T: Nodes>(
                 }
             }
         }
+        // Refresh summaries bottom-up along the changed path. In particular,
+        // a removed or restyled last flow must stop marking its ancestors.
+        let mut current = tree.dirty(id);
+        if current.any(Dirty::PERCENT_COLUMN) && (d.any(Dirty::MEASURE) || under.is_some()) {
+            let style = tree.style(id);
+            let mut found = style.wraps_column() && style.height.is_percent();
+            let mut child = tree.first_child(id);
+            while !found {
+                let Some(c) = child else { break };
+                found = tree.dirty(c).any(Dirty::PERCENT_COLUMN);
+                child = tree.next_sibling(c);
+            }
+            if !found {
+                current = current.without(Dirty::PERCENT_COLUMN);
+                tree.set_dirty(id, current);
+            }
+        }
         // A reparented clean subtree carries its summary bit. Propagate it
         // to the new ancestors without remeasuring its unchanged contents.
-        if under.is_some()
-            && d.any(Dirty::PERCENT_COLUMN)
+        if current.any(Dirty::PERCENT_COLUMN)
             && id != top
             && let Some(p) = tree.parent(id)
         {
@@ -3911,6 +3930,47 @@ mod extended_tree_tests {
     }
 
     #[test]
+    fn review_fixed_subtree_context_move_restores_parent_geometry() {
+        let mut tree = Nested::new();
+        tree.styles[0] = Style {
+            width: Length::Fixed(100),
+            height: Length::Fixed(200),
+            ..Style::DEFAULT
+        };
+        tree.styles[1] = Style {
+            wrap: true,
+            column_wrap: true,
+            width: Length::Fixed(100),
+            height: Length::Fixed(100),
+            ..Style::DEFAULT
+        };
+        for style in &mut tree.styles[2..14] {
+            *style = Style {
+                width: Length::Fixed(20),
+                height: Length::Percent(50),
+                ..Style::DEFAULT
+            };
+        }
+        let bounds = Rect::new(0, 0, 100, 200);
+        super::layout(&mut tree, 0, bounds);
+        assert_eq!(tree.rects[1].x, 0);
+        super::layout(&mut tree, 1, Rect::new(0, 0, 100, 300));
+        assert!(tree.dirty.iter().all(|d| d.idle()));
+        for (x, y) in [(30, 0), (0, 35), (-20, 15)] {
+            let subtree_bounds = Rect::new(x, y, 100, 300);
+            super::layout(&mut tree, 1, subtree_bounds);
+            assert_eq!((tree.rects[1].x, tree.rects[1].y), (x, y));
+            // Repeating the same subtree call must not lose the dirty path.
+            super::layout(&mut tree, 1, subtree_bounds);
+            let mut fresh = tree.clone();
+            fresh.dirty = [Dirty::ALL; 14];
+            super::layout(&mut tree, 0, bounds);
+            super::layout(&mut fresh, 0, bounds);
+            assert_eq!(tree.rects, fresh.rects);
+        }
+    }
+
+    #[test]
     fn review_ancestor_definiteness_change_invalidates_clean_flow() {
         let mut tree = Nested::new();
         tree.styles[0] = Style {
@@ -4792,3 +4852,11 @@ mod extended_tree_tests {
 }
 
 include!("review_ancestor_counts.rs");
+
+include!("../../../../review-default-nodes.rs");
+
+include!("../../../../review-reparent-deep.rs");
+
+include!("../../../../review-stale-summary.rs");
+
+include!("../../../../review-swap-children.rs");

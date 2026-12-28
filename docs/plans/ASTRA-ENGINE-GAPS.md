@@ -199,12 +199,16 @@ match fresh layouts. A percentage- or fill-height subtree layout leaves its
 placement path dirty for a subsequent whole-tree walk to restore its original
 basis. Review subsequently found the subtree's own rectangle could remain at
 its temporary size; the latest candidate also marks its immediate parent for
-placement. An existing dirty-byte bit conservatively summarizes percentage-height
-column flows to avoid a whole clean percentage chain being revisited: an
-instrumented 128-node chain with no flows used 10 style reads, versus 640 before
-the summary (operation counts, not a timing result). Reparenting and unchanged
-bounds have dedicated tests. These are local results; exact-SHA hosted
-qualification remains open. Other sources of definiteness, including non-root
+placement. A later fixed-height subtree move exposed the same geometry issue;
+the follow-up also marks the path when any subtree root rectangle changes.
+An existing dirty-byte bit summarizes percentage-height column flows to avoid a
+whole clean percentage chain being revisited. The summary is refreshed along
+changed paths so removing the last flow does not leave it permanently marked.
+Instrumented 128-node chains with no flows, including after the last flow was
+removed, used 10 style reads versus 640 before the respective fixes (operation
+counts, not timing results). Reparenting, sibling flows, and unchanged bounds
+have dedicated tests. These are local results; exact-SHA hosted qualification
+remains open. Other sources of definiteness, including non-root
 flex allocation and stretch, are not inferred.
 
 ### API milestones and acceptance fixtures

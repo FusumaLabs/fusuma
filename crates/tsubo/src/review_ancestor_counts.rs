@@ -80,6 +80,119 @@ mod review_percent_chain_counts {
     }
 
     #[test]
+    fn review_removed_last_flow_avoids_stale_summary_walk() {
+        const N: usize = 128;
+        let mut tree = Chain {
+            styles: [Style::DEFAULT; N],
+            sizes: [Size::new(0, 0); N],
+            rects: [Rect::new(0, 0, 0, 0); N],
+            dirty: [Dirty::ALL; N],
+            style_calls: Cell::new(0),
+            rect_writes: 0,
+        };
+        for style in &mut tree.styles {
+            style.width = Length::Fixed(10);
+            style.height = Length::Percent(100);
+        }
+        tree.styles[0].height = Length::Fixed(100);
+        tree.styles[N - 2].wrap = true;
+        tree.styles[N - 2].column_wrap = true;
+        let bounds = Rect::new(0, 0, 10, 100);
+        super::layout(&mut tree, 0, bounds);
+        tree.styles[N - 2].wrap = false;
+        tree.styles[N - 2].column_wrap = false;
+        super::mark(&mut tree, N - 2);
+        super::layout(&mut tree, 0, bounds);
+        tree.style_calls.set(0);
+        tree.rect_writes = 0;
+        super::mark(&mut tree, 0);
+        super::layout(&mut tree, 0, bounds);
+        std::println!(
+            "after last flow removal: style_calls={}, rect_writes={}",
+            tree.style_calls.get(),
+            tree.rect_writes
+        );
+        assert_eq!(tree.rect_writes, 0);
+        assert!(
+            tree.style_calls.get() <= 16,
+            "removed flow left stale summary"
+        );
+    }
+
+    #[test]
+    fn review_removing_one_of_two_flows_preserves_other_summary() {
+        const N: usize = 8;
+        let mut tree = Chain {
+            styles: [Style::DEFAULT; N],
+            sizes: [Size::new(0, 0); N],
+            rects: [Rect::new(0, 0, 0, 0); N],
+            dirty: [Dirty::ALL; N],
+            style_calls: Cell::new(0),
+            rect_writes: 0,
+        };
+        for style in &mut tree.styles {
+            style.width = Length::Fixed(10);
+            style.height = Length::Percent(100);
+        }
+        tree.styles[0].height = Length::Fixed(100);
+        for id in [N - 4, N - 2] {
+            tree.styles[id].wrap = true;
+            tree.styles[id].column_wrap = true;
+        }
+        let bounds = Rect::new(0, 0, 10, 100);
+        super::layout(&mut tree, 0, bounds);
+        tree.styles[N - 4].wrap = false;
+        tree.styles[N - 4].column_wrap = false;
+        super::mark(&mut tree, N - 4);
+        super::layout(&mut tree, 0, bounds);
+        assert!(tree.dirty[0].any(Dirty::PERCENT_COLUMN));
+        tree.styles[0].height = Length::Content;
+        tree.styles[0].min.h = 100;
+        super::mark(&mut tree, 0);
+        super::layout(&mut tree, 0, bounds);
+        assert_eq!(tree.rects[N - 1].h, 0);
+        tree.styles[0].height = Length::Fixed(100);
+        super::mark(&mut tree, 0);
+        super::layout(&mut tree, 0, bounds);
+        assert_eq!(tree.rects[N - 1].h, 100);
+    }
+
+    #[test]
+    fn review_new_flow_laid_out_as_subtree_updates_ancestor_summary() {
+        const N: usize = 8;
+        let mut tree = Chain {
+            styles: [Style::DEFAULT; N],
+            sizes: [Size::new(0, 0); N],
+            rects: [Rect::new(0, 0, 0, 0); N],
+            dirty: [Dirty::ALL; N],
+            style_calls: Cell::new(0),
+            rect_writes: 0,
+        };
+        for style in &mut tree.styles {
+            style.width = Length::Fixed(10);
+            style.height = Length::Percent(100);
+        }
+        tree.styles[0].height = Length::Fixed(100);
+        let bounds = Rect::new(0, 0, 10, 100);
+        super::layout(&mut tree, 0, bounds);
+        tree.styles[N - 2].wrap = true;
+        tree.styles[N - 2].column_wrap = true;
+        super::mark(&mut tree, N - 2);
+        super::layout(&mut tree, N - 2, bounds);
+        super::layout(&mut tree, 0, bounds);
+        assert!(tree.dirty[0].any(Dirty::PERCENT_COLUMN));
+        tree.styles[0].height = Length::Content;
+        tree.styles[0].min.h = 100;
+        super::mark(&mut tree, 0);
+        super::layout(&mut tree, 0, bounds);
+        assert_eq!(tree.rects[N - 1].h, 0);
+        tree.styles[0].height = Length::Fixed(100);
+        super::mark(&mut tree, 0);
+        super::layout(&mut tree, 0, bounds);
+        assert_eq!(tree.rects[N - 1].h, 100);
+    }
+
+    #[test]
     fn review_unchanged_root_marked_over_percent_chain_without_flows() {
         const N: usize = 128;
         let mut tree = Chain {
@@ -160,6 +273,52 @@ mod review_reparent_percent_summary {
         fn set_dirty(&mut self, id: usize, d: Dirty) {
             self.dirty[id] = d;
         }
+    }
+
+    #[test]
+    fn review_removing_one_sibling_flow_preserves_other_summary() {
+        let mut tree = Tree {
+            styles: [Style::DEFAULT; 5],
+            parents: [None, Some(0), Some(0), Some(1), Some(2)],
+            first: [Some(1), Some(3), Some(4), None, None],
+            next: [None, Some(2), None, None, None],
+            sizes: [Size::new(0, 0); 5],
+            rects: [Rect::new(0, 0, 0, 0); 5],
+            dirty: [Dirty::ALL; 5],
+        };
+        tree.styles[0].width = Length::Fixed(100);
+        tree.styles[0].height = Length::Fixed(200);
+        for id in [1, 2] {
+            tree.styles[id] = Style {
+                wrap: true,
+                column_wrap: true,
+                width: Length::Fixed(100),
+                height: Length::Percent(50),
+                ..Style::DEFAULT
+            };
+        }
+        for id in [3, 4] {
+            tree.styles[id].width = Length::Fixed(20);
+            tree.styles[id].height = Length::Percent(50);
+        }
+        let bounds = Rect::new(0, 0, 100, 200);
+        super::layout(&mut tree, 0, bounds);
+        assert_eq!(tree.rects[4].h, 50);
+        tree.styles[1].wrap = false;
+        tree.styles[1].column_wrap = false;
+        super::mark(&mut tree, 1);
+        super::layout(&mut tree, 0, bounds);
+        assert!(!tree.dirty[1].any(Dirty::PERCENT_COLUMN));
+        assert!(tree.dirty[0].any(Dirty::PERCENT_COLUMN));
+        tree.styles[0].height = Length::Content;
+        tree.styles[0].min.h = 200;
+        super::mark(&mut tree, 0);
+        super::layout(&mut tree, 0, bounds);
+        assert_eq!(tree.rects[4].h, 0);
+        tree.styles[0].height = Length::Fixed(200);
+        super::mark(&mut tree, 0);
+        super::layout(&mut tree, 0, bounds);
+        assert_eq!(tree.rects[4].h, 50);
     }
 
     #[test]
