@@ -133,10 +133,9 @@ fn generic_and_toolkit_agree_for_both_wrap_axes() {
     }
 }
 
-/// CSS-07 remains open: both walks currently keep the intrinsic height (zero)
-/// of wrapped percentage-height children even when the parent height is fixed.
+/// Both walks resolve a definite wrapped column height, including retained resizes.
 #[test]
-fn column_wrap_percent_height_fixed_parent_legacy_parity_on_resize() {
+fn column_wrap_percent_height_fixed_parent_parity_on_resize() {
     let root_style = |h| {
         Style::new()
             .width(Length::Fixed(100))
@@ -174,15 +173,18 @@ fn column_wrap_percent_height_fixed_parent_legacy_parity_on_resize() {
         measured: [Size::new(0, 0); 3],
         rect: [Rect::new(0, 0, 0, 0); 3],
     };
-    let bounds = Rect::new(0, 0, 100, 200);
     for h in [100, 80, 120] {
+        let bounds = Rect::new(0, 0, 100, h);
         toolkit.set_style(root, root_style(h));
         toolkit.update(&MeasureOnly, &Theme::default(), bounds);
         generic.style[0].height = Length::Fixed(h);
         tsubo::tree::layout(&mut generic, 0, bounds);
         for (id, index) in [(a, 1), (b, 2)] {
             assert_eq!(toolkit.rect(id), Some(generic.rect[index]), "height={h}");
-            assert_eq!(generic.rect[index], Rect::new(0, 0, 20, 0));
+            assert_eq!(
+                generic.rect[index],
+                Rect::new(0, if index == 1 { 0 } else { (h / 2) as i32 }, 20, h / 2)
+            );
         }
         let mut fresh = Tree::<8>::new();
         let r = fresh.column_flow(None, root_style(h)).unwrap();

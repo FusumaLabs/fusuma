@@ -121,29 +121,23 @@ remain open, so CSS-06 is not complete. On the local host, the existing
 and `box-model,alloc` (32 passed and one ignored in each run). Hosted tree,
 browser and broader performance gates remain required.
 
-### Open CSS-07 boundary: percentage height in a fixed-height wrapped column
+### CSS-07 slice: percentage height in a fixed-height wrapped column
 
-A fixed 100 × 100 column flow with two 20 px wide, 50%-height empty
-children and zero shrink remains a known layout discrepancy. The production
-walks use their children's intrinsic main size for a percentage in a wrapping
-flow: both children are 0 px tall and overlap at the start. Taffy 0.15.1
-instead returns 20 × 50 at y=0 and y=50. The executable
-`column_wrap_percent_height_fixed_parent_taffy_gap` test records both sides;
-`column_wrap_percent_height_fixed_parent_legacy_parity_on_resize` compares the
-toolkit and generic walks, and retained and fresh toolkit results, at parent
-heights 100, 80 and 120. These tests document the current gap, **not CSS
-compliance**. The browser corpus already excludes percentage children in
-wrapping flows, and this exact case has not yet been checked in Chrome.
+A wrapped column with a definite fixed block size now resolves children's
+percentage heights against its **inner** height before measurement, line
+breaking, flex settlement and placement. A finite maximum on an intrinsic
+height is not definite: that path retains intrinsic child sizing. The shared
+`ColumnCells` adapter supplies the resolved height in both walks; the existing
+row-flow percentage compatibility rule is unchanged.
 
-The 0 px result is an intentional existing compatibility rule, not evidence
-that Taffy agrees: each walk overrides the resolved percentage main size with
-the measured cell size before flexing. A correction must distinguish a truly
-definite parent content height from a finite intrinsic max-height, resolve
-before line breaking as well as placement, preserve the indefinite fallback,
-follow incremental reflow, and cover padding, bounds, margins, shrink and flex
-basis in both walks. It must not remove the existing row-flow compatibility
-rule accidentally. Keep this item open until browser-backed and independently
-qualified; the paired test must change with any accepted behavior change.
+The 100 × 100, two-child 50% case matches Taffy and the independently captured
+Chrome 158 geometry (20 × 50 at y=0 and y=50). The paired generic/toolkit test
+also checks retained and fresh results during fixed-height resizes. Additional
+Tsubo fixtures cover padding, margins, a min bound, line wrapping, shrink, fill
+basis and the intrinsic finite-maximum control. Local results are scoped to
+these fixtures and seed-7 walk comparisons; the patch itself still requires
+exact-SHA hosted browser/oracle and complete quality qualification. Percentage
+heights in other indefinite or parent-resolved cases remain separate work.
 
 ### API milestones and acceptance fixtures
 

@@ -696,6 +696,18 @@ impl<T: Nodes> Cells for Kids<'_, T> {
         )
     }
 
+    fn column_height(&self, id: Self::Id, natural: u32, room: u32) -> u32 {
+        let st = self.tree.style(id);
+        let [_, t, _, b] = st.padding;
+        crate::wrap::column_cross_width(
+            st.height,
+            natural,
+            Some(room),
+            st.bounds(Axis::Column),
+            t.saturating_add(b),
+        )
+    }
+
     fn flow_child(&self, id: T::Id, cell: &Cell, line: &Line) -> Child {
         let style = self.tree.style(self.parent);
         let parent = Style {
@@ -1798,7 +1810,9 @@ fn measure_one<T: Nodes>(
             let padding = t.saturating_add(b);
             let height = st.clamp(Size::new(0, height.max(padding))).h;
             let size = st.wrapping(false).size(
-                &ColumnCells::new(&kids, None),
+                &ColumnCells::new(&kids, None).with_height(
+                    matches!(st.height, Length::Fixed(_)).then_some(height.saturating_sub(padding)),
+                ),
                 height.saturating_sub(padding),
                 false,
             );
@@ -2066,6 +2080,7 @@ fn place_column_wrap<T: Nodes>(tree: &mut T, id: T::Id, st: &Style, inner: Rect)
     let batch = Batch::new();
     let wrap = st.wrapping(false);
     let cross = (!matches!(st.width, Length::Content)).then_some(inner.w);
+    let height = matches!(st.height, Length::Fixed(_)).then_some(inner.h);
     let (grid, lines) = {
         let kids = Kids {
             tree: &*tree,
@@ -2073,7 +2088,7 @@ fn place_column_wrap<T: Nodes>(tree: &mut T, id: T::Id, st: &Style, inner: Rect)
             dense: false,
             batch: &batch,
         };
-        let columns = ColumnCells::new(&kids, cross);
+        let columns = ColumnCells::new(&kids, cross).with_height(height);
         let grid = wrap.cols(&columns, inner.h, false, None);
         let lines = wrap.shifts(&columns, (inner.h, inner.w), &grid, st.align_content);
         (grid, lines)
@@ -2088,15 +2103,16 @@ fn place_column_wrap<T: Nodes>(tree: &mut T, id: T::Id, st: &Style, inner: Rect)
             dense: false,
             batch: &batch,
         };
-        let columns = ColumnCells::new(&kids, cross);
+        let columns = ColumnCells::new(&kids, cross).with_height(height);
         let Some(slot) = wrap.next(&columns, inner.h, &grid, &mut cur) else {
             break;
         };
         let (cs, size) = (tree.style(slot.id), tree.measured(slot.id));
-        let cross_width = columns.cell(slot.id).size.h;
+        let cell = columns.cell(slot.id);
+        let cross_width = cell.size.h;
         let [ml, mt, mr, _mb] = cs.margin;
         let (height, y) = if st.justify == Justify::Start && !cur.flexible() {
-            (size.h, i64::from(slot.x.saturating_add(mt)))
+            (cell.size.w, i64::from(slot.x.saturating_add(mt)))
         } else {
             let line = Line {
                 axis: Axis::Column,
