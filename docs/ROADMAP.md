@@ -1212,6 +1212,8 @@ retained (focus, scrolling, dialogs built in), one app for pixels and cells, `no
 
 ## Comparison benches and what the layout, view and renderer review found (2026-12-09)
 
+**Tsubo geometry boundary correction:** `Rect::inset_by` now adds each unsigned left/top inset to the signed origin in wide arithmetic before saturating. For a `u32::MAX`-wide rectangle at `i32::MIN`, an inset of 2³¹ now starts at 0 instead of -1. Standalone regressions and a 10,000-input integer reference pass; eight individually compiled selected mutants were caught. These are targeted local checks, not whole-engine mutation coverage; see [TSUBO-MUTATION-CI](plans/TSUBO-MUTATION-CI.md#selected-geometry-boundary-campaign).
+
 **ENG-03 / R1 profiling (partial):** opt-in GPU frame counters and paired dark/light gallery traces separate CPU submission from host-visible GPU completion. Matched Cyberdeck List controls isolate hatch painting as the CPU lead; dots were not called in those frames. A tested diagonal-slope shortcut was discarded for lack of a measured win; matched-copy GPU traces identify repeated Cyberdeck scroll/chart clip masks; a same-pixel synthetic lifecycle control supports investigating reuse but does not establish a gallery GPU cause. Missing counters, presentation asymmetry and platform limits are in [ENGINE-COMPARISON](plans/ENGINE-COMPARISON.md#s-a--r1--first-frame-boundary-trace-partial).
 
 **Vello GPU oracle:** the existing RGB mean gate now has alpha-sensitive fixtures, per-tile/count guardrails and explicit missing-adapter reporting; set `SUMIE_GPU_REQUIRED=1` on GPU runners. Required Metal results and thresholds are documented in [ENGINE-COMPARISON](plans/ENGINE-COMPARISON.md); other adapters remain uncalibrated.

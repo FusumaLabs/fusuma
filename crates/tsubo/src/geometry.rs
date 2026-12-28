@@ -141,8 +141,8 @@ impl Rect {
             return Self::new(self.x, self.y, 0, 0);
         }
         Self::new(
-            self.x.saturating_add(left.min(i32::MAX as u32) as i32),
-            self.y.saturating_add(top.min(i32::MAX as u32) as i32),
+            (i64::from(self.x) + i64::from(left)).min(i64::from(i32::MAX)) as i32,
+            (i64::from(self.y) + i64::from(top)).min(i64::from(i32::MAX)) as i32,
             self.w - across,
             self.h - down,
         )
@@ -270,6 +270,61 @@ mod tests {
 #[cfg(test)]
 mod inset_tests {
     use super::*;
+
+    #[test]
+    fn regression_inset_by_large_offsets_from_negative_origin() {
+        let r = Rect::new(i32::MIN, i32::MIN, u32::MAX, u32::MAX);
+        assert_eq!(
+            r.inset_by(1u32 << 31, 1u32 << 31, 0, 0),
+            Rect::new(0, 0, i32::MAX as u32, i32::MAX as u32)
+        );
+        assert_eq!(
+            r.inset_by(u32::MAX - 1, u32::MAX - 1, 0, 0),
+            Rect::new(i32::MAX - 1, i32::MAX - 1, 1, 1)
+        );
+        assert_eq!(
+            r.inset_by((1u32 << 31) + 1, 7, 0, 1),
+            Rect::new(1, i32::MIN + 7, i32::MAX as u32 - 1, u32::MAX - 8)
+        );
+        assert_eq!(
+            Rect::new(i32::MAX - 1, i32::MAX - 2, 10, 10).inset_by(3, 5, 1, 2),
+            Rect::new(i32::MAX, i32::MAX, 6, 3)
+        );
+    }
+
+    #[test]
+    fn inset_by_matches_wide_integer_reference() {
+        let mut state = 0x9e37_79b9_u32;
+        let mut next = || {
+            state = state.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
+            state
+        };
+        let mut nonempty = 0;
+        for _ in 0..10_000 {
+            let rect = Rect::new(next() as i32, next() as i32, next(), next());
+            let (left, top, right, bottom) = (next(), next(), next(), next());
+            let (across, down) = (
+                u64::from(left) + u64::from(right),
+                u64::from(top) + u64::from(bottom),
+            );
+            let expected = if across >= u64::from(rect.w) || down >= u64::from(rect.h) {
+                Rect::new(rect.x, rect.y, 0, 0)
+            } else {
+                nonempty += 1;
+                Rect::new(
+                    (i128::from(rect.x) + i128::from(left)).min(i128::from(i32::MAX)) as i32,
+                    (i128::from(rect.y) + i128::from(top)).min(i128::from(i32::MAX)) as i32,
+                    rect.w - across as u32,
+                    rect.h - down as u32,
+                )
+            };
+            assert_eq!(rect.inset_by(left, top, right, bottom), expected);
+        }
+        assert!(
+            nonempty > 100,
+            "reference must exercise nonempty rectangles"
+        );
+    }
 
     #[test]
     fn inset_by_shrinks_each_side_and_never_goes_negative() {
