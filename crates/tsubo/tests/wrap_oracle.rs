@@ -1555,7 +1555,7 @@ fn regression_column_wrap_keeps_fixed_cross_size_when_stretched() {
 }
 
 #[test]
-fn regression_column_wrapped_percent_height_keeps_content_size() {
+fn regression_column_wrapped_percent_height_resolves_with_auto_margin() {
     let mut ours = Flat::new(Style {
         wrap: true,
         column_wrap: true,
@@ -1572,14 +1572,12 @@ fn regression_column_wrapped_percent_height_keeps_content_size() {
         },
         Size::default(),
     );
-    assert_eq!(ours.run()[0].h, 0);
+    assert_eq!(ours.run()[0].h, 50);
 }
 
-/// Known CSS-07 gap: wrapped percentage main sizes still use intrinsic measurements.
-/// Keep the independently computed Taffy rectangles visible instead of masking the
-/// discrepancy or silently redefining the existing wrapping-flow behavior.
+/// Definite wrapped column percentage heights match Chrome and Taffy.
 #[test]
-fn column_wrap_percent_height_fixed_parent_taffy_gap() {
+fn column_wrap_percent_height_fixed_parent_matches_taffy() {
     let mut ours = Flat::new(Style {
         wrap: true,
         column_wrap: true,
@@ -1628,11 +1626,111 @@ fn column_wrap_percent_height_fixed_parent_taffy_gap() {
         )
         .unwrap();
     taffy.compute_layout(root, t::Size::MAX_CONTENT).unwrap();
-    assert_eq!(ours.run(), [Rect::new(0, 0, 20, 0); 2]);
+    assert_eq!(
+        ours.run(),
+        [Rect::new(0, 0, 20, 50), Rect::new(0, 50, 20, 50)]
+    );
     assert_eq!(
         read(&taffy, &children),
         [Rect::new(0, 0, 20, 50), Rect::new(0, 50, 20, 50),]
     );
+}
+
+#[test]
+fn column_wrap_percent_height_inner_box_bounds_and_wrap() {
+    let mut ours = Flat::new(Style {
+        wrap: true,
+        column_wrap: true,
+        width: Length::Fixed(100),
+        height: Length::Fixed(100),
+        padding: [0, 10, 0, 10],
+        ..Style::DEFAULT
+    });
+    for _ in 0..2 {
+        ours.add(
+            Style {
+                width: Length::Fixed(20),
+                height: Length::Percent(50),
+                margin: [0, 2, 0, 2],
+                min: Size::new(0, 45),
+                ..Style::DEFAULT
+            },
+            Size::default(),
+        );
+    }
+    assert_eq!(
+        ours.run(),
+        [Rect::new(0, 12, 20, 45), Rect::new(20, 12, 20, 45)]
+    );
+}
+
+#[test]
+fn column_wrap_percent_height_respects_shrink_and_fill_basis() {
+    let root = Style {
+        wrap: true,
+        column_wrap: true,
+        width: Length::Fixed(100),
+        height: Length::Fixed(100),
+        padding: [0, 10, 0, 10],
+        ..Style::DEFAULT
+    };
+    let mut shrink = Flat::new(root);
+    shrink.add(
+        Style {
+            width: Length::Fixed(20),
+            height: Length::Percent(150),
+            shrink: 1,
+            ..Style::DEFAULT
+        },
+        Size::default(),
+    );
+    assert_eq!(shrink.run(), [Rect::new(0, 10, 20, 80)]);
+
+    let mut fill = Flat::new(root);
+    fill.add(
+        Style {
+            width: Length::Fixed(20),
+            height: Length::Percent(30),
+            ..Style::DEFAULT
+        },
+        Size::default(),
+    );
+    fill.add(
+        Style {
+            width: Length::Fixed(20),
+            height: Length::Fill(1),
+            basis: 20,
+            ..Style::DEFAULT
+        },
+        Size::default(),
+    );
+    assert_eq!(
+        fill.run(),
+        [Rect::new(0, 10, 20, 24), Rect::new(0, 34, 20, 56)]
+    );
+}
+
+#[test]
+fn column_wrap_percent_height_does_not_resolve_from_finite_maximum() {
+    let mut ours = Flat::new(Style {
+        wrap: true,
+        column_wrap: true,
+        width: Length::Fixed(100),
+        height: Length::Content,
+        max: Size::new(u32::MAX, 100),
+        ..Style::DEFAULT
+    });
+    for _ in 0..2 {
+        ours.add(
+            Style {
+                width: Length::Fixed(20),
+                height: Length::Percent(50),
+                ..Style::DEFAULT
+            },
+            Size::default(),
+        );
+    }
+    assert_eq!(ours.run(), [Rect::new(0, 0, 20, 0); 2]);
 }
 
 #[test]

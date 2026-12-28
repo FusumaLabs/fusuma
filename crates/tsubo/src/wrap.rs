@@ -170,6 +170,10 @@ pub trait Cells {
     fn column_width(&self, _id: Self::Id, natural: u32, _room: u32) -> u32 {
         natural
     }
+    /// Main height for a column flow with a definite inner height `room`.
+    fn column_height(&self, _id: Self::Id, natural: u32, _room: u32) -> u32 {
+        natural
+    }
     /// What a child of a wrapping row asks along its line. The default keeps its measured width.
     fn flow_child(&self, _id: Self::Id, cell: &Cell, _line: &Line) -> Child {
         Child {
@@ -226,13 +230,25 @@ pub fn column_cross_width(
 pub struct ColumnCells<'a, K> {
     kids: &'a K,
     room: Option<u32>,
+    height: Option<u32>,
 }
 
 impl<'a, K> ColumnCells<'a, K> {
     /// Adapts the children with the column flow's definite inner width, if known.
     #[must_use]
     pub const fn new(kids: &'a K, room: Option<u32>) -> Self {
-        Self { kids, room }
+        Self {
+            kids,
+            room,
+            height: None,
+        }
+    }
+
+    /// Supplies a definite inner height, not merely a maximum or available room.
+    #[must_use]
+    pub const fn with_height(mut self, height: Option<u32>) -> Self {
+        self.height = height;
+        self
     }
 }
 
@@ -250,7 +266,10 @@ impl<K: Cells> Cells for ColumnCells<'_, K> {
         let width = self.room.map_or(cell.size.w, |room| {
             self.kids.column_width(id, cell.size.w, room)
         });
-        cell.size = Size::new(cell.size.h, width);
+        let height = self.height.map_or(cell.size.h, |room| {
+            self.kids.column_height(id, cell.size.h, room)
+        });
+        cell.size = Size::new(height, width);
         let [l, t, r, b] = cell.margin;
         cell.margin = [t, l, b, r];
         cell
