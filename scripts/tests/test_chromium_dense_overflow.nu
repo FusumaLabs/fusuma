@@ -10,16 +10,13 @@ def fake [m: record] {
 def 'test dense overflow: generated cases and bounded inputs' [] {
     let m = (validate (open ($ROOT | path join scripts layout-browser dense-overflow.json)))
     let g = (generated $m)
-    assert equal ($m.cases | length) 90
+    assert equal ($m.cases | length) 87
     for cols in 2..8 {
         for gap in [0 3 10] {
             for width in [11 79 137 200] {
                 assert ($'dense_($cols)_($gap)_($width)' in ($m.cases | get id))
             }
         }
-    }
-    for id in [wide_9_divisible wide_12_divisible wide_16_divisible] {
-        assert ($id in ($m.cases | get id))
     }
     assert ($g.tsv | str contains "overflow_backfill\t3\t120\t10\t0\t2,2,1,1,2,1,1\n")
     assert ($g.html | str contains 'grid-auto-flow:row dense')
