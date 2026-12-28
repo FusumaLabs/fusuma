@@ -4853,10 +4853,4 @@ mod extended_tree_tests {
 
 include!("review_ancestor_counts.rs");
 
-include!("../../../../review-default-nodes.rs");
-
-include!("../../../../review-reparent-deep.rs");
-
-include!("../../../../review-stale-summary.rs");
-
-include!("../../../../review-swap-children.rs");
+include!("review_ancestor_retained.rs");
