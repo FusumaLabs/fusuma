@@ -41,9 +41,30 @@ or GPU-marker runs.
 
 `matched_host.rs` unit tests reject reversed elapsed points, conversion overflow,
 and insufficient/unbalanced sample counts. They do not prove GPU behavior.
-The isolated checked-duration and sampling controls passed standalone Rust
-2/2. The release `gpu_pages` target compiled offline at `0a94120b`; scoped
-strict Clippy passed, and the two named host controls plus the two existing
-ordering/percentile controls each executed once and passed. This document-only
-follow-up does not change the measured code. No GPU smoke or timing has run;
-exact-source hosted qualification remains required.
+## Local observation: AC, Apple M4 Pro / Metal
+
+The release `gpu_pages` target compiled offline at `0a94120b`; scoped strict
+Clippy passed, and the two named host controls plus the two existing
+ordering/percentile controls each executed once and passed. The four-frame
+GPU smoke at `32d068f7` passed the named test and both pixel gates, emitted
+8 raw samples and no percentiles. On that same source, each light Charts case
+then passed 1,000 observations per engine, with 500 first and 500 second
+positions for each. AC was connected, battery at 80%, with no recorded thermal
+or performance warning before and after each run. These are short sequential
+runs on one host, not independent processes across varied conditions.
+
+Host interval p95 in microseconds (not GPU execution):
+
+| Case / engine | Scene | Final flush | Copy record | Copy submit | Blocking completion |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| 0/false/Charts Sumie | 195.041 | 81.000 | 7.334 | 3.250 | 612.000 |
+| 0/false/Charts Vello | 542.791 | 57.000 | 6.750 | 3.375 | 287.167 |
+| 1/false/Charts Sumie | 206.167 | 74.834 | 6.667 | 3.084 | 1,064.291 |
+| 1/false/Charts Vello | 543.500 | 53.583 | 6.250 | 3.208 | 353.125 |
+
+Raw per-frame observations, p50/p95/p99, smoke output, exact binary SHA-256,
+toolchain and before/after power/thermal receipts are retained in
+`/tmp/sumie/charts-host-intervals-32d068f7/`. These measurements do not identify
+the cause of completion latency, and interval percentiles cannot be added.
+The isolated checked-duration and sampling controls also passed standalone Rust
+2/2. Hosted exact-source qualification remains required.
