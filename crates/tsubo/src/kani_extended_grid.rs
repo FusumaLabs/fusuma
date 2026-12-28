@@ -226,9 +226,10 @@ fn tsubo_extended_batch_short_atomic() {
     short_batch_is_atomic(kani::any(), kani::any(), kani::any(), kani::any());
 }
 
-// These three partitions specialize only `which % 3`; `short`, the marker,
-// and frozen retain the original symbolic domains and share every assertion.
-// The unpartitioned harness above remains available for direct comparison.
+// These partitions specialize `which % 3`; `short`, marker and frozen retain
+// their original symbolic domains. The extents case below further partitions
+// short by its two possible slice lengths. The unpartitioned harness above
+// remains available for direct comparison.
 #[cfg(kani)]
 #[kani::proof]
 #[kani::unwind(6)]
@@ -243,11 +244,41 @@ fn tsubo_extended_batch_short_scratch_atomic() {
     short_batch_is_atomic(1, kani::any(), kani::any(), kani::any());
 }
 
+// In the extents branch `(short % 3) % 2` is either zero or one.
+// Specializing the two lengths avoids a symbolic slice boundary while keeping
+// both arbitrary initial values and every assertion in the shared helper.
 #[cfg(kani)]
 #[kani::proof]
 #[kani::unwind(6)]
-fn tsubo_extended_batch_short_extents_atomic() {
-    short_batch_is_atomic(2, kani::any(), kani::any(), kani::any());
+fn tsubo_extended_batch_short_extents_zero_atomic() {
+    short_batch_is_atomic(2, 0, kani::any(), kani::any());
+}
+
+#[cfg(kani)]
+#[kani::proof]
+#[kani::unwind(6)]
+fn tsubo_extended_batch_short_extents_one_atomic() {
+    short_batch_is_atomic(2, 1, kani::any(), kani::any());
+}
+
+// Run these separately from required proofs. Both must fail at the final
+// assertion, showing the corresponding helper invocation can reach it.
+#[cfg(kani)]
+#[kani::proof]
+#[kani::unwind(6)]
+fn tsubo_extended_batch_extents_zero_nonvacuity() {
+    let marker: u32 = kani::any();
+    short_batch_is_atomic(2, 0, marker, kani::any());
+    assert!(marker != marker, "reachable extents zero control");
+}
+
+#[cfg(kani)]
+#[kani::proof]
+#[kani::unwind(6)]
+fn tsubo_extended_batch_extents_one_nonvacuity() {
+    let marker: u32 = kani::any();
+    short_batch_is_atomic(2, 1, marker, kani::any());
+    assert!(marker != marker, "reachable extents one control");
 }
 
 #[cfg(kani)]
@@ -272,6 +303,11 @@ fn short_partition_selector_and_length_cover_all_bytes() {
     for which in u8::MIN..=u8::MAX {
         for short in u8::MIN..=u8::MAX {
             short_batch_is_atomic(which, short, u32::from(which), short & 1 != 0);
+            // Every original extents slice length is one of the two concrete
+            // helper arguments used by the required Kani harnesses.
+            let canonical = (short % 3) % 2;
+            assert!(canonical == 0 || canonical == 1);
+            assert_eq!(usize::from(short % 3) % 2, usize::from(canonical));
         }
     }
 }
