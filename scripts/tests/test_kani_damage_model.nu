@@ -27,8 +27,14 @@ def 'test model: exact baseline body and registered additive harnesses' [] {
     assert ($source | str contains 'assert!(waste <= 361);')
     assert ($source | str contains 'assert!(super::area(&a) + super::area(&b) <= 722);')
     let target = ($source | split row 'fn pilot_target<const TARGET: usize>() {' | get 1 | split row "\n}\n" | first)
-    let prefix = {|body| $body | split row '    let x: [u8; 3] = kani::any();' | get 1 | split row '    let bounds = pieces.bounds().expect("three nonempty rectangles");' | first }
+    let prefix = {|body| $body | split row '    let x: [u8; 3] = kani::any();' | get 1 | split row '    let mut pieces = Pieces::new();' | first }
     assert equal (do $prefix $target) (do $prefix $baseline)
+    assert ($baseline | str contains "    for rect in rects {\n        pieces.add(rect);\n        assert!(pieces.as_slice().len() <= MAX_PIECES);\n    }")
+    let target_adds = ($target | split row '    let mut pieces = Pieces::new();' | get 1 | split row '    let bounds = pieces.bounds().expect("three nonempty rectangles");' | first)
+    let expected_adds = "\n    pieces.add(rects[0]);\n    assert!(pieces.as_slice().len() <= MAX_PIECES);\n    pilot_checked_len(&pieces, 1);\n    pieces.add(rects[1]);\n    assert!(pieces.as_slice().len() <= MAX_PIECES);\n    pilot_checked_len(&pieces, 2);\n    pieces.add(rects[2]);\n    assert!(pieces.as_slice().len() <= MAX_PIECES);\n    pilot_checked_len(&pieces, 3);\n"
+    assert equal $target_adds $expected_adds
+    let cut = ($source | split row 'fn pilot_checked_len(pieces: &Pieces, bound: usize) {' | get 1 | split row "\n}\n" | first)
+    assert equal ($cut | str trim) "let within = pieces.as_slice().len() <= bound;\n    assert!(within, \"pilot checked length bound\");\n    kani::assume(within);"
     for statement in [
         'assert!(pieces.covers(&rect));'
         'assert!(bounds.x <= rect.x && bounds.y <= rect.y);'

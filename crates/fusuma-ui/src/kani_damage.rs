@@ -121,9 +121,19 @@ fn damage_three_nondeterministic_waste() {
     }
 }
 
+// Each cut is itself an assertion before it is assumed. The solver must
+// prove it on every path reaching the cut, so no passing proof can discard an
+// input merely because it violates the proposed bound. The original maximum
+// length assertion remains after every addition as a separate obligation.
+fn pilot_checked_len(pieces: &Pieces, bound: usize) {
+    let within = pieces.as_slice().len() <= bound;
+    assert!(within, "pilot checked length bound");
+    kani::assume(within);
+}
+
 // Postcondition slicing: the domain, additions, length checks and bound
-// existence are identical to the original harness. The three required proof
-// harnesses below cover the original final loop, one fixed index at a time.
+// existence match the original harness. The three required proof harnesses
+// below cover the original final loop, one fixed index at a time.
 fn pilot_target<const TARGET: usize>() {
     let x: [u8; 3] = kani::any();
     let y: [u8; 3] = kani::any();
@@ -142,10 +152,15 @@ fn pilot_target<const TARGET: usize>() {
         )
     });
     let mut pieces = Pieces::new();
-    for rect in rects {
-        pieces.add(rect);
-        assert!(pieces.as_slice().len() <= MAX_PIECES);
-    }
+    pieces.add(rects[0]);
+    assert!(pieces.as_slice().len() <= MAX_PIECES);
+    pilot_checked_len(&pieces, 1);
+    pieces.add(rects[1]);
+    assert!(pieces.as_slice().len() <= MAX_PIECES);
+    pilot_checked_len(&pieces, 2);
+    pieces.add(rects[2]);
+    assert!(pieces.as_slice().len() <= MAX_PIECES);
+    pilot_checked_len(&pieces, 3);
     let bounds = pieces.bounds().expect("three nonempty rectangles");
     let rect = rects[TARGET];
     assert!(pieces.covers(&rect));

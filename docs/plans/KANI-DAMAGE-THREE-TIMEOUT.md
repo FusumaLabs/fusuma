@@ -82,6 +82,30 @@ comparison but slices its final loop by rect index:
    is an unmeasured solver-cost change, not a result. Every proof retains
    unwind checks at 6.
 
+Hosted run [52395920704](https://github.com/FusumaLabs/fusuma/actions/runs/52395920704)
+on `bee15bc189cad8e2bb3c37c4d490d7e473e82418` selected each renamed harness
+individually. The production real-waste bound returned exit 0 with a success
+verdict; its reachability control and both stub-choice controls returned their
+expected named failures. All three target proofs timed out at 600 s; their
+corresponding reachability controls timed out at 120 s. Each target proof's
+symbolic execution took about 451–461 s, with 1,463,963 expression steps and
+17,921 VCCs after simplification, then entered propositional solving. The
+observed SAT results were intermediate solver calls, not Kani counterexamples.
+The ordinary, unmodified three-rectangle gate also timed out. Artifacts are
+`/tmp/sumie/kani-bee-model/` locally and the hosted run's artifacts.
+
+The next pilot unrolls the three additions without changing their order or the
+original per-add maximum-length assertions. After each addition it asserts a
+more precise bound of 1, 2 or 3 pieces respectively, then assumes that **same**
+condition for subsequent symbolic execution. The assertion precedes the
+assumption and is a required Kani obligation on every path reaching that cut;
+any input violating a proposed bound must fail that assertion, not silently
+pass by pruning. No original input constraint or postcondition is narrowed.
+This experimental cut aims to eliminate unreachable capacity-branch work; no
+solver-cost improvement or proof is claimed before verifier and nonvacuity
+receipts. Independent review must verify this assert-before-assume argument.
+The original harness and ordinary gate do not use these cuts.
+
 The renamed expected-failure harnesses do not contain any model harness name.
 The script tests compare every registered proof name against each requested
 substring, and the opt-in driver requires exactly one `Checking harness`
