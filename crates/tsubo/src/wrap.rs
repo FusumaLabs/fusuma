@@ -563,6 +563,17 @@ pub struct GridView<'a> {
     rows: &'a [u32],
 }
 
+/// Why definite equal-column widths could not be written to caller storage.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum EqualColumnsError {
+    /// A flow with zero columns is not a grid.
+    NotGrid,
+    /// The first compact track does not select equal-column mode.
+    NotEqual,
+    /// The caller did not provide one output slot for every column.
+    ShortWidths,
+}
+
 /// The supplied track widths cannot represent the grid.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum GridViewError {
@@ -1089,6 +1100,62 @@ impl Wrap {
     ) -> Cols {
         let cols = self.widths(kids, avail, natural);
         self.heights(kids, cols, avail, avail_h)
+    }
+
+    /// Write definite equal-column widths into caller-owned storage.
+    ///
+    /// This opt-in primitive uses the grid's column count and gap and rounds
+    /// cumulative boundaries to the nearest pixel. As in [`Self::cols`], the
+    /// first track selects equal-column mode. It supports the full `u8`
+    /// column range without increasing [`Cols`]. `avail` must be a definite
+    /// inner width; intrinsic sizing is not represented. If gaps exceed that
+    /// width, each column is zero and the gaps overflow it, as in [`Self::cols`].
+    /// The unused tail of `widths` is never changed. The caller can construct
+    /// a [`GridView::borrowed`] from the result and use it consistently with
+    /// [`Self::size_in`], [`Self::shifts_in`], and [`Self::next_in`]. This does
+    /// not configure either whole-tree layout API or enable dense packing.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error before writing any slot if this is a flow, the first
+    /// track is not equal, or the output has fewer slots than columns.
+    ///
+    /// # Example
+    ///
+    /// ```
+    /// use tsubo::wrap::Wrap;
+    /// let wrap = Wrap::grid(12, 0);
+    /// let mut widths = [0; 12];
+    /// wrap.equal_columns_into(79, &mut widths).unwrap();
+    /// assert_eq!(widths.iter().sum::<u32>(), 79);
+    /// ```
+    pub fn equal_columns_into(
+        &self,
+        avail: u32,
+        widths: &mut [u32],
+    ) -> Result<(), EqualColumnsError> {
+        let count = usize::from(self.cols);
+        if count == 0 {
+            return Err(EqualColumnsError::NotGrid);
+        }
+        if self.tracks[0] != Track::EQUAL {
+            return Err(EqualColumnsError::NotEqual);
+        }
+        if widths.len() < count {
+            return Err(EqualColumnsError::ShortWidths);
+        }
+        let gaps = self.gap.saturating_mul(u32::from(self.cols) - 1);
+        let shared = avail.saturating_sub(gaps);
+        let count = u64::from(self.cols);
+        let mut start = 0;
+        for (i, width) in widths.iter_mut().take(usize::from(self.cols)).enumerate() {
+            // `shared <= u32::MAX` and `i + 1 <= u8::MAX`, so this
+            // product and the rounding term always fit in u64.
+            let end = ((u64::from(shared) * (i as u64 + 1) + count / 2) / count) as u32;
+            *width = end - start;
+            start = end;
+        }
+        Ok(())
     }
 
     /// How many rows the grid has.
@@ -2817,6 +2884,125 @@ mod tests {
                 }
             }
         }
+    }
+
+    #[test]
+    fn caller_owned_equal_widths_cover_wide_grids_without_changing_compact_state() {
+        let kids = Kids(&[]);
+        for cols in [1u8, 2, 3, 8, 9, 12, 16, 17, 255] {
+            for gap in [0u32, 3, 10, u32::MAX] {
+                for avail in [0u32, 79, 137, 200, u32::MAX] {
+                    let wrap = Wrap::grid(cols, gap);
+                    let compact = wrap.cols(&kids, avail, false, None);
+                    let mut widths = [0xfeed_beef; 256];
+                    wrap.equal_columns_into(avail, &mut widths).unwrap();
+                    let count = u32::from(cols);
+                    let shared = avail.saturating_sub(gap.saturating_mul(count - 1));
+                    let (whole, rem) = (shared / count, shared % count);
+                    let reference = |i: u32| whole * i + (rem * i + count / 2) / count;
+                    let view = GridView::borrowed(&compact, &widths).unwrap();
+                    for i in 0..count {
+                        assert_eq!(view.widths.width(i), reference(i + 1) - reference(i));
+                        assert_eq!(
+                            view.widths.start(i, gap),
+                            reference(i).saturating_add(i.saturating_mul(gap))
+                        );
+                        assert_eq!(
+                            view.widths.span(i, count - i, gap),
+                            (shared - reference(i))
+                                .saturating_add(gap.saturating_mul(count - i - 1))
+                        );
+                    }
+                    assert!(
+                        widths[usize::from(cols)..]
+                            .iter()
+                            .all(|w| *w == 0xfeed_beef)
+                    );
+                    // Compact calls retain their existing policy; supported
+                    // inline tracks agree with the explicit view.
+                    if cols > 8 {
+                        assert_eq!(compact.width(0), shared / count);
+                    } else {
+                        for i in 0..count {
+                            assert_eq!(compact.width(i), widths[i as usize]);
+                        }
+                    }
+                }
+            }
+        }
+        #[cfg(target_pointer_width = "64")]
+        assert_eq!(core::mem::size_of::<Cols>(), 80);
+        assert_eq!(core::mem::size_of::<crate::Track>(), 2);
+    }
+
+    #[test]
+    fn equal_widths_match_reference_for_every_u8_column_count() {
+        let mut widths = [u32::MAX; 255];
+        for cols in 1u8..=u8::MAX {
+            for gap in [0u32, 7] {
+                for avail in [0u32, 79, u32::MAX] {
+                    let n = u32::from(cols);
+                    let shared = avail.saturating_sub(gap.saturating_mul(n - 1));
+                    let (whole, rem) = (shared / n, shared % n);
+                    let at = |i: u32| whole * i + (rem * i + n / 2) / n;
+                    Wrap::grid(cols, gap)
+                        .equal_columns_into(avail, &mut widths)
+                        .unwrap();
+                    for i in 0..n {
+                        assert_eq!(widths[i as usize], at(i + 1) - at(i));
+                    }
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn equal_widths_validate_before_any_output_and_preserve_intrinsic_geometry() {
+        let mut output = [0xa5a5_a5a5; 16];
+        let unchanged = output;
+        assert_eq!(
+            Wrap::flow(0).equal_columns_into(79, &mut output),
+            Err(EqualColumnsError::NotGrid)
+        );
+        assert_eq!(output, unchanged);
+        let mut unequal = Wrap::grid(12, 0);
+        unequal.tracks[0] = Track::fixed(3);
+        assert_eq!(
+            unequal.equal_columns_into(79, &mut output),
+            Err(EqualColumnsError::NotEqual)
+        );
+        assert_eq!(output, unchanged);
+        assert_eq!(
+            Wrap::grid(12, 0).equal_columns_into(79, &mut output[..11]),
+            Err(EqualColumnsError::ShortWidths)
+        );
+        assert_eq!(output, unchanged);
+        let kids = Kids(&[cell(7, 10)]);
+        let natural = Wrap::grid(12, 0).cols(&kids, 79, true, None);
+        assert_eq!(natural.width(0), 6);
+        assert_eq!(natural.width(11), 6);
+    }
+
+    #[test]
+    fn borrowed_equal_widths_drive_grid_measurement_and_slot_spans() {
+        let mut cells = [cell(1, 10); 12];
+        cells[8].span = 3;
+        let kids = Kids(&cells);
+        let wrap = Wrap::grid(12, 0);
+        let cols = wrap.cols(&kids, 79, false, None);
+        let mut widths = [0; 12];
+        wrap.equal_columns_into(79, &mut widths).unwrap();
+        let view = GridView::borrowed(&cols, &widths).unwrap();
+        assert_eq!(wrap.size_in(&kids, 79, view).w, 79);
+        let mut cursor = Cursor::new();
+        let mut slots = [None; 12];
+        while let Some(slot) = wrap.next_in(&kids, 79, view, &mut cursor) {
+            slots[slot.id] = Some((slot.x, slot.y, slot.w));
+        }
+        assert_eq!(slots[7], Some((46, 0, 7)));
+        assert_eq!(slots[8], Some((53, 0, 19)));
+        assert_eq!(slots[9], Some((72, 0, 7)));
+        assert_eq!(slots[10], Some((0, 10, 7)));
     }
 
     #[test]
