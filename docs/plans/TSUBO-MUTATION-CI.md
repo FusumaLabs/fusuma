@@ -100,3 +100,25 @@ nu scripts/ci/mutation_tsubo.nu changed <head> <base> sumie-text-icons 1 0 /abso
 For `schedule`, give an empty base and an explicit group 0–7. The helper does not
 install tools. Never run mutation builds in the dirty primary worktree. No
 baseline, mutation execution or hosted cost measurement ran for this change.
+
+## Selected geometry boundary campaign
+
+`Rect::inset_by` formerly clamped each left/top `u32` inset to `i32::MAX`
+*before* adding the signed origin. Thus an inset of 2³¹ from `i32::MIN` returned
+-1 rather than 0. The calculation now adds in `i64` and clamps the result; width,
+height, empty-rectangle behavior and the `no_std` API are unchanged. The new
+regression exercises both axes, offsets beyond 2³¹, and upper saturation; a
+10,000-input test checks a separately widened integer reference and requires
+nonempty cases.
+
+On the local host, the previous implementation failed the named regression;
+the corrected standalone Tsubo suite passed 187 tests. Host, `thumbv6m-none-eabi`
+and `wasm32-unknown-unknown` standalone library builds passed with warnings
+denied. In a disposable source copy, eight selected production mutations were
+compiled and run against exactly one named regression at a time: addition to
+subtraction, result min to max, premature per-inset clamp (independently for x
+and y), and the width/height empty boundary `>=` to `>`. All eight were caught;
+none was unviable or timed out. The local receipt is
+`/tmp/sumie/mutation-geometry-campaign/outcomes.json`. This manually selected
+campaign is not an exhaustive `cargo-mutants` run or hosted receipt. Cargo,
+workspace/feature gates, fuzzing and timing were not run for this slice.
