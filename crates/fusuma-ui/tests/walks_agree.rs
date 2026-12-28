@@ -1403,6 +1403,95 @@ fn browser_column_finite_max_is_not_definite() {
 }
 
 #[test]
+fn regression_column_percent_chain_uses_placed_inner_height() {
+    let mut root = plain(What::Column, None);
+    (root.width, root.height) = (Length::Fixed(400), Length::Fixed(300));
+    let mut outer = plain(What::Column, Some(0));
+    (outer.width, outer.height, outer.padding) = (Length::Fixed(100), Length::Fixed(200), 10);
+    let mut middle = plain(What::Column, Some(1));
+    (middle.width, middle.height) = (Length::Fixed(80), Length::Percent(50));
+    let mut flow = plain(What::ColumnFlow, Some(2));
+    (flow.width, flow.height) = (Length::Fixed(80), Length::Percent(50));
+    let mut child = plain(What::Leaf, Some(3));
+    (child.width, child.height) = (Length::Fixed(20), Length::Percent(40));
+    let all = [root, outer, middle, flow, child, child];
+    for boxes in [ours(&all), theirs(&all)] {
+        assert_eq!(boxes[2].h, 90);
+        assert_eq!(boxes[3].h, 45);
+        assert_eq!((boxes[4].h, boxes[5].h), (18, 18));
+        assert_eq!(boxes[5].y - boxes[4].y, 18);
+    }
+}
+
+#[test]
+fn regression_column_percent_ancestor_resize_matches_fresh() {
+    let mut root = plain(What::Column, None);
+    (root.width, root.height) = (Length::Fixed(400), Length::Fixed(300));
+    let mut outer = plain(What::Column, Some(0));
+    (outer.width, outer.height) = (Length::Fixed(100), Length::Fixed(200));
+    let mut flow = plain(What::ColumnFlow, Some(1));
+    (flow.width, flow.height) = (Length::Fixed(100), Length::Percent(50));
+    let mut child = plain(What::Leaf, Some(2));
+    (child.width, child.height) = (Length::Fixed(20), Length::Percent(50));
+    let specs = [root, outer, flow, child, child];
+    let (mut tree, ids) = build_toolkit(&specs);
+    let mut generic = BenchFlat {
+        flat: build_flat(&specs, true, 128),
+        dirty: vec![tsubo::tree::Dirty::ALL; specs.len()],
+    };
+    let mut pixels = [0u16; 1];
+    let screen = Embedded::new(Frame::new(1, 1, &mut pixels[..]).unwrap());
+    for (height, expected) in [(200, 50), (100, 25), (200, 50)] {
+        tree.set_style(
+            ids[1],
+            Style::new()
+                .width(Length::Fixed(100))
+                .height(Length::Fixed(height)),
+        );
+        tree.update(&screen, &Theme::CYBERDECK, Rect::new(0, 0, 400, 300));
+        outer.height = Length::Fixed(height);
+        generic.flat.style[1].height = Length::Fixed(height);
+        tsubo::tree::mark(&mut generic, 1);
+        layout(&mut generic, 0, tsubo::Rect::new(0, 0, 400, 300));
+        let generic_retained: Vec<_> = generic
+            .flat
+            .rect
+            .iter()
+            .map(|r| Rect::new(r.x, r.y, r.w, r.h))
+            .collect();
+        let all = [root, outer, flow, child, child];
+        let retained: Vec<_> = ids.iter().map(|&id| tree.rect(id).unwrap()).collect();
+        assert_eq!(retained[3].h, expected);
+        assert_eq!(retained[4].y - retained[3].y, expected as i32);
+        assert_eq!(retained, ours(&all), "retained toolkit versus fresh");
+        assert_eq!(retained, theirs(&all), "retained toolkit versus generic");
+        assert_eq!(
+            generic_retained,
+            theirs(&all),
+            "retained generic versus fresh"
+        );
+    }
+}
+
+#[test]
+fn regression_column_intrinsic_fixed_children_stay_vertical() {
+    let mut root = plain(What::Column, None);
+    (root.width, root.height) = (Length::Fixed(400), Length::Fixed(300));
+    let mut flow = plain(What::ColumnFlow, Some(0));
+    flow.width = Length::Fixed(100);
+    let mut child = plain(What::Leaf, Some(1));
+    (child.width, child.height) = (Length::Fixed(20), Length::Fixed(15));
+    let all = [root, flow, child, child];
+    for boxes in [ours(&all), theirs(&all)] {
+        assert_eq!((boxes[1].w, boxes[1].h), (100, 30));
+        assert_eq!(
+            (boxes[2].x, boxes[2].y, boxes[3].x, boxes[3].y),
+            (0, 0, 0, 15)
+        );
+    }
+}
+
+#[test]
 fn regression_column_cross_percent_padding_bounds_and_indefinite_width() {
     let mut top = plain(What::Column, None);
     (top.width, top.height) = (Length::Fixed(400), Length::Fixed(300));

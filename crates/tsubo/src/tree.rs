@@ -192,12 +192,9 @@ impl Style {
         self.wrap || self.cols > 0
     }
 
-    /// Column wrapping is opt-in and needs a fixed height or finite intrinsic maximum.
+    /// A column flow stays vertical even without a definite wrapping limit.
     const fn wraps_column(&self) -> bool {
-        self.wrap
-            && self.column_wrap
-            && self.cols == 0
-            && crate::wrap::column_wrap_limit(self.height, self.min.h, self.max.h).is_some()
+        self.wrap && self.column_wrap && self.cols == 0
     }
 
     /// Whether it is a row that wraps at a width its parent gives it: its height is known only once it is placed.
@@ -1805,7 +1802,8 @@ fn measure_one<T: Nodes>(
         if st.wraps_column() {
             // Both the wrap height and any definite cross width are imposed by the style;
             // only an indefinite cross width contributes to the measured container size.
-            let height = crate::wrap::column_wrap_limit(st.height, st.min.h, st.max.h).unwrap_or(0);
+            let height =
+                crate::wrap::column_wrap_limit(st.height, st.min.h, st.max.h).unwrap_or(u32::MAX);
             let [_, t, _, b] = st.padding;
             let padding = t.saturating_add(b);
             let height = st.clamp(Size::new(0, height.max(padding))).h;
@@ -2075,12 +2073,30 @@ fn place_line<T: Nodes>(tree: &mut T, first: T::Id, st: &Style, inner: Rect) {
     }
 }
 
+/// Percentages need a chain of definite ancestor heights, not merely a
+/// finite maximum or a rectangle produced by intrinsic measurement.
+fn column_height_is_definite<T: Nodes>(tree: &T, mut id: T::Id) -> bool {
+    loop {
+        let height = tree.style(id).height;
+        if matches!(height, Length::Fixed(_)) {
+            return true;
+        }
+        if !height.is_percent() {
+            return false;
+        }
+        let Some(parent) = tree.parent(id) else {
+            return false;
+        };
+        id = parent;
+    }
+}
+
 /// Places columns using the same wrapping cursor and flex line solver as rows.
 fn place_column_wrap<T: Nodes>(tree: &mut T, id: T::Id, st: &Style, inner: Rect) {
     let batch = Batch::new();
     let wrap = st.wrapping(false);
     let cross = (!matches!(st.width, Length::Content)).then_some(inner.w);
-    let height = matches!(st.height, Length::Fixed(_)).then_some(inner.h);
+    let height = column_height_is_definite(tree, id).then_some(inner.h);
     let (grid, lines) = {
         let kids = Kids {
             tree: &*tree,
@@ -2878,10 +2894,17 @@ mod dirty_tests {
         assert_eq!(tree.rects[1], Rect::new(0, 0, 10, 30));
         assert_eq!(tree.rects[2], Rect::new(21, 0, 20, 40));
         tree.styles[0].max.h = u32::MAX;
-        assert!(!tree.styles[0].wraps_column());
+        assert!(tree.styles[0].wraps_column());
+        measure_one(&mut tree, 0, false, 0, None);
+        assert_eq!(tree.sizes[0], Size::new(20, 77));
+        let unbounded = tree.styles[0];
+        super::place_column_wrap(&mut tree, 0, &unbounded, Rect::new(0, 0, 20, 77));
+        assert_eq!(tree.rects[1], Rect::new(0, 0, 10, 30));
+        assert_eq!(tree.rects[2], Rect::new(0, 37, 20, 40));
         tree.styles[0].height = Length::Percent(50);
         tree.styles[0].max.h = 50;
-        assert!(!tree.styles[0].wraps_column());
+        assert!(tree.styles[0].wraps_column());
+        assert!(!super::column_height_is_definite(&tree, 0));
     }
 
     #[test]
