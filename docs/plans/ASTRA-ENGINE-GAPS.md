@@ -113,6 +113,18 @@ caller-owned, bounded occupancy primitive for source-order walks across up to
 255 columns, using the same first-fit search as the compact cursor. It is not
 yet wired into extended-tree layout: it does not track child identities, ended
 children, or row heights, so it does not lift the tree preflight restriction.
+The ignored `regression_wide_row_span_needs_state_in_every_walk` bypasses the
+root preflight only in its test, then runs the existing measurement and
+placement walks on a 20-column root. It fails on both a crossing span's
+height (10 instead of 20) and the next row's first slot after the span (x=150
+instead of 170). The corresponding nonignored control checks that the public
+entry point rejects that tree without geometry writes. A prerequisite is a
+caller-backed cursor state that preserves occupancy, row-height floors and
+ended child IDs through both the row prediction and slot production stages,
+and is reset consistently for each preflight, measurement and placement walk.
+The ordinary compact cursor must remain unchanged in footprint and behavior;
+short state must fail before tree writes. This is not yet a tree-placement
+implementation or a toolkit-walk qualification.
 Actual wider row-span tree placement and an exposed toolkit extended-grid walk
 remain open.
 A standalone optimized probe on the M4 Pro (100 samples, late templates) measured

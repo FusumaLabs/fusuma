@@ -4066,6 +4066,121 @@ mod extended_tree_tests {
         }
     }
 
+    // A longer flat grid, to expose how a crossing span affects the *next* row.
+    #[derive(Clone)]
+    struct WideLong {
+        styles: [Style; 38],
+        sizes: [Size; 38],
+        rects: [Rect; 38],
+        dirty: [Dirty; 38],
+    }
+
+    impl Nodes for WideLong {
+        type Id = usize;
+        fn style(&self, id: usize) -> Style {
+            self.styles[id]
+        }
+        fn parent(&self, id: usize) -> Option<usize> {
+            (id != 0).then_some(0)
+        }
+        fn first_child(&self, id: usize) -> Option<usize> {
+            (id == 0).then_some(1)
+        }
+        fn next_sibling(&self, id: usize) -> Option<usize> {
+            (id > 0 && id < 37).then_some(id + 1)
+        }
+        fn measured(&self, id: usize) -> Size {
+            self.sizes[id]
+        }
+        fn set_measured(&mut self, id: usize, s: Size) {
+            self.sizes[id] = s;
+        }
+        fn rect(&self, id: usize) -> Rect {
+            self.rects[id]
+        }
+        fn set_rect(&mut self, id: usize, r: Rect) {
+            self.rects[id] = r;
+        }
+        fn dirty(&self, id: usize) -> Dirty {
+            self.dirty[id]
+        }
+        fn set_dirty(&mut self, id: usize, d: Dirty) {
+            self.dirty[id] = d;
+        }
+    }
+
+    fn wide_long_crossing_span() -> WideLong {
+        let mut styles = [Style::DEFAULT; 38];
+        styles[0] = Style {
+            width: Length::Fixed(200),
+            height: Length::Fixed(30),
+            cols: 20,
+            align: CrossAlign::Stretch,
+            ..Style::DEFAULT
+        };
+        styles[16].span = 2;
+        styles[16].row_span = 2;
+        WideLong {
+            styles,
+            sizes: [Size::new(1, 2); 38],
+            rects: [Rect::new(7, 8, 9, 10); 38],
+            dirty: [Dirty::ALL; 38],
+        }
+    }
+
+    #[test]
+    fn wide_long_crossing_span_is_rejected_without_tree_writes() {
+        let mut tree = wide_long_crossing_span();
+        let before = tree.clone();
+        let columns = [Track::Fixed(10); 20];
+        let rows = [Track::Fixed(10); 3];
+        let mut output = [0; 23];
+        let mut scratch = [Scratch::default(); 23];
+        assert_eq!(
+            layout_extended(
+                &mut tree,
+                0,
+                Rect::new(0, 0, 200, 30),
+                ExtendedTracks {
+                    columns: &columns,
+                    rows: &rows
+                },
+                ExtendedWorkspace {
+                    output: &mut output,
+                    scratch: &mut scratch
+                }
+            ),
+            Err(ExtendedLayoutError::InvalidSpan)
+        );
+        assert_eq!(tree.rects, before.rects);
+        assert_eq!(tree.sizes, before.sizes);
+        assert_eq!(tree.dirty, before.dirty);
+    }
+
+    /// Run only when implementing a wide cursor: bypassing preflight alone must not qualify this tree.
+    #[test]
+    #[ignore = "wide row-span cursor state is not implemented; this is a desired-geometry regression"]
+    fn regression_wide_row_span_needs_state_in_every_walk() {
+        let mut tree = wide_long_crossing_span();
+        let columns = [10; 20];
+        let rows = [10; 3];
+        // Bypass only the rejection, not the production measure or placement walks.
+        super::layout_with_resolved(
+            &mut tree,
+            0,
+            Rect::new(0, 0, 200, 30),
+            Some(super::ResolvedRoot {
+                columns: &columns,
+                rows: &rows,
+            }),
+        );
+        assert_eq!(
+            (tree.rects[16], tree.rects[35]),
+            (Rect::new(150, 0, 20, 20), Rect::new(170, 10, 10, 10)),
+            "crossing span reaches both rows; the next row skips both occupied columns"
+        );
+    }
+
     #[test]
     fn extended_workspace_requirements_match_all_entry_points() {
         use super::{
