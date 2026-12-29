@@ -547,6 +547,57 @@ mod tests {
         assert_eq!(&out[..3], &[40, 180, 64]);
     }
 
+    // A definite axis with fixed minimums is the supported minmax subset; it does not model
+    // intrinsic item contributions or an indefinite containing size.
+    #[test]
+    fn definite_minmax_redistributes_after_multiple_freeze_passes() {
+        let tracks = [
+            Track::Fixed(7),
+            Track::Fraction { min: 40, weight: 1 },
+            Track::Fraction { min: 31, weight: 1 },
+            Track::Fraction { min: 0, weight: 1 },
+        ];
+        let sentinel = Scratch {
+            width: 999,
+            frozen: true,
+        };
+        let mut widths = [999; 5];
+        let mut scratch = [sentinel; 5];
+        // 122px minus three 3px gaps and 7px fixed leaves 106px. The first
+        // equal share (35⅓) freezes the 40px minimum; the next (33px) does
+        // not freeze 31px, so this is the non-cascading control.
+        assert_eq!(
+            size_axis(&tracks, 122, 3, &mut widths, &mut scratch),
+            Ok(Extent {
+                occupied: 122,
+                unused: 0
+            })
+        );
+        assert_eq!(widths, [7, 40, 33, 33, 999]);
+        // 116 - 9 - 7 = 100: 33⅓ < 40, then 30 < 31. The last
+        // track receives the remaining 29px after a second freeze pass.
+        assert_eq!(
+            size_axis(&tracks, 116, 3, &mut widths, &mut scratch),
+            Ok(Extent {
+                occupied: 116,
+                unused: 0
+            })
+        );
+        assert_eq!(widths, [7, 40, 31, 29, 999]);
+        assert_eq!(scratch[4], sentinel);
+        // The 87px minimum (including gaps) overflows a smaller available
+        // size instead of shrinking any fixed minimum.
+        assert_eq!(
+            size_axis(&tracks, 80, 3, &mut widths, &mut scratch),
+            Ok(Extent {
+                occupied: 87,
+                unused: 0
+            })
+        );
+        assert_eq!(widths, [7, 40, 31, 0, 999]);
+        assert_eq!(scratch[4], sentinel);
+    }
+
     #[test]
     fn fixed_minimum_freezes_and_overflow_is_preserved() {
         let tracks = [
