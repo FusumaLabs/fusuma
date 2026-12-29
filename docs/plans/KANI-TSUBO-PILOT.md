@@ -58,7 +58,7 @@ harnesses cover three-track batches with uniform-but-arbitrary initial values,
 not every batch shape. The single-axis comparison reuses production sizing and
 therefore is a batch segmentation check, not an independent CSS reference.
 
-### Short-buffer partitions (pending hosted proof)
+### Short-buffer partitions (exact-candidate qualification pending)
 
 Hosted `6c488860` timed out after 600 seconds on the unpartitioned short-buffer
 harness; late-invalid and success verified on that exact source. Hosted
@@ -76,13 +76,23 @@ checks remain enabled. The original symbolic-selector harness remains available
 for comparison. The ordinary exhaustive selector/byte control checks the
 mapping, but is not a solver verdict.
 
-This split is a solver-cost experiment, not a verified speedup or passing proof.
-Run `scripts/ci/kani_tsubo.nu <exact-sha> <new-absolute-directory>` on the
-hosted Kani 0.69.0 runner. Also run both intentionally failing nonvacuity
-harnesses `tsubo_extended_batch_extents_zero_nonvacuity` and
-`tsubo_extended_batch_extents_one_nonvacuity` with the same Kani version and
-inspect each failure: it must reach its specifically named `reachable extents`
-assertion, rather than fail on an earlier property or timeout. These controls are
-not included in the mandatory success list. No claims follow until the exact
-candidate yields all required successful verdicts and both expected control
-failures.
+Hosted `52402665640` at `0b8c80e9` reported successful verifier verdicts for
+all six batch partitions/contracts: short output, short scratch, extents zero,
+extents one, late invalid, and success. That run did **not** execute either
+extents nonvacuity control. The separate ordinary three-rectangle damage harness
+timed out without a verdict and made the overall engine gate fail; the fifth
+rectangle passed. No counterexample was reported for that timeout. The damage
+pilot also failed independently and is not included in this extraction. These
+historical results are not qualification of a rebased candidate.
+
+For an exact checkout, dispatch `kani-tsubo.yml` with `expected_sha` and
+`extended_batch=true`. The additional job runs six named proofs and both
+intentionally failing controls. It requires exactly one selected harness,
+verifier success for every proof, and a single failing property with the exact
+named reachability assertion for each control; a compiler error, timeout,
+multiple matched harnesses, unexpected property or missing verdict fails the
+job. It retains separate logs and provenance. The ordinary engine job remains
+unconditional and its damage failure cannot be hidden by this independent
+Tsubo result. Gitea execution is unavailable. The new job still needs a hosted
+run: do not claim exact-candidate proof or nonvacuity before both jobs' receipts
+are inspected.
