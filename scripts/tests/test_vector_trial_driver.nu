@@ -7,7 +7,7 @@ let dir = ($newdir | path expand)
 let helper = ($source | path join scripts/tests/test_vector_trial_abba.nu)
 let latency = ($dir | path join 'latency.nu')
 let profile = ($dir | path join 'profile.nu')
-$"#!/usr/bin/env nu\nuse ($helper) [sample prof]\ndef main [--exact: string, --ignored, --nocapture, --test-threads: string] { sample $env.VECTOR_TRIAL | print }\n" | save $latency
+$"#!/usr/bin/env nu\nuse ($helper) [sample prof]\ndef main [--exact: string, --ignored, --nocapture, --test-threads: string] { if $env.VECTOR_DELAY_US == '0' { sample $env.VECTOR_TRIAL | print } else { sample $env.VECTOR_TRIAL | str replace 'delay_us=0' 'delay_us=1000' | str replace --all '100,100' '1000100,1000100' | print } }\n" | save $latency
 $"#!/usr/bin/env nu\nuse ($helper) [sample prof]\ndef main [--exact: string, --ignored, --nocapture, --test-threads: string] { prof $env.VECTOR_TRIAL | print }\n" | save $profile
 ^chmod +x $latency $profile
 let lsha = (open --raw $latency | hash sha256)
@@ -21,8 +21,10 @@ let host = {observer: synthetic power: battery thermal: synthetic processes: syn
 let conditions = ($dir | path join 'conditions.json'); $host | to json | save $conditions
 let commit = (^git -C $source rev-parse HEAD | str trim)
 let output = ($dir | path join out.json); let raw = ($dir | path join raw)
-let r = (do { ^nu --no-config-file ($source | path join scripts/bench/vector_trial_abba.nu) --source $source --commit $commit --latency-binary $latency --latency-sha $lsha --latency-log $ll --profile-binary $profile --profile-sha $psha --profile-log $pl --case tiny-stable --trial both --adapter 61646170746572 --conditions $conditions --build-command synthetic --pairs 2 --frames 32 --timeout 15 --raw-dir $raw --output $output } | complete)
+let r = (do { ^nu --no-config-file ($source | path join scripts/bench/vector_trial_abba.nu) --source $source --commit $commit --latency-binary $latency --latency-sha $lsha --latency-log $ll --profile-binary $profile --profile-sha $psha --profile-log $pl --case tiny-stable --trial both --adapter 61646170746572 --conditions $conditions --build-command synthetic --pairs 2 --frames 32 --timeout 15 --calibrate-delay-us 1000 --raw-dir $raw --output $output } | complete)
 if $r.exit_code != 0 { print $r.stderr; error make {msg: 'synthetic driver failed'} }
 let audit = (do { ^nu --no-config-file ($source | path join scripts/bench/vector_trial_abba.nu) --audit $output } | complete)
 if $audit.exit_code != 0 { print $audit.stderr; error make {msg: 'synthetic artifact audit failed'} }
-print $"synthetic external driver and audit pass: ($dir)"
+let result = (open $output)
+if ($result.calibration.runs | length) != 4 or $result.calibration.shifts_ns != [1000000.0 1000000.0] { error make {msg: 'synthetic calibration missing or wrong'} }
+print $"synthetic external driver and audit pass; not GPU timing: ($dir)"

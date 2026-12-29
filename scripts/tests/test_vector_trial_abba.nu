@@ -40,6 +40,25 @@ def main [] {
     let conditions = {observer: 'synthetic' power: battery thermal: 'stable' processes: 'none' checks: [{time: '2026-01-01T00:00:00Z' load1: 1 free_bytes: 20000000000} {time: '2026-01-01T00:00:30Z' load1: 1 free_bytes: 20000000000} {time: '2026-01-01T00:01:00Z' load1: 1 free_bytes: 20000000000}]}
     let a = {schema: 1 environment_before: [] environment_after: [] source: '/src' commit: $commit latency_binary: '/bin/latency' profile_binary: '/bin/profile' latency_sha: $sha profile_sha: $ph latency_build: (build /bin/latency [gpu gpu-vector-trials]) profile_build: (build /bin/profile [gpu gpu-vector-trials gpu-profile]) build_command: 'synthetic' rustc_at_run: 'rustc' before: $finger after: $finger case: tiny-stable trial: both frames: 32 pairs: 2 adapter: '61646170746572' conditions: $conditions runs: $runs profiles: $profiles summary: {processes: ($runs | each {|r| {pair: $r.pair trial: $r.trial median_ns: 100.0 p95_ns: 100} }) off_over_trial_median_of_paired_medians: 1.0 off_over_trial_median_of_paired_p95: 1.0}}
     assert (audit-trial $a)
+    mut calibration_runs = []
+    for i in 0..<2 {
+        let order = (if $i == 0 { [0 1000] } else { [1000 0] })
+        for delay in $order {
+            let out = (if $delay == 0 { sample off } else { sample off | str replace 'delay_us=0' 'delay_us=1000' | str replace --all '100,100' '1000100,1000100' })
+            $calibration_runs = ($calibration_runs | append {pair: $i delay_us: $delay binary_sha256: $sha argv: (['/bin/latency'] | append $args) vector_env: (do $env_builder off | upsert VECTOR_DELAY_US ($delay | into string)) started_utc: '2026-01-01T00:04:00Z' exit_code: 0 stdout: $out stderr: '' result: (parse-run $out sumie gpu 32 $delay tiny-stable | get tiny-stable)})
+        }
+    }
+    let calibrated = ($a | insert calibration {delay_us: 1000 runs: $calibration_runs shifts_ns: [1000000.0 1000000.0]})
+    assert (audit-trial $calibrated)
+    let no_shift_out = (sample off | str replace 'delay_us=0' 'delay_us=1000')
+    let no_shift = ($calibrated | upsert calibration.runs.1.stdout $no_shift_out | upsert calibration.runs.1.result (parse-run $no_shift_out sumie gpu 32 1000 tiny-stable | get tiny-stable))
+    rejects { audit-trial $no_shift | ignore }
+    rejects { audit-trial ($calibrated | upsert calibration.shifts_ns [0 0]) | ignore }
+    rejects { audit-trial ($calibrated | upsert calibration.runs.1.result.samples_ns (0..<32 | each { 100 })) | ignore }
+    rejects { audit-trial ($calibrated | upsert calibration.runs.1.vector_env.VECTOR_DELAY_US '0') | ignore }
+    rejects { audit-trial ($calibrated | upsert runs.0.vector_env.VECTOR_DELAY_US '1000') | ignore }
+    rejects { audit-trial ($calibrated | upsert profiles.0.vector_env.VECTOR_DELAY_US '1000') | ignore }
+    rejects { audit-trial ($calibrated | upsert calibration.delay_us 999) | ignore }
     rejects { audit-trial ($a | upsert runs.1.trial off) | ignore }
     rejects { audit-trial ($a | upsert runs.0.stdout ($a.runs.0.stdout | str replace 'profile=false' 'profile=true')) | ignore }
     rejects { audit-trial ($a | upsert runs.0.stdout ($a.runs.0.stdout | str replace 'samples_ns=100' 'samples_ns=NaN')) | ignore }

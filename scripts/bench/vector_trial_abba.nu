@@ -24,7 +24,7 @@ def marker [text: string, name: string] {
     let line = ($rows | first); fields ($line | str substring ($line | str index-of $"($name) ")..)
 }
 def absent [text: string, name: string] { if ($text | str contains $"($name) ") { fail $"unexpected ($name)" } }
-def envs [case: string, trial: string, frames: int] { {VECTOR_CASE: $case VECTOR_TRIAL: $trial VECTOR_FRAMES: ($frames | into string) SUMIE_GPU_REQUIRED: '1' VECTOR_DELAY_US: '0' VECTOR_MODE: 'gpu' VECTOR_ENGINE: 'sumie'} }
+def envs [case: string, trial: string, frames: int, delay: int = 0] { {VECTOR_CASE: $case VECTOR_TRIAL: $trial VECTOR_FRAMES: ($frames | into string) SUMIE_GPU_REQUIRED: '1' VECTOR_DELAY_US: ($delay | into string) VECTOR_MODE: 'gpu' VECTOR_ENGINE: 'sumie'} }
 def gpu-environment [] { $env | transpose name value | where {|x| ($x.name | str starts-with 'WGPU_') or $x.name in [RUSTFLAGS CARGO_ENCODED_RUSTFLAGS VK_ICD_FILENAMES VK_DRIVER_FILES] } | sort-by name }
 def test-args [profile: bool] { if $profile { $PROFILE } else { $LATENCY } }
 def flags [trial: string] { {admission: ($trial in [admission both] | into string) compact: ($trial in [compact both] | into string)} }
@@ -34,12 +34,12 @@ def parity [out: string, case: string, trial: string, frames: int, adapter: stri
     let ix = ($out | str index-of 'TRIAL_PARITY ')
     for n in ['TRIAL_CONFIG ' 'TRIAL_COUNTERS ' 'VECTOR case='] { let at = ($out | str index-of $n); if $at >= 0 and $at < $ix { fail 'parity did not precede measurement' } }
 }
-def parse-latency [r: record, case: string, trial: string, frames: int, adapter: string] {
+def parse-latency [r: record, case: string, trial: string, frames: int, adapter: string, delay: int = 0] {
     completed $r; parity $r.stdout $case $trial $frames $adapter
     absent $r.stdout TRIAL_COUNTERS
     let f = (marker $r.stdout TRIAL_CONFIG)
     if $f != {case: $case trial: $trial profile: 'false' completion: 'external_copy_wait'} { fail 'latency config mismatch' }
-    let result = (parse-run $r.stdout sumie gpu $frames 0 $case | get $case)
+    let result = (parse-run $r.stdout sumie gpu $frames $delay $case | get $case)
     if $result.adapter != $adapter { fail 'adapter mismatch' }
     $result
 }
@@ -57,8 +57,8 @@ def parse-profile [r: record, case: string, trial: string, frames: int, adapter:
     }
     $f
 }
-def child-contract [r: record, bin: string, sha: string, case: string, trial: string, frames: int, profile: bool] {
-    if $r.binary_sha256 != $sha or $r.argv != ([$bin] | append (test-args $profile)) or $r.vector_env != (envs $case $trial $frames) { fail 'child binary, args or environment mismatch' }
+def child-contract [r: record, bin: string, sha: string, case: string, trial: string, frames: int, profile: bool, delay: int = 0] {
+    if $r.binary_sha256 != $sha or $r.argv != ([$bin] | append (test-args $profile)) or $r.vector_env != (envs $case $trial $frames $delay) { fail 'child binary, args or environment mismatch' }
     try { $r.started_utc | into datetime | ignore } catch { fail 'invalid child timestamp' }
 }
 def require-conditions [c: record] {
@@ -79,6 +79,30 @@ def summary [runs: list, pairs: int, trial: string] {
         {median: (($a | math median) / ($b | math median)) p95: ((p95 $a) / (p95 $b))}
     })
     {processes: ($runs | each {|r| {pair: $r.pair trial: $r.trial median_ns: ($r.result.samples_ns | math median) p95_ns: (p95 $r.result.samples_ns)} }) off_over_trial_median_of_paired_medians: ($ratios | get median | math median) off_over_trial_median_of_paired_p95: ($ratios | get p95 | math median)}
+}
+# Independent, opt-in sensitivity calibration: two ABBA pairs, same off renderer and trajectory.
+# Sleep is host time after completion, not GPU work; success is not a performance qualification.
+export def audit-calibration [cal: record, bin: string, sha: string, case: string, frames: int, adapter: string, reference: record] {
+    if $cal.delay_us < 1000 or $cal.delay_us > 50000 or ($cal.runs | length) != 4 { fail 'invalid calibration bounds or count' }
+    mut shifts = []
+    for i in 0..<2 {
+        let order = (if $i == 0 { [0 $cal.delay_us] } else { [$cal.delay_us 0] })
+        mut medians = {}
+        for j in 0..<2 {
+            let delay = ($order | get $j); let r = ($cal.runs | get ($i * 2 + $j))
+            if $r.pair != $i or $r.delay_us != $delay { fail 'calibration order mismatch' }
+            child-contract $r $bin $sha $case off $frames false $delay
+            let result = (parse-latency $r $case off $frames $adapter $delay)
+            if $result != $r.result { fail 'calibration stored latency mismatch' }
+            for k in [geometry geometry_frames checksums paths commands ui_rects warm copies copy_bytes waits records retries attempts adapter] { if ($result | get $k) != ($reference | get $k) { fail $"calibration trajectory mismatch: ($k)" } }
+            $medians = ($medians | upsert (if $delay == 0 { 'baseline' } else { 'delayed' }) ($result.samples_ns | math median))
+        }
+        $shifts = ($shifts | append ($medians.delayed - $medians.baseline))
+    }
+    # Demand both process-pair shifts, rather than a favorable pooled result.
+    if ($shifts | any {|s| $s < ($cal.delay_us * 500) }) { fail 'injected delay not detected in both pairs' }
+    if $cal.shifts_ns != $shifts { fail 'calibration summary mismatch' }
+    true
 }
 export def audit-trial [a: record] {
     if $a.schema != 1 or $a.case not-in $CASES or $a.trial not-in [admission compact both] or $a.frames < 32 or $a.frames > 32736 or $a.pairs < 2 or ($a.pairs mod 2) != 0 { fail 'invalid configuration' }
@@ -113,7 +137,10 @@ export def audit-trial [a: record] {
         child-contract $r $a.profile_binary $a.profile_sha $a.case $t $a.frames true
         if (parse-profile $r $a.case $t $a.frames $a.adapter) != $r.counters { fail 'counter mismatch' }
     }
-    let times = ([$a.runs ...$a.profiles] | flatten | each {|r| $r.started_utc | into datetime })
+    let calibration = ($a | get -o calibration | default null)
+    if $calibration != null { audit-calibration $calibration $a.latency_binary $a.latency_sha $a.case $a.frames $a.adapter $reference | ignore }
+    let cal_runs = (if $calibration == null { [] } else { $calibration.runs })
+    let times = ([$a.runs ...$a.profiles ...$cal_runs] | flatten | each {|r| $r.started_utc | into datetime })
     if $times != ($times | sort) { fail 'process timestamps out of order' }
     let last_check = ($a.conditions.checks | last | get time | into datetime)
     let first_run = ($times | first)
@@ -127,10 +154,11 @@ def fingerprint [source: string, latency: string, profile: string, revision: str
     if (digest $SELF) != (digest ($base | path join 'vector_trial_abba.nu')) { fail 'runner not from frozen source' }
     {revision: $revision lock: (digest ($source | path join Cargo.lock)) runner: (digest $SELF) parser: (digest ($base | path join 'dynamic_vector.nu')) cohort: (digest ($base | path join 'dynamic_vector_cohort.nu')) latency_sha: (digest $latency) profile_sha: (digest $profile)}
 }
-def main [--source: path --commit: string --latency-binary: path --latency-sha: string --latency-log: path --profile-binary: path --profile-sha: string --profile-log: path --case: string --trial: string --adapter: string --conditions: path --build-command: string --pairs: int = 20 --frames: int = 128 --timeout: int = 600 --raw-dir: path --output: path --audit: path] {
+def main [--source: path --commit: string --latency-binary: path --latency-sha: string --latency-log: path --profile-binary: path --profile-sha: string --profile-log: path --case: string --trial: string --adapter: string --conditions: path --build-command: string --pairs: int = 20 --frames: int = 128 --timeout: int = 600 --calibrate-delay-us: int = 0 --raw-dir: path --output: path --audit: path] {
     if $audit != null { let a = (open $audit); audit-trial $a | ignore; print 'PASS: audited matched trial receipts'; return }
     if ([$source $commit $latency_binary $latency_sha $latency_log $profile_binary $profile_sha $profile_log $case $trial $adapter $conditions $build_command $raw_dir $output] | any {|x| $x == null }) { fail 'missing required argument' }
     if $pairs < 2 or ($pairs mod 2) != 0 or $frames < 32 or $frames > 32736 or $timeout < 1 or $case not-in $CASES or $trial not-in [admission compact both] or $commit !~ '^[0-9a-f]{40}$' or $latency_sha !~ '^[0-9a-f]{64}$' or $profile_sha !~ '^[0-9a-f]{64}$' or $latency_sha == $profile_sha or $adapter !~ '^([0-9a-f]{2})+$' { fail 'invalid run arguments' }
+    if $calibrate_delay_us != 0 and ($calibrate_delay_us < 1000 or $calibrate_delay_us > 50000) { fail 'calibration delay must be 1000..50000 microseconds' }
     verify-timeout
     let source = ($source | path expand); let lat = ($latency_binary | path expand); let prof = ($profile_binary | path expand); let raw = ($raw_dir | path expand); let out = ($output | path expand)
     if ($raw | path exists) or ($out | path exists) or ($raw | str starts-with $"($source)/") or ($out | str starts-with $"($source)/") or $raw == $source or $out == $source { fail 'output must be new and outside source' }
@@ -157,8 +185,24 @@ def main [--source: path --commit: string --latency-binary: path --latency-sha: 
         let r = (run-child $prof $profile_sha $PROFILE (envs $case $t $frames) $timeout ($raw | path join $"profile-($t).json"))
         $profiles = ($profiles | append ($r | merge {trial: $t counters: (parse-profile $r $case $t $frames $adapter)}))
     }
+    let calibration = (if $calibrate_delay_us != 0 {
+        mut cal_runs = []
+        mut shifts = []
+        for i in 0..<2 {
+            let order = (if $i == 0 { [0 $calibrate_delay_us] } else { [$calibrate_delay_us 0] })
+            mut medians = {}
+            for delay in $order {
+                let r = (run-child $lat $latency_sha $LATENCY (envs $case off $frames $delay) $timeout ($raw | path join $"calibration-($i)-($delay).json"))
+                let result = (parse-latency $r $case off $frames $adapter $delay)
+                $medians = ($medians | upsert (if $delay == 0 { 'baseline' } else { 'delayed' }) ($result.samples_ns | math median))
+                $cal_runs = ($cal_runs | append ($r | merge {pair: $i delay_us: $delay result: $result}))
+            }
+            $shifts = ($shifts | append ($medians.delayed - $medians.baseline))
+        }
+        {delay_us: $calibrate_delay_us runs: $cal_runs shifts_ns: $shifts}
+    } else { null })
     let after = (fingerprint $source $lat $prof $commit)
     let environment_after = (gpu-environment)
-    let a = {schema: 1 environment_before: $environment_before environment_after: $environment_after source: $source commit: $commit latency_binary: $lat profile_binary: $prof latency_sha: $latency_sha profile_sha: $profile_sha latency_build: $lb profile_build: $pb build_command: $build_command rustc_at_run: $rustc before: $before after: $after case: $case trial: $trial frames: $frames pairs: $pairs adapter: $adapter conditions: $c runs: $runs profiles: $profiles summary: (summary $runs $pairs $trial)}
+    let a = {schema: 1 environment_before: $environment_before environment_after: $environment_after source: $source commit: $commit latency_binary: $lat profile_binary: $prof latency_sha: $latency_sha profile_sha: $profile_sha latency_build: $lb profile_build: $pb build_command: $build_command rustc_at_run: $rustc before: $before after: $after case: $case trial: $trial frames: $frames pairs: $pairs adapter: $adapter conditions: $c runs: $runs profiles: $profiles calibration: $calibration summary: (summary $runs $pairs $trial)}
     audit-trial $a | ignore; $a | to json --indent 2 | save $out; print ($a.summary | to json)
 }
