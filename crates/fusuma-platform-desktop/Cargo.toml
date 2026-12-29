@@ -44,6 +44,8 @@ accesskit_winit = { version = "0.34", optional = true }
 
 [features]
 default = []
+# Opt-in desktop app-thread frame diagnostics; inactive unless FUSUMA_FRAME_TRACE is set.
+frame-telemetry = []
 accessibility = ["dep:fusuma-access", "dep:accesskit_winit"]
 # Draw on the GPU (sumie's GPU engine) when there is one.
 gpu = ["fusuma/gpu", "dep:pollster"]
