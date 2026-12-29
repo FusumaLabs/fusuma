@@ -31,7 +31,7 @@ export def harnesses [] {
         {crate: sumie, name: sumie_rgb565_mix_exact}
         {crate: sumie, name: sumie_visible_row_index_bounds}
         {crate: sumie, name: sumie_rgba_blend_opaque_exact}
-        {crate: fusuma-ui, name: damage_three_rectangles_coverage_and_bounds, cargo_flags: [--no-default-features]}
+        {crate: fusuma-ui, name: damage_three_rectangles_coverage_and_bounds, cargo_flags: [--no-default-features], timeout: '900s'}
         {crate: fusuma-ui, name: damage_fifth_disjoint_rect_preserves_coverage, cargo_flags: [--no-default-features]}
         {crate: fusuma-platform-desktop, name: android_utf8_utf16_boundaries_round_trip, cargo_flags: [--no-default-features]}
     ]
@@ -58,7 +58,10 @@ def main [expected: string, output: path] {
         print $'Proving ($h.crate)::($h.name)'
         # A hung solver is a recorded failure, not a missing or successful verdict.
         let flags = ($h.cargo_flags? | default [])
-        let result = (do { ^timeout 600s cargo kani -p $h.crate --harness $h.name ...$flags } | complete)
+        # The three-rectangle proof succeeded in 582s on the same toolchain;
+        # 600s leaves too little headroom for solver and runner variation.
+        let budget = ($h.timeout? | default '600s')
+        let result = (do { ^timeout $budget cargo kani -p $h.crate --harness $h.name ...$flags } | complete)
         $result.stdout | ansi strip | save ($out | path join $'($h.name).stdout.log')
         $result.stderr | ansi strip | save ($out | path join $'($h.name).stderr.log')
         {crate: $h.crate, harness: $h.name, exit_code: $result.exit_code, success: ($result.exit_code == 0 and ($result.stdout | str contains 'VERIFICATION:- SUCCESSFUL'))} | to json --indent 2 | save ($out | path join $'($h.name).json')

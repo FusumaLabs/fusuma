@@ -16,6 +16,7 @@ def 'test kani: exact tracked source required' [] {
 def 'test kani: success needs both successful process and verifier verdict' [] {
     require-verdict {exit_code: 0, stdout: 'VERIFICATION:- SUCCESSFUL'}
     assert error {|| require-verdict {exit_code: 1, stdout: 'VERIFICATION:- SUCCESSFUL'} }
+    assert error {|| require-verdict {exit_code: 124, stdout: 'VERIFICATION:- SUCCESSFUL'} }
     assert error {|| require-verdict {exit_code: 0, stdout: 'harness skipped'} }
     assert error {|| require-verdict {exit_code: 0, stdout: 'VERIFICATION:- FAILED'} }
 }
@@ -48,6 +49,8 @@ def 'test kani: all named engine harnesses are independently recorded' [] {
     }
     assert equal ($h | where crate == sumie | length) 3
     assert equal ($h | where crate == fusuma-ui | length) 2
+    assert equal ($h | where name == damage_three_rectangles_coverage_and_bounds | get timeout) ['900s']
+    assert equal ($h | where name != damage_three_rectangles_coverage_and_bounds | where timeout? != null | length) 0
     assert equal ($h | where crate == fusuma-platform-desktop | get cargo_flags.0) [--no-default-features]
     # All selector residues and the two possible extents lengths are required.
     # The marker and frozen values stay symbolic and each proof uses the same
