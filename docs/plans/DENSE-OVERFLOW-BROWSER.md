@@ -21,15 +21,15 @@ provides 128 bytes and this fixture uses at most 16 children. This does not
 qualify fixed/no-alloc dense parity, arbitrary CSS, or physical presentation.
 
 The compact equal-grid correction distributes the remaining pixels at rounded
-cumulative boundaries for definite grids up to eight columns. Intrinsic grids
-are unchanged. Equal grids wider than eight retain the former uniform floor:
-**non-divisible wider grids remain open**. Three experimental 9-, 12- and
-16-column dense cases with divisible widths failed in hosted run `52387177956`:
-current dense packing is limited to eight columns, and the toolkit cannot
-represent span 16. These unsupported cases are not included in the permanent
-87-case gate; wider dense packing and a separate representation decision remain
-open. The 8-column width array stays on the stack, with no change to
-node or track representation, allocation, or grid preflight.
+cumulative boundaries for definite grids up to eight columns. That correction
+left intrinsic grids unchanged. Three experimental 9-, 12- and 16-column
+cases failed in historical run `52387177956`, before wider packing landed.
+The [separate wide gate](DENSE-WIDE-PILOT.md) exercises 9–16 columns with
+divisible widths and a maximum child span of 15; it does not extend the
+87-case compact fixture. The caller-owned wider equal-grid path now supports
+cumulative widths when given its required storage; this is not a guarantee
+for every wider grid or fallback path. The toolkit still cannot represent
+span 16.
 
 The Chromium workflow runs this differential as part of a reusable
 `workflow_call`, including the weekly scheduled oracle, and permits manual dispatch with

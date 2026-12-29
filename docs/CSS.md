@@ -42,7 +42,7 @@ Legend: **yes**, **partly** (what is missing is said), **no, by choice**, **no, 
 | `repeat(auto-fill, ...)`, `auto-fit` | partly: `auto_fill` counts fitting equal columns; not general CSS repeat, auto-fit collapsing or track-list semantics | `tsubo/src/areas.rs` |
 | `grid-column` / `grid-row` spans | yes: `Style::span` | |
 | `grid-template-areas` | yes: `Areas` | `tsubo/src/areas.rs` |
-| `grid-auto-flow: dense` | yes: `Style::dense` (2 to 8 columns, needs `alloc`) | `tsubo/src/dense.rs` |
+| `grid-auto-flow: row dense` | `Style::dense`: 2–16 columns in the alloc toolkit (`box-model`); standalone Tsubo uses caller-supplied row scratch. Toolkit column spans are 1–15. | `tsubo/src/dense.rs` |
 | `justify-items`, `align-items`, `justify-self` | yes: `Style::justify_items`, `justify_self` | |
 | `align-content`, `justify-content` on the tracks | partly: auto-row `align_content`; not general track distribution | `box-model`; `fusuma-ui/src/tree.rs` |
 | `subgrid` (Level 2) | no, by choice | |
