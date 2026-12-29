@@ -1,16 +1,10 @@
-# Synthetic executables and a timeout stub only: no renderer or real timing.
+# Synthetic renderer executables under the real host timeout: no renderer or benchmark timing.
 # Requires a clean committed source tree because the driver verifies source identity.
 const source = (path self | path dirname | path dirname | path dirname | path expand)
 let newdir = $'/tmp/sumie/trial-fake-(random uuid)'
 mkdir $newdir
 let dir = ($newdir | path expand)
 let helper = ($source | path join scripts/tests/test_vector_trial_abba.nu)
-let fakebin = ($dir | path join fakebin); mkdir $fakebin
-let timeout_stub = ($fakebin | path join timeout)
-'#!/usr/bin/env nu
-def main [--version, --signal: string, --kill-after: string, --exact: string, --ignored, --nocapture, --test-threads: string, duration: string = "", executable: string = ""] { if $version { print "synthetic GNU coreutils"; return }; run-external $executable ...["--exact" $exact "--ignored" "--nocapture" "--test-threads" $test_threads] }
-' | save $timeout_stub
-^chmod +x $timeout_stub
 let latency = ($dir | path join 'latency.nu')
 let profile = ($dir | path join 'profile.nu')
 $"#!/usr/bin/env nu\nuse ($helper) [sample prof]\ndef main [--exact: string, --ignored, --nocapture, --test-threads: string] { sample $env.VECTOR_TRIAL | print }\n" | save $latency
@@ -27,7 +21,7 @@ let host = {observer: synthetic power: battery thermal: synthetic processes: syn
 let conditions = ($dir | path join 'conditions.json'); $host | to json | save $conditions
 let commit = (^git -C $source rev-parse HEAD | str trim)
 let output = ($dir | path join out.json); let raw = ($dir | path join raw)
-let r = (with-env {PATH: ([$fakebin] | append ($env.PATH | split row (char esep)))} { do { ^nu --no-config-file ($source | path join scripts/bench/vector_trial_abba.nu) --source $source --commit $commit --latency-binary $latency --latency-sha $lsha --latency-log $ll --profile-binary $profile --profile-sha $psha --profile-log $pl --case tiny-stable --trial both --adapter 61646170746572 --conditions $conditions --build-command synthetic --pairs 2 --frames 32 --timeout 15 --raw-dir $raw --output $output } | complete })
+let r = (do { ^nu --no-config-file ($source | path join scripts/bench/vector_trial_abba.nu) --source $source --commit $commit --latency-binary $latency --latency-sha $lsha --latency-log $ll --profile-binary $profile --profile-sha $psha --profile-log $pl --case tiny-stable --trial both --adapter 61646170746572 --conditions $conditions --build-command synthetic --pairs 2 --frames 32 --timeout 15 --raw-dir $raw --output $output } | complete)
 if $r.exit_code != 0 { print $r.stderr; error make {msg: 'synthetic driver failed'} }
 let audit = (do { ^nu --no-config-file ($source | path join scripts/bench/vector_trial_abba.nu) --audit $output } | complete)
 if $audit.exit_code != 0 { print $audit.stderr; error make {msg: 'synthetic artifact audit failed'} }

@@ -1,6 +1,6 @@
 #!/usr/bin/env nu
 # Matched Sumie trial vs off. Measurements are host-observed completed copies, not display latency.
-use dynamic_vector.nu [parse-run completed run-child require-binary]
+use dynamic_vector.nu [parse-run completed run-child require-binary verify-timeout]
 use dynamic_vector_cohort.nu [build-log-receipt]
 const CASES = [tiny-stable tiny-cycle tiny-stream large-stable large-cycle large-stream]
 const LATENCY = ['--exact' 'vector_trial::benchmark_path_trial' '--ignored' '--nocapture' '--test-threads=1']
@@ -131,7 +131,7 @@ def main [--source: path --commit: string --latency-binary: path --latency-sha: 
     if $audit != null { let a = (open $audit); audit-trial $a | ignore; print 'PASS: audited matched trial receipts'; return }
     if ([$source $commit $latency_binary $latency_sha $latency_log $profile_binary $profile_sha $profile_log $case $trial $adapter $conditions $build_command $raw_dir $output] | any {|x| $x == null }) { fail 'missing required argument' }
     if $pairs < 2 or ($pairs mod 2) != 0 or $frames < 32 or $frames > 32736 or $timeout < 1 or $case not-in $CASES or $trial not-in [admission compact both] or $commit !~ '^[0-9a-f]{40}$' or $latency_sha !~ '^[0-9a-f]{64}$' or $profile_sha !~ '^[0-9a-f]{64}$' or $latency_sha == $profile_sha or $adapter !~ '^([0-9a-f]{2})+$' { fail 'invalid run arguments' }
-    if ((which timeout | length) == 0) or not (cmd timeout ['--version'] | str contains 'GNU coreutils') { fail 'GNU timeout required' }
+    verify-timeout
     let source = ($source | path expand); let lat = ($latency_binary | path expand); let prof = ($profile_binary | path expand); let raw = ($raw_dir | path expand); let out = ($output | path expand)
     if ($raw | path exists) or ($out | path exists) or ($raw | str starts-with $"($source)/") or ($out | str starts-with $"($source)/") or $raw == $source or $out == $source { fail 'output must be new and outside source' }
     let c = (open $conditions); require-conditions $c

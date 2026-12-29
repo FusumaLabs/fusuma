@@ -166,6 +166,22 @@ export def summarize [runs: list, pairs: int, budget_ns: int] {
     $out
 }
 
+# Require the timeout available on this host to propagate errors and forcibly tear down a TERM-resistant
+# process group. This executes only a short owned shell/sleep probe, never a renderer or a benchmark.
+export def verify-timeout [] {
+    if (which timeout | is-empty) { fail 'timeout is required' }
+    let normal = (do { ^timeout --signal=TERM --kill-after=1s 2s /bin/sh -c 'exit 7' } | complete)
+    if $normal.exit_code != 7 { fail 'timeout does not propagate child failure' }
+    let probe = (do { ^timeout --signal=TERM --kill-after=1s 1s /bin/sh -c 'trap "" TERM; /bin/sleep 5 & echo "$$ $!"; wait; echo SURVIVED' } | complete)
+    let pids = ($probe.stdout | str trim | split row ' ')
+    if $probe.exit_code not-in [124 137 -9] or ($pids | length) != 2 or ($pids | any {|p| $p !~ '^\d+$' }) { fail 'timeout did not forcibly stop probe' }
+    for pid in $pids {
+        let alive = (do { ^/bin/kill -0 $pid } | complete)
+        let listing = (do { ^/bin/ps -p $pid -o 'pid=' } | complete)
+        if $alive.exit_code == 0 or $listing.exit_code != 1 or not ($listing.stdout | str trim | is-empty) or not ($listing.stderr | str trim | is-empty) { fail 'timeout probe process survived or teardown is unverified' }
+    }
+}
+
 # A subprocess must report one complete, unambiguous libtest summary. Checking
 # only for a success substring accepts truncated and contradictory receipts.
 export def completed [r: record] {
