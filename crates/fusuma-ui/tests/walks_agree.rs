@@ -2606,6 +2606,68 @@ fn lay04_grid_scratch_geometry() {
     }
 }
 
+/// A shrinkable first child must remain correct when its column is resized and restored.
+#[test]
+fn regression_column_shrink_retained_matches_fresh_and_taffy() {
+    use taffy::prelude as t;
+    use taffy::prelude::{FromLength as _, TaffyMaxContent as _};
+
+    let mut fixture = flex_fixture("column-wrap-flex-shrink");
+    let (mut tree, ids) = build_toolkit(&fixture.specs);
+    let mut pixels = [0u16; 1];
+    let screen = Embedded::new(Frame::new(1, 1, &mut pixels[..]).unwrap());
+    let bounds = Rect::new(0, 0, SCREEN.0, SCREEN.1);
+    let mut standalone = BenchFlat {
+        dirty: vec![tsubo::tree::Dirty::ALL; fixture.specs.len()],
+        flat: build_flat(&fixture.specs, false, 128),
+    };
+    let mut oracle_style = fixture.oracle.style(fixture.root).unwrap().clone();
+    for height in [100, 120, 100] {
+        fixture.specs[1].height = Length::Fixed(height);
+        tree.set_style(ids[1], ui_style(&fixture.specs[1]));
+        tree.update(&screen, &Theme::CYBERDECK, bounds);
+        standalone.flat.style[1].height = Length::Fixed(height);
+        tsubo::tree::mark(&mut standalone, 1);
+        layout(&mut standalone, 0, bounds);
+        let ui: Vec<_> = ids.iter().map(|&id| tree.rect(id).unwrap()).collect();
+        let plain: Vec<_> = standalone
+            .flat
+            .rect
+            .iter()
+            .map(|r| Rect::new(r.x, r.y, r.w, r.h))
+            .collect();
+        assert_eq!(ui, ours(&fixture.specs), "toolkit retained height {height}");
+        assert_eq!(
+            plain,
+            theirs(&fixture.specs),
+            "standalone retained height {height}"
+        );
+        assert_eq!(ui, plain, "walk parity height {height}");
+        oracle_style.size.height = t::Dimension::from_length(height as f32);
+        fixture
+            .oracle
+            .set_style(fixture.root, oracle_style.clone())
+            .unwrap();
+        fixture
+            .oracle
+            .compute_layout(fixture.root, t::Size::MAX_CONTENT)
+            .unwrap();
+        for (index, &id) in fixture.children.iter().enumerate() {
+            let rect = fixture.oracle.layout(id).unwrap();
+            assert_eq!(
+                ui[index + 2],
+                Rect::new(
+                    rect.location.x as i32,
+                    rect.location.y as i32,
+                    rect.size.width as u32,
+                    rect.size.height as u32
+                ),
+                "Taffy child {index}, height {height}"
+            );
+        }
+    }
+}
+
 /// Alternating a flow width or height in three retained trees. Batch averages are not per-layout p95.
 #[test]
 #[ignore = "a benchmark: run by hand"]
