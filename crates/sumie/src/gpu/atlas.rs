@@ -23,6 +23,7 @@ pub(crate) struct Atlas {
     /// What was placed and is not on the GPU yet, and where in the region it starts.
     upload: Vec<u8>,
     upload_from: u32,
+    sent: core::cell::Cell<bool>,
 }
 
 impl Atlas {
@@ -40,6 +41,9 @@ impl Atlas {
         let n = u32::try_from(bytes.len().next_multiple_of(4)).ok()?;
         if n > self.size - self.next {
             return None;
+        }
+        if self.sent.replace(false) {
+            self.upload.clear();
         }
         if self.upload.is_empty() {
             self.upload_from = self.next;
@@ -71,20 +75,44 @@ impl Atlas {
         self.upload.clear();
     }
 
+    /// Whether a padded insertion would take a deferred batch over its byte budget.
+    pub fn exceeds_batch(&self, len: usize, budget: usize) -> bool {
+        let pending = self.upload().map_or(0, |(_, bytes)| bytes.len());
+        let padded = len.saturating_add(3) & !3;
+        pending.saturating_add(padded) > budget
+    }
+
     /// What was placed and is not on the GPU yet, and where in the buffer it goes.
     pub fn upload(&self) -> Option<(u32, &[u8])> {
-        (!self.upload.is_empty()).then_some((self.base + self.upload_from, self.upload.as_slice()))
+        (!self.sent.get() && !self.upload.is_empty())
+            .then_some((self.base + self.upload_from, self.upload.as_slice()))
     }
 
     /// After [`upload`](Self::upload): the bytes went up.
-    pub fn uploaded(&mut self) {
-        self.upload.clear();
+    pub fn uploaded(&self) {
+        self.sent.set(true);
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn deferred_budget_counts_only_unsent_padded_bytes() {
+        let mut a = Atlas::new(100, 32);
+        assert_eq!(a.put(&[1; 5]), Some(100));
+        assert!(!a.exceeds_batch(4, 12));
+        assert!(a.exceeds_batch(5, 12));
+        a.uploaded();
+        assert!(!a.exceeds_batch(5, 12));
+        assert_eq!(a.put(&[2; 5]), Some(108));
+        assert_eq!(a.upload(), Some((108, &[2, 2, 2, 2, 2, 0, 0, 0][..])));
+        a.empty();
+        assert!(a.upload().is_none());
+        assert_eq!(a.put(&[3; 1]), Some(100));
+        assert_eq!(a.upload(), Some((100, &[3, 0, 0, 0][..])));
+    }
 
     #[test]
     fn places_follow_one_another_on_whole_words_and_go_up_together() {

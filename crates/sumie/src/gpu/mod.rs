@@ -1385,6 +1385,9 @@ impl Gpu {
 
     /// Draws the sprites and quads that are waiting.
     fn draw_sprites(&self) {
+        if let Some(g) = self.glyphs.as_ref() {
+            self.upload_atlas(&g.atlas);
+        }
         let mut pending = self.pending.borrow_mut();
         if pending.runs.is_empty() {
             return;
@@ -2160,19 +2163,30 @@ impl Gpu {
         ok
     }
 
-    /// Uploads the complete coverage once per atlas generation, including on its first draw.
+    /// Stages coverage once per atlas generation, to be uploaded before its first draw.
     fn atlas_path(&mut self, cut: &mut kept::Cut) {
-        if let Some(g) = self.glyphs.as_mut()
-            && cut
-                .atlas
-                .is_none_or(|(generation, _)| generation != g.atlas.generation)
+        // Bound deferred bytes. A single larger mask keeps the immediate upload behavior.
+        const BATCH_BYTES: usize = 256 * 1024;
+        let Some(g) = self.glyphs.as_ref() else {
+            return;
+        };
+        if cut
+            .atlas
+            .is_some_and(|(generation, _)| generation == g.atlas.generation)
         {
-            cut.atlas = g.atlas.put(&cut.bytes).map(|at| (g.atlas.generation, at));
-            let mut atlas = core::mem::take(&mut g.atlas);
-            self.upload_atlas(&mut atlas);
-            if let Some(g) = self.glyphs.as_mut() {
-                g.atlas = atlas;
-            }
+            return;
+        }
+        if g.atlas.exceeds_batch(cut.bytes.len(), BATCH_BYTES) {
+            self.upload_atlas(&g.atlas);
+        }
+        let Some(g) = self.glyphs.as_mut() else {
+            return;
+        };
+        cut.atlas = g.atlas.put(&cut.bytes).map(|at| (g.atlas.generation, at));
+        if cut.bytes.len() > BATCH_BYTES
+            && let Some(g) = self.glyphs.as_ref()
+        {
+            self.upload_atlas(&g.atlas);
         }
     }
 
@@ -2474,13 +2488,12 @@ impl Gpu {
             return Some(at / 4);
         }
         self.atlas_room();
+        self.upload_atlas(&self.glyphs.as_ref()?.atlas);
         let g = self.glyphs.as_mut()?;
         let at = g.atlas.put(bytes)?;
         g.atlas.pictures.insert(id, (at, w, h));
-        let mut atlas = core::mem::take(&mut g.atlas);
-        self.upload_atlas(&mut atlas);
-        if let Some(g) = self.glyphs.as_mut() {
-            g.atlas = atlas;
+        if let Some(g) = self.glyphs.as_ref() {
+            self.upload_atlas(&g.atlas);
         }
         Some(at / 4)
     }
@@ -2646,7 +2659,7 @@ impl Gpu {
 
     /// Puts on the glyphs in `sink`, a quad each. They are inside the clip, and so inside the picture.
     fn put_glyphs(&mut self, sink: &mut GlyphSink) {
-        self.upload_atlas(&mut sink.atlas);
+        self.upload_atlas(&sink.atlas);
         let rounds = self.cpu.get_mut().rounds();
         for &SunkGlyph {
             area,
@@ -2688,7 +2701,7 @@ impl Gpu {
     }
 
     /// Sends what was placed in `atlas` to the GPU: it is there before the next submission's commands.
-    fn upload_atlas(&self, atlas: &mut atlas::Atlas) {
+    fn upload_atlas(&self, atlas: &atlas::Atlas) {
         if let Some((at, bytes)) = atlas.upload() {
             #[cfg(all(feature = "gpu-profile", not(target_arch = "wasm32")))]
             let begin = std::time::Instant::now();
@@ -3356,6 +3369,9 @@ impl Renderer for Gpu {
         // that does not fit the CPU engine draws, and it is put on after).
         self.put_drawn();
         self.atlas_room();
+        if let Some(g) = self.glyphs.as_ref() {
+            self.upload_atlas(&g.atlas);
+        }
         let mut sink = self.glyphs.take().unwrap_or_default();
         sink.glyphs.clear();
         sink.alpha.clear();
@@ -3453,6 +3469,53 @@ impl Gpu {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[cfg(feature = "gpu-profile")]
+    #[test]
+    fn regression_atlas_path_budget_and_oversized_immediate_upload() {
+        let mut g = match Gpu::new(8, 8) {
+            Ok(g) => g,
+            Err(e) if std::env::var_os("SUMIE_GPU_REQUIRED").is_some() => panic!("{e}"),
+            Err(e) => {
+                std::eprintln!("atlas budget test skipped: {e}");
+                return;
+            }
+        };
+        let before = g.trace();
+        let mut one = kept::Cut {
+            bytes: alloc::vec![3; 128 * 1024],
+            ..kept::Cut::default()
+        };
+        let mut two = kept::Cut {
+            bytes: alloc::vec![4; 128 * 1024],
+            ..kept::Cut::default()
+        };
+        let mut three = kept::Cut {
+            bytes: alloc::vec![5; 4],
+            ..kept::Cut::default()
+        };
+        let mut large = kept::Cut {
+            bytes: alloc::vec![6; 256 * 1024 + 4],
+            ..kept::Cut::default()
+        };
+        g.atlas_path(&mut one);
+        g.atlas_path(&mut two);
+        assert_eq!(g.trace().atlas_uploads - before.atlas_uploads, 0);
+        g.atlas_path(&mut three);
+        assert_eq!(g.trace().atlas_uploads - before.atlas_uploads, 1);
+        assert_eq!(g.trace().atlas_bytes - before.atlas_bytes, 256 * 1024);
+        g.atlas_path(&mut large);
+        assert_eq!(g.trace().atlas_uploads - before.atlas_uploads, 3);
+        assert_eq!(g.trace().atlas_bytes - before.atlas_bytes, 512 * 1024 + 8);
+        assert!(
+            one.atlas.is_some()
+                && two.atlas.is_some()
+                && three.atlas.is_some()
+                && large.atlas.is_some()
+        );
+        g.flush();
+        assert_eq!(g.trace().atlas_uploads - before.atlas_uploads, 3);
+    }
 
     // Advance the counter to rollover without billions of clips. Neither the stored GPU
     // mask nor its serial is edited, so the fixture exercises rollover invalidation itself.

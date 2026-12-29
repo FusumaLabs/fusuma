@@ -1774,6 +1774,107 @@ fn regression_pending_atlas_paths_and_pictures_survive_rotation_and_fallback() {
     );
 }
 
+/// Path masks must arrive before interleaved glyphs and kept images consume the atlas.
+#[test]
+fn regression_batched_paths_before_glyphs_and_images_match_cpu() {
+    use fusuma_render::{Image, PathCmd, TextStyle};
+
+    fn paths<R: Renderer>(r: &mut R)
+    where
+        R::Error: core::fmt::Debug,
+    {
+        r.clear(Color::rgb(7, 11, 13)).unwrap();
+        for k in 0..12 {
+            let x = k * 7;
+            let p = [
+                PathCmd::MoveTo(Point::new(x, 2)),
+                PathCmd::LineTo(Point::new(x + 6 + k, 21)),
+                PathCmd::LineTo(Point::new(x + 1, 26)),
+                PathCmd::Close,
+            ];
+            r.fill_path(&p, Color::rgb(70 + k as u8 * 8, 120, 200))
+                .unwrap();
+        }
+    }
+    fn rest<R: Renderer>(r: &mut R)
+    where
+        R::Error: core::fmt::Debug,
+    {
+        let rgba = [35, 185, 90, 255].repeat(10 * 10);
+        let img = Image::new(10, 10, &rgba).unwrap().keep(849);
+        r.draw_image(&img, Point::new(2, 30)).unwrap();
+        r.draw_text(
+            "atlas",
+            Point::new(20, 29),
+            &TextStyle::new(16, Color::WHITE),
+        )
+        .unwrap();
+    }
+    let Some(mut g) = gpu(128, 64) else { return };
+    let mut c = cpu_twin(128, 64);
+    #[cfg(feature = "gpu-profile")]
+    let before = g.trace();
+    paths(&mut g);
+    paths(&mut c);
+    #[cfg(feature = "gpu-profile")]
+    {
+        let t = g.trace();
+        assert_eq!(t.path_misses - before.path_misses, 12);
+        assert_eq!(
+            t.atlas_uploads - before.atlas_uploads,
+            0,
+            "paths must remain pending until consumed"
+        );
+    }
+    rest(&mut g);
+    rest(&mut c);
+    let (mean, most, at) = apart(&g, &c, 128, 64);
+    same(most, mean, at);
+    #[cfg(feature = "gpu-profile")]
+    {
+        let t = g.trace();
+        assert!(t.atlas_uploads - before.atlas_uploads < 12);
+        assert!(t.glyph_atlas_misses > before.glyph_atlas_misses);
+    }
+}
+
+/// The deferred byte budget flushes before a consuming draw, without losing its queued paths.
+#[cfg(feature = "gpu-profile")]
+#[test]
+fn regression_batched_path_upload_budget_flushes_before_draw() {
+    use fusuma_render::PathCmd;
+    fn paint<R: Renderer>(r: &mut R)
+    where
+        R::Error: core::fmt::Debug,
+    {
+        r.clear(Color::rgb(7, 11, 13)).unwrap();
+        for k in 0..400 {
+            let p = [
+                PathCmd::MoveTo(Point::new(1, 1)),
+                PathCmd::LineTo(Point::new(240, 2 + k % 160)),
+                PathCmd::LineTo(Point::new(2 + k / 160, 240)),
+                PathCmd::Close,
+            ];
+            r.fill_path(&p, Color::rgb(90, 130, 170)).unwrap();
+        }
+    }
+    let Some(mut g) = gpu(256, 256) else { return };
+    let mut c = cpu_twin(256, 256);
+    let before = g.trace();
+    paint(&mut g);
+    let pending = g.trace();
+    assert_eq!(pending.path_misses - before.path_misses, 400);
+    assert_eq!(pending.draw_submits - before.draw_submits, 0);
+    assert!(
+        pending.atlas_uploads > before.atlas_uploads,
+        "budget must flush before draw"
+    );
+    assert!(pending.atlas_bytes >= 256 * 1024 - 4096);
+    paint(&mut c);
+    let (mean, most, at) = apart(&g, &c, 256, 256);
+    same(most, mean, at);
+}
+
 /// Shadows, elevations (cut out and not, corners of their own) and inner shadows, over the picture's edge, moved,
 /// inside a rounded clip and a clip by a path.
 fn shadows<R: Renderer>(r: &mut R)
