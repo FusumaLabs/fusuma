@@ -4,6 +4,8 @@ mod canvas;
 mod clip;
 /// Opt-in app-thread editor request transport; not an OS input-method adapter.
 pub mod editor_bridge;
+#[cfg(feature = "frame-telemetry")]
+mod frame_trace;
 mod input;
 mod plan;
 mod present;
@@ -486,6 +488,8 @@ struct State<A> {
     canvas: Canvas,
     shell: Shell<A>,
     started: Instant,
+    #[cfg(feature = "frame-telemetry")]
+    frame_trace: frame_trace::Trace,
     cursor: Option<fusuma::render::Point>,
     /// A finger has touched the window: the device has a touch screen.
     touch_seen: bool,
@@ -914,6 +918,8 @@ impl<A: App> Handler<A> {
             canvas,
             shell,
             started: Instant::now(),
+            #[cfg(feature = "frame-telemetry")]
+            frame_trace: frame_trace::Trace::new(),
             cursor: None,
             touch_seen: false,
             linux_phone: self.linux_phone,
@@ -969,6 +975,8 @@ fn invalidate_ime_area(cached: &mut Option<fusuma::render::Rect>) {
 
 impl<A: App> State<A> {
     fn pointer(&mut self, p: Pointer) {
+        #[cfg(feature = "frame-telemetry")]
+        self.frame_trace.pointer();
         self.shell.input(Input::Pointer(p));
     }
 
@@ -1097,6 +1105,8 @@ impl<A: App> State<A> {
 
     /// One frame; shows it if anything was redrawn or `force` says the window needs the picture again.
     fn step(&mut self, force: bool, retry: bool) -> anyhow::Result<()> {
+        #[cfg(feature = "frame-telemetry")]
+        let mut frame_trace = self.frame_trace.begin(force, retry);
         #[cfg(not(feature = "gpu"))]
         let _ = retry;
         #[cfg(feature = "gpu")]
@@ -1132,6 +1142,10 @@ impl<A: App> State<A> {
             Hosts::Gpu(surfaces) => self.canvas.frame_with_gpu(&mut self.shell, now, surfaces)?,
         };
         let redrawn = region.is_some();
+        #[cfg(feature = "frame-telemetry")]
+        if let Some(trace) = &mut frame_trace {
+            trace.canvas(redrawn);
+        }
         self.idle = !self.shell.wants_frame();
         #[cfg(feature = "accessibility")]
         if redrawn {
@@ -1142,6 +1156,10 @@ impl<A: App> State<A> {
                 .update_if_active(|| fusuma_access::app_update(app, &title));
         }
         if !(redrawn || force || self.show) {
+            #[cfg(feature = "frame-telemetry")]
+            if let Some(trace) = &mut frame_trace {
+                trace.outcome("no_draw_or_canvas_error");
+            }
             return Ok(());
         }
         let whole = force || self.show;
@@ -1167,6 +1185,10 @@ impl<A: App> State<A> {
             );
         }
         let (Some(nw), Some(nh)) = (NonZeroU32::new(w), NonZeroU32::new(h)) else {
+            #[cfg(feature = "frame-telemetry")]
+            if let Some(trace) = &mut frame_trace {
+                trace.outcome("no_surface");
+            }
             return Ok(());
         };
         #[cfg(feature = "gpu")]
@@ -1174,6 +1196,14 @@ impl<A: App> State<A> {
             // The whole picture is copied on the GPU: what changed is already in it.
             if let Some(gpu) = self.canvas.gpu() {
                 let result = shown.present(gpu)?;
+                #[cfg(feature = "frame-telemetry")]
+                if let Some(trace) = &mut frame_trace {
+                    trace.outcome(match result {
+                        present_retry::PresentResult::Presented => "gpu_present_queued",
+                        present_retry::PresentResult::Occluded => "gpu_occluded",
+                        present_retry::PresentResult::Timeout => "gpu_timeout",
+                    });
+                }
                 // A fresh app frame is a new picture even when it coincides with a retry deadline.
                 self.present_retry
                     .record(result, Instant::now(), retry, redrawn);
@@ -1226,7 +1256,12 @@ impl<A: App> State<A> {
             Some(r) => buffer.present_with_damage(&[r]),
             None => buffer.present(),
         }
-        .map_err(|e| anyhow::anyhow!("cannot show the frame: {e}"))
+        .map_err(|e| anyhow::anyhow!("cannot show the frame: {e}"))?;
+        #[cfg(feature = "frame-telemetry")]
+        if let Some(trace) = &mut frame_trace {
+            trace.outcome("soft_present_requested");
+        }
+        Ok(())
     }
 }
 
