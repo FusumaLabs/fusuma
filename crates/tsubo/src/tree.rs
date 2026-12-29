@@ -1049,7 +1049,66 @@ pub struct ExtendedTracks<'a> {
     pub rows: &'a [GridTrack],
 }
 
-/// Caller-owned sizing storage; each slice needs one entry per track.
+/// The minimum caller-owned storage for an extended-grid layout, in slice entries.
+///
+/// This is only a capacity calculation. It does not validate the tree, tracks,
+/// spans, or template mappings, so sufficient storage does not imply layout succeeds.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct ExtendedRequirements {
+    /// Number of `u32` output entries.
+    pub output: usize,
+    /// Number of [`Scratch`] entries.
+    pub scratch: usize,
+    /// Number of [`ExtendedIndexSlot`] entries for the indexed multi-template API.
+    /// The single-root and unindexed APIs do not need an index.
+    pub index: usize,
+}
+
+impl ExtendedRequirements {
+    fn add_tracks(&mut self, tracks: ExtendedTracks<'_>) -> Result<(), BatchError> {
+        let count = self
+            .output
+            .checked_add(tracks.columns.len())
+            .and_then(|n| n.checked_add(tracks.rows.len()))
+            .ok_or(BatchError::CountOverflow)?;
+        self.output = count;
+        self.scratch = count;
+        Ok(())
+    }
+}
+
+impl ExtendedTracks<'_> {
+    /// Minimum output and scratch entries for the single-root API. No index is needed.
+    ///
+    /// # Errors
+    /// Returns [`BatchError::CountOverflow`] if the combined track count does not fit `usize`.
+    pub fn requirements(self) -> Result<ExtendedRequirements, BatchError> {
+        let mut result = ExtendedRequirements::default();
+        result.add_tracks(self)?;
+        Ok(result)
+    }
+}
+
+/// Minimum workspace and index entries for the multi-template APIs, in template order.
+/// The result describes capacity only; it does not validate template IDs or tree geometry.
+///
+/// # Errors
+/// Returns [`BatchError::CountOverflow`] if the total track count does not fit `usize`.
+pub fn extended_requirements<Id>(
+    templates: &[ExtendedTemplate<'_, Id>],
+) -> Result<ExtendedRequirements, BatchError> {
+    let mut result = ExtendedRequirements {
+        index: templates.len(),
+        ..ExtendedRequirements::default()
+    };
+    for template in templates {
+        result.add_tracks(template.tracks)?;
+    }
+    Ok(result)
+}
+
+/// Caller-owned sizing storage; each slice needs one entry per track. Use
+/// [`ExtendedTracks::requirements`] or [`extended_requirements`] to size it.
 #[derive(Debug)]
 pub struct ExtendedWorkspace<'a> {
     /// Column widths followed by row heights.
@@ -4008,6 +4067,150 @@ mod extended_tree_tests {
     }
 
     #[test]
+    fn extended_workspace_requirements_match_all_entry_points() {
+        use super::{
+            ExtendedIndexSlot, ExtendedRequirements, ExtendedTemplate, IndexedExtendedLayoutError,
+            extended_requirements, layout_extended_many, layout_extended_many_indexed,
+        };
+        let cols = [Track::Fixed(10); 20];
+        let rows = [Track::Fixed(10); 3];
+        let tracks = ExtendedTracks {
+            columns: &cols,
+            rows: &rows,
+        };
+        let templates = [ExtendedTemplate { node: 0, tracks }];
+        let root_req = tracks.requirements().unwrap();
+        let req = extended_requirements(&templates).unwrap();
+        assert_eq!(
+            root_req,
+            ExtendedRequirements {
+                output: 23,
+                scratch: 23,
+                index: 0
+            }
+        );
+        assert_eq!(
+            req,
+            ExtendedRequirements {
+                output: 23,
+                scratch: 23,
+                index: 1
+            }
+        );
+        assert_eq!(
+            extended_requirements::<usize>(&[]).unwrap(),
+            ExtendedRequirements::default()
+        );
+        assert_eq!(
+            extended_requirements(&[templates[0], templates[0]]).unwrap(),
+            ExtendedRequirements {
+                output: 46,
+                scratch: 46,
+                index: 2
+            }
+        );
+        // Counts do not assert valid mappings, including duplicate node IDs.
+        let mut overflow = ExtendedRequirements {
+            output: usize::MAX,
+            ..ExtendedRequirements::default()
+        };
+        assert_eq!(overflow.add_tracks(tracks), Err(BatchError::CountOverflow));
+        assert_eq!(overflow.output, usize::MAX);
+        assert_eq!(overflow.scratch, 0);
+
+        let bounds = Rect::new(0, 0, 200, 30);
+        let mut output = [0; 23];
+        let mut scratch = [Scratch::default(); 23];
+        let mut index = [ExtendedIndexSlot::default(); 1];
+        let mut a = Wide::new();
+        let mut b = a.clone();
+        let mut c = a.clone();
+        layout_extended(
+            &mut a,
+            0,
+            bounds,
+            tracks,
+            ExtendedWorkspace {
+                output: &mut output,
+                scratch: &mut scratch,
+            },
+        )
+        .unwrap();
+        layout_extended_many(
+            &mut b,
+            0,
+            bounds,
+            &templates,
+            ExtendedWorkspace {
+                output: &mut output,
+                scratch: &mut scratch,
+            },
+        )
+        .unwrap();
+        layout_extended_many_indexed(
+            &mut c,
+            0,
+            bounds,
+            &templates,
+            ExtendedWorkspace {
+                output: &mut output,
+                scratch: &mut scratch,
+            },
+            &mut index,
+        )
+        .unwrap();
+        assert_eq!(a.rects, b.rects);
+        assert_eq!(a.rects, c.rects);
+        let mut short = Wide::new();
+        let before = short.clone();
+        output.fill(77);
+        assert_eq!(
+            layout_extended(
+                &mut short,
+                0,
+                bounds,
+                tracks,
+                ExtendedWorkspace {
+                    output: &mut output[..root_req.output - 1],
+                    scratch: &mut scratch
+                }
+            ),
+            Err(ExtendedLayoutError::Workspace(BatchError::OutputTooShort))
+        );
+        assert_eq!(
+            layout_extended_many(
+                &mut short,
+                0,
+                bounds,
+                &templates,
+                ExtendedWorkspace {
+                    output: &mut output,
+                    scratch: &mut scratch[..req.scratch - 1]
+                }
+            ),
+            Err(ExtendedLayoutError::Workspace(BatchError::ScratchTooShort))
+        );
+        assert_eq!(
+            layout_extended_many_indexed(
+                &mut short,
+                0,
+                bounds,
+                &templates,
+                ExtendedWorkspace {
+                    output: &mut output,
+                    scratch: &mut scratch
+                },
+                &mut index[..req.index - 1]
+            ),
+            Err(IndexedExtendedLayoutError::IndexTooShort)
+        );
+        assert_eq!(short.rects, before.rects);
+        assert_eq!(short.sizes, before.sizes);
+        assert_eq!(short.dirty, before.dirty);
+        assert_eq!(output, [77; 23]);
+    }
+
+    #[test]
     fn regression_extended_wide_span_preflight_agrees_and_rejects_atomically() {
         use super::{
             ExtendedIndexSlot, ExtendedTemplate, IndexedExtendedLayoutError, layout_extended_many,
@@ -4617,6 +4820,14 @@ mod extended_tree_tests {
                 tracks: root_tracks,
             },
         ];
+        assert_eq!(
+            super::extended_requirements(&entries).unwrap(),
+            super::ExtendedRequirements {
+                output: 17,
+                scratch: 17,
+                index: 2,
+            }
+        );
         let mut baseline = Nested::new();
         baseline.styles[0].cols = 1;
         let mut indexed = baseline.clone();

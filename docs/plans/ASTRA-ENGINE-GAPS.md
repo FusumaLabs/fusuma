@@ -98,6 +98,10 @@ templates on nodes outside the subtree. `layout_extended_many_indexed` is an opt
 alternative for `Ord` node IDs: it rebuilds a validated sorted index in one
 caller-owned slot per template and uses it in placement without enlarging nodes.
 It preserves failure-atomic tree geometry; the index is scratch even on errors.
+`ExtendedTracks::requirements` and `extended_requirements` compute the required
+output, scratch and indexed-template slot counts without allocation or mutation.
+They count capacity only; they do not validate templates, tracks, spans or tree
+structure, and successful sizing does not mean layout will succeed.
 Extended tree entry points accept single-row children in columns beyond 15;
 the multi-template entry points also accept templates wider than 16 columns.
 Their compact cursor tracks multi-row occupancy only within the first 16, so
