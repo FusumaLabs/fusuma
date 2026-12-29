@@ -619,6 +619,17 @@ fn profile_vector_counters() {
         }
         let after = r.trace();
         println!(
+            "STAGES case={} cover_ns={} cut_ns={} keep_ns={} atlas_upload_ns={} atlas_uploads={} atlas_bytes={} atlas_rotations={}",
+            case.name(),
+            after.path_cover_ns - before.path_cover_ns,
+            after.path_cut_ns - before.path_cut_ns,
+            after.path_keep_ns - before.path_keep_ns,
+            after.atlas_upload_ns - before.atlas_upload_ns,
+            after.atlas_uploads - before.atlas_uploads,
+            after.atlas_bytes - before.atlas_bytes,
+            after.atlas_rotations - before.atlas_rotations
+        );
+        println!(
             "COUNTERS case={} frames=128 paths_per_frame={} commands_per_frame={} path_hit={} path_miss={} path_clipped={} path_cpu_fallback={} cpu_callbacks={} staged_pixels={} staged_bytes={} sent_bytes={} draw_submits={} runs={}",
             case.name(),
             scenes[0].len(),
