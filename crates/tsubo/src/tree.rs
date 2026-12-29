@@ -1749,7 +1749,16 @@ fn measure_walk<T: Nodes>(
                 if soft {
                     marks = marks.with(Dirty::SOFT_NOW);
                 }
-                if one.resized || d.any(Dirty::OWN) {
+                // A source-order content grid can contribute a minimum cross width
+                // directly from its tracks and children during its parent's placement
+                // (see `child_of`). That minimum may change even if the grid's
+                // measured size does not, for example when a ratio fixes its width.
+                let grid_min_changed = d.any(Dirty::PLACE)
+                    && style.cols > 0
+                    && !style.dense
+                    && style.width == Length::Content
+                    && tree.style(p).axis == Axis::Column;
+                if one.resized || d.any(Dirty::OWN) || grid_min_changed {
                     marks = marks.with(Dirty::PLACE);
                 }
                 add(tree, p, marks);

@@ -2840,3 +2840,88 @@ fn lay04_standalone_fixture_samples() {
         );
     }
 }
+
+#[test]
+fn regression_grid_ratio_relayouts_parent_after_descendant_change() {
+    let mut tree = Tree::new();
+    let root = tree.add(
+        None,
+        Style {
+            axis: Axis::Column,
+            width: Length::Fixed(135),
+            height: Length::Fixed(132),
+            align: CrossAlign::End,
+            justify: Justify::Center,
+            gap: 7,
+            ..Style::DEFAULT
+        },
+    );
+    let mut tracks = [Track::EQUAL; 8];
+    tracks[..3].copy_from_slice(&[Track::fixed(20), Track::fill(1), Track::AUTO]);
+    let grid = tree.add(
+        Some(root),
+        Style {
+            cols: 3,
+            tracks,
+            height: Length::Fixed(76),
+            ratio: 1068,
+            margin: [3, 0, 0, 5],
+            gap: 1,
+            shrink: 0,
+            ..Style::DEFAULT
+        },
+    );
+    let first = tree.add(
+        Some(grid),
+        Style {
+            width: Length::Percent(68),
+            height: Length::Fixed(65),
+            margin: [4, 1, 5, 1],
+            ..Style::DEFAULT
+        },
+    );
+    tree.nodes[first].content = Size::new(1, 13);
+    let child = tree.add(
+        Some(grid),
+        Style {
+            width: Length::Fixed(194),
+            wrap: true,
+            ..Style::DEFAULT
+        },
+    );
+    tree.nodes[child].content = Size::new(16, 25);
+    let last = tree.add(
+        Some(grid),
+        Style {
+            width: Length::Fixed(269),
+            height: Length::Fill(1),
+            ..Style::DEFAULT
+        },
+    );
+    tree.nodes[last].content = Size::new(12, 29);
+    tree.nodes[grid].flows = true;
+    tree.nodes[grid].content = Size::new(185, 7);
+    layout(&mut tree, root, BOUNDS);
+    let original = tree.nodes[child].style;
+    assert_eq!(tree.measured(grid).w, 79);
+    assert_eq!(tree.rect(grid).w, 291);
+    let changed = Style {
+        width: Length::Fixed(254),
+        height: Length::Percent(55),
+        span: 3,
+        wrap: true,
+        ..Style::DEFAULT
+    };
+    // The grid's ratio holds its measured width at 79, while the placement
+    // minimum falls from 291 to 79 and then rises again when the edit is undone.
+    for (style, width) in [(changed, 79), (original, 291)] {
+        tree.nodes[child].style = style;
+        tree.touch(child);
+        let mut fresh = tree.fresh();
+        layout(&mut fresh, root, BOUNDS);
+        layout(&mut tree, root, BOUNDS);
+        assert_eq!(tree.measured(grid).w, 79);
+        assert_eq!(tree.rect(grid).w, width);
+        assert_eq!(tree.rects(), fresh.rects());
+    }
+}
