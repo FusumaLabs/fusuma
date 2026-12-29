@@ -27,6 +27,8 @@ Keep these as the first lines of the README.
 - `flex.rs`, `wrap.rs`, `areas.rs`, `pin.rs`, `anchor.rs`, `dense.rs`, `geometry.rs`, `style.rs`.
 - `tests/taffy_oracle.rs`, `wrap_oracle.rs`, `walk.rs`; Taffy 0.15 as a dev-dependency.
 
+The flat-grid oracle prints **disjoint per-grid** categories in this order: failure under the existing acceptance predicate; exact; non-exact with every component within one pixel; accepted with a narrowed child; accepted through the zero-width position exemption; and remaining tolerated two-pixel horizontal-position drift. Narrowing is identified from output and is not proof of cause. Counts sum to the generated case count; `exact + within_one_nonexact` is the inclusive within-one count. It also reports the largest observed component delta, the corresponding output, and a complete worst-failure fixture in addition to the first failure. Reproduce with `ORACLE_SEED=7 ORACLE_CASES=100000 cargo test --release --locked --offline -p tsubo --test wrap_oracle grids_agree_with_taffys_css_grid -- --nocapture`. This accounting does not change acceptance tolerances or establish CSS equivalence.
+
 `Style` is one value of 31 fields returned by value from `Nodes::style`, with `tracks: [Track; 8]` in it.
 
 `fusuma-ui` uses `tsubo`'s types and pieces (`wrap::{Cell, Cells, Cursor}`, `pin::rect`, `flex::by_ratio`,

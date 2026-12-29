@@ -904,11 +904,140 @@ fn rows_that_wrap_agree_with_taffys_flex_wrap() {
     );
 }
 
+/// Mutually exclusive, in precedence order: predicate failure, exact, <=1px, narrowing policy,
+/// then zero-width position exemptions, then other tolerated rounding. A narrowing observation is not proof of its cause.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum GridBucket {
+    Failure,
+    Exact,
+    WithinOne,
+    OverflowPolicy,
+    ZeroWidthPosition,
+    ToleratedRounding,
+}
+
+fn grid_comparison(
+    kids: &[Kid],
+    ours: &[Rect],
+    theirs: &[Rect],
+    items: Option<SelfAlign>,
+) -> (GridBucket, u32) {
+    assert_eq!(kids.len(), ours.len());
+    assert_eq!(kids.len(), theirs.len());
+    let mut max_delta = 0;
+    let mut narrowed_case = false;
+    let mut zero_position_exempt = false;
+    let mut same = true;
+    for (k, (a, b)) in kids.iter().zip(ours.iter().zip(theirs)) {
+        max_delta = max_delta
+            .max(a.x.abs_diff(b.x))
+            .max(a.y.abs_diff(b.y))
+            .max(a.w.abs_diff(b.w))
+            .max(a.h.abs_diff(b.h));
+        // Preserve the original oracle predicate, including its 2px x tolerance and narrowing exemptions.
+        let narrowed = a.w < b.w && b.w >= k.0;
+        let none = a.w == 0 && b.w == 0;
+        let at =
+            none || narrowed && matches!(k.5.or(items), Some(SelfAlign::Center | SelfAlign::End));
+        same &= (narrowed || a.w.abs_diff(b.w) <= 1)
+            && (at || (a.x - b.x).abs() <= 2)
+            && (a.y - b.y).abs() <= 1
+            && a.h.abs_diff(b.h) <= 1;
+        narrowed_case |= narrowed;
+        zero_position_exempt |= none && (a.x - b.x).abs() > 2;
+    }
+    let bucket = if !same {
+        GridBucket::Failure
+    } else if max_delta == 0 {
+        GridBucket::Exact
+    } else if max_delta <= 1 {
+        GridBucket::WithinOne
+    } else if narrowed_case {
+        GridBucket::OverflowPolicy
+    } else if zero_position_exempt {
+        GridBucket::ZeroWidthPosition
+    } else {
+        GridBucket::ToleratedRounding
+    };
+    (bucket, max_delta)
+}
+
+#[test]
+fn grid_parity_buckets_preserve_existing_acceptance() {
+    let kid = (10, 10, [0; 4], 1, true, None);
+    let b = Rect::new(0, 0, 10, 10);
+    let classify = |a, items| grid_comparison(&[kid], &[a], &[b], items);
+    assert_eq!(classify(b, None), (GridBucket::Exact, 0));
+    assert_eq!(
+        classify(Rect::new(1, 0, 10, 10), None),
+        (GridBucket::WithinOne, 1)
+    );
+    assert_eq!(
+        classify(Rect::new(2, 0, 10, 10), None),
+        (GridBucket::ToleratedRounding, 2)
+    );
+    assert_eq!(
+        classify(Rect::new(0, 0, 3, 10), None),
+        (GridBucket::OverflowPolicy, 7)
+    );
+    assert_eq!(
+        classify(Rect::new(99, 0, 3, 10), Some(SelfAlign::Center)),
+        (GridBucket::OverflowPolicy, 99)
+    );
+    assert_eq!(
+        classify(Rect::new(3, 0, 10, 10), None),
+        (GridBucket::Failure, 3)
+    );
+    assert_eq!(
+        classify(Rect::new(0, 2, 3, 10), None),
+        (GridBucket::Failure, 7)
+    );
+    let empty = Rect::new(0, 0, 0, 10);
+    assert_eq!(
+        grid_comparison(&[kid], &[Rect::new(4, 0, 0, 10)], &[empty], None),
+        (GridBucket::ZeroWidthPosition, 4)
+    );
+
+    // Independently restate the old predicate across both narrowing and alignment boundaries.
+    for ax in -3i32..=3 {
+        for ay in -2i32..=2 {
+            for aw in 0..=12 {
+                for ah in 8..=12 {
+                    for items in [
+                        None,
+                        Some(SelfAlign::Start),
+                        Some(SelfAlign::Center),
+                        Some(SelfAlign::End),
+                    ] {
+                        let a = Rect::new(ax, ay, aw, ah);
+                        let narrow = a.w < b.w && b.w >= kid.0;
+                        let at = a.w == 0 && b.w == 0
+                            || narrow
+                                && matches!(
+                                    kid.5.or(items),
+                                    Some(SelfAlign::Center | SelfAlign::End)
+                                );
+                        let legacy = (narrow || a.w.abs_diff(b.w) <= 1)
+                            && (at || (a.x - b.x).abs() <= 2)
+                            && (a.y - b.y).abs() <= 1
+                            && a.h.abs_diff(b.h) <= 1;
+                        assert_eq!(classify(a, items).0 != GridBucket::Failure, legacy);
+                    }
+                }
+            }
+        }
+    }
+}
+
 #[test]
 fn grids_agree_with_taffys_css_grid() {
     let (seed, cases) = plan();
     let mut r = Rng(seed);
     let (mut bad, mut first) = (0u32, String::new());
+    let (mut exact, mut within_one, mut overflow, mut zero_position, mut rounding, mut worst_delta) =
+        (0, 0, 0, 0, 0, 0);
+    let mut worst = String::new();
+    let (mut worst_failure_delta, mut worst_failure) = (0, String::new());
     for n in 0..cases {
         let count = 1 + r.next(5) as usize;
         let tracks: Vec<Track> = (0..count)
@@ -1061,19 +1190,27 @@ fn grids_agree_with_taffys_css_grid() {
             .unwrap();
         taffy.compute_layout(root, t::Size::MAX_CONTENT).unwrap();
         let (a, b) = (ours.run(), read(&taffy, &ids));
-        let same = kids.iter().zip(a.iter().zip(&b)).all(|(k, (a, b))| {
-            // A child wider than its cell: ours is narrowed to the cell, CSS lets it spill (past both edges for `center`), so only
-            // where it starts is compared, and not at all when it is placed in the middle or at the end.
-            let narrowed = a.w < b.w && b.w >= k.0;
-            let none = a.w == 0 && b.w == 0;
-            let at = none
-                || narrowed && matches!(k.5.or(items), Some(SelfAlign::Center | SelfAlign::End));
-            (narrowed || a.w.abs_diff(b.w) <= 1)
-                && (at || (a.x - b.x).abs() <= 2)
-                && (a.y - b.y).abs() <= 1
-                && a.h.abs_diff(b.h) <= 1
-        });
-        if !same {
+        let (bucket, delta) = grid_comparison(&kids, &a, &b, items);
+        if delta > worst_delta {
+            worst_delta = delta;
+            worst = format!("#{n}: bucket {bucket:?}, ours {a:?}, taffy {b:?}");
+        }
+        match bucket {
+            GridBucket::Exact => exact += 1,
+            GridBucket::WithinOne => within_one += 1,
+            GridBucket::OverflowPolicy => overflow += 1,
+            GridBucket::ZeroWidthPosition => zero_position += 1,
+            GridBucket::ToleratedRounding => rounding += 1,
+            GridBucket::Failure => {}
+        }
+        if bucket == GridBucket::Failure {
+            if bad == 0 || delta > worst_failure_delta {
+                worst_failure_delta = delta;
+                worst_failure = format!(
+                    "#{n}: delta {delta}, w {w} gap {gap}/{row_gap} {how:?} items {items:?} dense {dense}\ntracks {:?}\nkids  {kids:?}\nours  {a:?}\ntaffy {b:?}",
+                    tracks.iter().map(|k| k.size()).collect::<Vec<_>>()
+                );
+            }
             if bad == 0 {
                 first = format!(
                     "#{n}: w {w} gap {gap}/{row_gap} {how:?} items {items:?} dense {dense}\ntracks {:?}\nkids  {kids:?}\nours  {a:?}\ntaffy {b:?}",
@@ -1083,7 +1220,13 @@ fn grids_agree_with_taffys_css_grid() {
             bad += 1;
         }
     }
-    eprintln!("{bad} of {cases} grids differ (seed {seed})");
+    assert_eq!(
+        exact + within_one + overflow + zero_position + rounding + bad,
+        cases
+    );
+    eprintln!(
+        "grid buckets (disjoint, seed {seed}, cases {cases}): exact={exact} within_one_nonexact={within_one} overflow_policy={overflow} zero_width_position={zero_position} tolerated_rounding={rounding} failure={bad}; max_component_delta={worst_delta}; worst={worst}; worst_failure={worst_failure}"
+    );
     // Known, as in `fusuma-ui`'s oracle: about 1 in 50 000 grids with several auto columns and children over two or more of them,
     // where CSS sizes the tracks in more steps than we do, so a column can differ by a pixel or two.
     assert!(
