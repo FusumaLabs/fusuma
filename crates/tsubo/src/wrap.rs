@@ -1514,14 +1514,18 @@ impl Wrap {
             let autos = (0..usize::from(cols.min(8)))
                 .filter(|&k| tracks[k].size() == TrackSize::Auto)
                 .count() as u32;
-            if let Some(each) = room.checked_div(autos) {
-                let mut extra = room % autos;
+            if autos > 0 {
+                // Round cumulative shares, not each track or the first remainders.
+                // This keeps the integer edges close to the fractional CSS edges
+                // even when a later item spans multiple stretched auto tracks.
+                let (mut count, mut previous) = (0u64, 0u64);
                 for k in 0..usize::from(cols.min(8)) {
                     if tracks[k].size() == TrackSize::Auto {
-                        w[k] = w[k]
-                            .saturating_add(each)
-                            .saturating_add(u32::from(extra > 0));
-                        extra = extra.saturating_sub(1);
+                        count += 1;
+                        let boundary =
+                            (u64::from(room) * count + u64::from(autos) / 2) / u64::from(autos);
+                        w[k] = w[k].saturating_add((boundary - previous) as u32);
+                        previous = boundary;
                     }
                 }
             }
@@ -2200,6 +2204,104 @@ mod tests {
         assert_eq!(long, [91; 12]);
     }
     use super::*;
+
+    #[test]
+    fn auto_track_stretch_rounds_cumulative_boundaries() {
+        struct Fixture;
+        impl Cells for Fixture {
+            type Id = usize;
+            fn first(&self) -> Option<usize> {
+                Some(0)
+            }
+            fn after(&self, id: usize) -> Option<usize> {
+                (id < 4).then_some(id + 1)
+            }
+            fn cell(&self, id: usize) -> Cell {
+                let (width, height, margin, span) = [
+                    (26, 49, [0, 0, 0, 0], 2),
+                    (47, 57, [0, 0, 0, 0], 2),
+                    (13, 59, [1, 4, 3, 2], 1),
+                    (85, 63, [0, 0, 0, 0], 1),
+                    (41, 38, [3, 4, 5, 3], 2),
+                ][id];
+                Cell {
+                    size: Size::new(width, height),
+                    margin,
+                    span,
+                    rows: 1,
+                }
+            }
+            fn placed(&self, id: usize) -> Option<(u32, u32)> {
+                Some([(0, 0), (0, 2), (0, 4), (1, 0), (1, 1)][id])
+            }
+        }
+        let mut grid = Wrap::grid(5, 7);
+        grid.dense = true;
+        grid.tracks[..5].copy_from_slice(&[
+            Track::AUTO,
+            Track::AUTO,
+            Track::AUTO,
+            Track::fixed(37),
+            Track::AUTO,
+        ]);
+        let columns = grid.cols(&Fixture, 620, false, None);
+        assert_eq!(
+            [
+                columns.width(0),
+                columns.width(1),
+                columns.width(2),
+                columns.width(3),
+                columns.width(4)
+            ],
+            [188, 123, 124, 37, 120]
+        );
+        assert_eq!(columns.start(2, 7), 325);
+        assert_eq!(columns.span(2, 2, 7), 168);
+    }
+
+    #[test]
+    fn auto_track_stretch_spreads_small_remainders_and_preserves_fixed_tracks() {
+        struct Empty;
+        impl Cells for Empty {
+            type Id = usize;
+            fn first(&self) -> Option<usize> {
+                None
+            }
+            fn after(&self, _: usize) -> Option<usize> {
+                None
+            }
+            fn cell(&self, _: usize) -> Cell {
+                unreachable!()
+            }
+        }
+        let mut grid = Wrap::grid(4, 0);
+        grid.tracks[..4].copy_from_slice(&[Track::AUTO, Track::fixed(3), Track::AUTO, Track::AUTO]);
+        let result = grid.cols(&Empty, 5, false, None);
+        assert_eq!(
+            [
+                result.width(0),
+                result.width(1),
+                result.width(2),
+                result.width(3)
+            ],
+            [1, 3, 0, 1]
+        );
+        let no_room = grid.cols(&Empty, 2, false, None);
+        assert_eq!(
+            [
+                no_room.width(0),
+                no_room.width(1),
+                no_room.width(2),
+                no_room.width(3)
+            ],
+            [0, 3, 0, 0]
+        );
+        let large = grid.cols(&Empty, u32::MAX, false, None);
+        assert_eq!(
+            (0..4).map(|k| u64::from(large.width(k))).sum::<u64>(),
+            u64::from(u32::MAX)
+        );
+    }
 
     #[test]
     fn grid_percent_height_honors_bounds_padding_and_saturation() {

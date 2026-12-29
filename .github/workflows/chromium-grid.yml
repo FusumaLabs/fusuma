@@ -72,6 +72,25 @@ jobs:
             ${{ env.COLUMN_OUTPUT }}/provenance.json
           if-no-files-found: warn
           retention-days: 14
+      - name: Capture seed-42 stretched auto-track boundaries
+        env:
+          EXPECTED_SHA: ${{ inputs.expected_sha }}
+          SEED42_OUTPUT: ${{ runner.temp }}/fusuma-grid-seed42-${{ github.run_id }}-${{ github.run_attempt }}
+        run: nu scripts/layout-browser/grid-seed42-capture.nu "$EXPECTED_SHA" "$SEED42_OUTPUT" /opt/google/chrome/chrome /usr/bin/timeout
+      - name: Preserve seed-42 browser receipt on failure
+        if: always()
+        uses: actions/upload-artifact@v7
+        env:
+          SEED42_OUTPUT: ${{ runner.temp }}/fusuma-grid-seed42-${{ github.run_id }}-${{ github.run_attempt }}
+        with:
+          name: chromium-grid-seed42-${{ github.sha }}-${{ github.run_attempt }}
+          path: |
+            ${{ env.SEED42_OUTPUT }}/dom.html
+            ${{ env.SEED42_OUTPUT }}/browser.stderr
+            ${{ env.SEED42_OUTPUT }}/browser.json
+            ${{ env.SEED42_OUTPUT }}/provenance.json
+          if-no-files-found: warn
+          retention-days: 14
       - name: Obtain locked Cargo inputs
         run: cargo fetch --locked
       - name: Capture actual Chrome and compare both layout walks and storage modes

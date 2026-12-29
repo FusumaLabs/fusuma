@@ -2736,6 +2736,131 @@ mod grid_explicit_overflow_tests {
     use super::{Nodes, Style, grid_cell_with_auto, grid_explicit_cell_with_auto, layout};
     use crate::{Axis, CrossAlign, Length, Rect, SelfAlign, Size, Track};
 
+    struct Seed42Grid {
+        styles: [Style; 6],
+        content: [Size; 6],
+        measured: [Size; 6],
+        rects: [Rect; 6],
+        cells: [Option<(u32, u32)>; 6],
+        scratch: [u8; 64],
+    }
+    impl Nodes for Seed42Grid {
+        type Id = usize;
+        fn style(&self, id: usize) -> Style {
+            self.styles[id]
+        }
+        fn parent(&self, id: usize) -> Option<usize> {
+            (id > 0).then_some(0)
+        }
+        fn first_child(&self, id: usize) -> Option<usize> {
+            (id == 0).then_some(1)
+        }
+        fn next_sibling(&self, id: usize) -> Option<usize> {
+            (id > 0 && id < 5).then_some(id + 1)
+        }
+        fn content(&self, id: usize) -> Size {
+            self.content[id]
+        }
+        fn measured(&self, id: usize) -> Size {
+            self.measured[id]
+        }
+        fn set_measured(&mut self, id: usize, size: Size) {
+            self.measured[id] = size;
+        }
+        fn rect(&self, id: usize) -> Rect {
+            self.rects[id]
+        }
+        fn set_rect(&mut self, id: usize, rect: Rect) {
+            self.rects[id] = rect;
+        }
+        fn cell(&self, id: usize) -> Option<(u32, u32)> {
+            self.cells[id]
+        }
+        fn set_cell(&mut self, id: usize, cell: Option<(u32, u32)>) {
+            self.cells[id] = cell;
+        }
+        fn scratch(&mut self) -> &mut [u8] {
+            &mut self.scratch
+        }
+    }
+
+    #[test]
+    fn grid_seed42_17849_stretched_span_tracks_browser_boundaries() {
+        let mut tracks = [Track::EQUAL; 8];
+        tracks[..5].copy_from_slice(&[
+            Track::AUTO,
+            Track::AUTO,
+            Track::AUTO,
+            Track::fixed(37),
+            Track::AUTO,
+        ]);
+        let mut tree = Seed42Grid {
+            styles: [
+                Style {
+                    cols: 5,
+                    tracks,
+                    width: Length::Fixed(620),
+                    gap: 7,
+                    row_gap: Some(0),
+                    align: CrossAlign::Center,
+                    justify_items: SelfAlign::Stretch,
+                    dense: true,
+                    ..Style::DEFAULT
+                },
+                Style {
+                    width: Length::Fixed(26),
+                    height: Length::Fixed(49),
+                    span: 2,
+                    ..Style::DEFAULT
+                },
+                Style {
+                    height: Length::Fixed(57),
+                    span: 2,
+                    ..Style::DEFAULT
+                },
+                Style {
+                    height: Length::Fixed(59),
+                    margin: [1, 4, 3, 2],
+                    ..Style::DEFAULT
+                },
+                Style {
+                    height: Length::Fixed(63),
+                    ..Style::DEFAULT
+                },
+                Style {
+                    width: Length::Fixed(41),
+                    height: Length::Fixed(38),
+                    span: 2,
+                    margin: [3, 4, 5, 3],
+                    ..Style::DEFAULT
+                },
+            ],
+            content: [
+                Size::new(0, 0),
+                Size::new(26, 0),
+                Size::new(47, 0),
+                Size::new(13, 0),
+                Size::new(85, 0),
+                Size::new(41, 0),
+            ],
+            measured: [Size::new(0, 0); 6],
+            rects: [Rect::new(0, 0, 0, 0); 6],
+            cells: [None; 6],
+            scratch: [0; 64],
+        };
+        layout(&mut tree, 0, Rect::new(0, 0, 4000, 4000));
+        assert_eq!(
+            &tree.rects[1..],
+            &[
+                Rect::new(0, 8, 26, 49),
+                Rect::new(325, 4, 168, 57),
+                Rect::new(501, 4, 116, 59),
+                Rect::new(0, 65, 188, 63),
+                Rect::new(198, 78, 41, 38),
+            ]
+        );
+    }
+
     struct OffsetGrid {
         styles: [Style; 4],
         sizes: [Size; 4],

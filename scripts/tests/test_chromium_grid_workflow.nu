@@ -3,6 +3,7 @@ use std/assert
 use runner.nu *
 use ../ci/chromium_grid.nu [guard modes require-one-test]
 use ../layout-browser/ancestor-column-capture.nu observation
+use ../layout-browser/grid-seed42-capture.nu verify
 
 const ROOT = (path self | path dirname | path join '..' '..')
 
@@ -51,6 +52,22 @@ def 'test grid CI: hosted routing capture and unavailable forge stay explicit' [
     assert ($oracle | str contains "github.event_name == 'schedule' || (github.event_name == 'workflow_dispatch' && inputs.chromium_sha != '')")
     assert ($oracle | str contains 'expected_sha: ${{ inputs.chromium_sha || github.sha }}')
     assert (not ($w | str contains '--no-sandbox'))
+}
+
+def 'test seed42 browser capture rejects missing or out-of-tolerance geometry' [] {
+    let good = {ua: 'HeadlessChrome/159', devicePixelRatio: 1, rects: [
+        {x: 0, y: 8, width: 26, height: 49}
+        {x: 325.5, y: 4, width: 167.75, height: 57}
+        {x: 501.25, y: 4, width: 115.75, height: 59}
+        {x: 0, y: 65, width: 187.75, height: 63}
+        {x: 197.75, y: 78, width: 41, height: 38}
+    ]}
+    let dom = {|v| $'<pre id="result" data-state="done">($v | to json -r)</pre>' }
+    verify (do $dom $good) | ignore
+    assert error {|| verify '<pre id="result">pending</pre>' }
+    assert error {|| verify (do $dom ($good | update devicePixelRatio 2)) }
+    assert error {|| verify (do $dom ($good | update rects.1.width 169.1)) }
+    assert error {|| verify (do $dom ($good | update rects [])) }
 }
 
 def 'test ancestor column observation: wrong SHA fails before browser access' [] {
