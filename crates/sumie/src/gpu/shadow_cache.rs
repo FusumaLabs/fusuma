@@ -1,0 +1,252 @@
+//! One bounded, opacity-specific ordinary-shadow RunSink. No GPU atlas state is retained.
+
+use alloc::vec::Vec;
+use fusuma_render::{Color, Rect, Shadow};
+
+use crate::cpu::{RunSink, SinkRun};
+use crate::raster::soft::Soft;
+
+/// The retained logical bytes of runs, alpha and colors, excluding allocator capacity and struct overhead.
+const BUDGET: usize = 64 * 1024;
+/// Prevent rasterizing a huge complete reach merely to cache it.
+const MAX_AREA: i64 = 256 * 256;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct Key {
+    width: u32,
+    height: u32,
+    radius: u32,
+    blur: u32,
+    spread: i32,
+    opacity: u8,
+}
+
+/// The entire conservative reach is inside the plain rectangular clip. Coordinates and row ends fit i32.
+#[derive(Clone, Copy, Debug)]
+pub(super) struct Candidate {
+    key: Key,
+    anchor: (i32, i32),
+}
+
+impl Candidate {
+    pub fn new(
+        rect: Rect,
+        radius: u32,
+        shadow: Shadow,
+        offset: (i64, i64),
+        clip: Rect,
+    ) -> Option<Self> {
+        if rect.is_empty() || shadow.color.a == 0 {
+            return None;
+        }
+        let at = (
+            i64::from(rect.x)
+                .checked_add(i64::from(shadow.offset.0))?
+                .checked_add(offset.0)?,
+            i64::from(rect.y)
+                .checked_add(i64::from(shadow.offset.1))?
+                .checked_add(offset.1)?,
+        );
+        let anchor = (i32::try_from(at.0).ok()?, i32::try_from(at.1).ok()?);
+        let soft = Soft::new(at, (rect.w, rect.h), [radius; 4], &shadow)?;
+        let (x0, y0, x1, y1) = soft.reach();
+        let w = x1.checked_sub(x0)?;
+        let h = y1.checked_sub(y0)?;
+        if w <= 0
+            || h <= 0
+            || w.checked_mul(h)? > MAX_AREA
+            || x0 < i64::from(clip.x)
+            || y0 < i64::from(clip.y)
+            || x1 > i64::from(clip.x) + i64::from(clip.w)
+            || y1 > i64::from(clip.y) + i64::from(clip.h)
+            || i32::try_from(x0).is_err()
+            || i32::try_from(y0).is_err()
+            || i32::try_from(x1).is_err()
+            || i32::try_from(y1).is_err()
+        {
+            return None;
+        }
+        Some(Self {
+            key: Key {
+                width: rect.w,
+                height: rect.h,
+                radius,
+                blur: shadow.blur,
+                spread: shadow.spread,
+                opacity: shadow.color.a,
+            },
+            anchor,
+        })
+    }
+}
+
+#[derive(Debug, Default)]
+pub(super) struct Cache {
+    entry: Option<Entry>,
+    hits: u64,
+}
+
+#[derive(Debug)]
+struct Entry {
+    key: Key,
+    anchor: (i32, i32),
+    runs: Vec<SinkRun>,
+    alpha: Vec<u8>,
+}
+
+impl Cache {
+    pub fn hits(&self) -> u64 {
+        self.hits
+    }
+
+    /// Copy the retained exact alpha runs, translated as integers and with a new opaque RGB.
+    /// Failure to reserve or represent every run is a miss, before any draw is queued.
+    pub fn get(&mut self, candidate: Candidate, color: Color) -> Option<RunSink> {
+        let entry = self.entry.as_ref().filter(|e| e.key == candidate.key)?;
+        let dx = i64::from(candidate.anchor.0) - i64::from(entry.anchor.0);
+        let dy = i64::from(candidate.anchor.1) - i64::from(entry.anchor.1);
+        let mut sink = RunSink::default();
+        sink.runs.try_reserve_exact(entry.runs.len()).ok()?;
+        sink.alpha.try_reserve_exact(entry.alpha.len()).ok()?;
+        sink.colors.try_reserve_exact(1).ok()?;
+        for &run in &entry.runs {
+            let x = i32::try_from(i64::from(run.x) + dx).ok()?;
+            let y = i32::try_from(i64::from(run.y) + dy).ok()?;
+            i32::try_from(i64::from(x) + i64::from(run.n)).ok()?;
+            sink.runs.push(SinkRun { x, y, ..run });
+        }
+        sink.alpha.extend_from_slice(&entry.alpha);
+        sink.colors
+            .push(Color::rgba(color.r, color.g, color.b, 255));
+        self.hits = self.hits.saturating_add(1);
+        Some(sink)
+    }
+
+    /// Retain only a bounded, single-color successful capture. An oversized capture leaves the old entry alone.
+    pub fn insert(&mut self, candidate: Candidate, sink: &RunSink) {
+        let Some(bytes) = sink
+            .runs
+            .len()
+            .checked_mul(core::mem::size_of::<SinkRun>())
+            .and_then(|n| n.checked_add(sink.alpha.len()))
+            .and_then(|n| n.checked_add(core::mem::size_of::<Color>()))
+        else {
+            return;
+        };
+        if bytes > BUDGET
+            || sink.runs.is_empty()
+            || sink.colors.len() != 1
+            || sink.runs.iter().any(|r| r.color != 0)
+        {
+            return;
+        }
+        let mut runs = Vec::new();
+        let mut alpha = Vec::new();
+        if runs.try_reserve_exact(sink.runs.len()).is_err()
+            || alpha.try_reserve_exact(sink.alpha.len()).is_err()
+        {
+            return;
+        }
+        runs.extend_from_slice(&sink.runs);
+        alpha.extend_from_slice(&sink.alpha);
+        self.entry = Some(Entry {
+            key: candidate.key,
+            anchor: candidate.anchor,
+            runs,
+            alpha,
+        });
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use fusuma_render::Renderer;
+
+    const CLIP: Rect = Rect::new(0, 0, 128, 128);
+
+    fn captured(rect: Rect, radius: u32, spec: Shadow) -> RunSink {
+        let mut cpu = crate::new(128, 128).expect("surface");
+        cpu.run_sink = Some(RunSink::default());
+        cpu.draw_shadow(rect, radius, spec).expect("shadow");
+        cpu.run_sink.take().expect("run sink")
+    }
+
+    fn same_runs(a: &RunSink, b: &RunSink) {
+        assert_eq!(a.colors, b.colors);
+        assert_eq!(a.alpha, b.alpha);
+        assert_eq!(a.runs.len(), b.runs.len());
+        for (a, b) in a.runs.iter().zip(&b.runs) {
+            assert_eq!(
+                (a.x, a.y, a.n, a.at, a.flat, a.color),
+                (b.x, b.y, b.n, b.at, b.flat, b.color)
+            );
+        }
+    }
+
+    #[test]
+    fn reuse_matches_real_translated_rgb_runs_with_exact_opacity() {
+        let mut shadow = Shadow::drop(7, 2, 137);
+        shadow.spread = 3;
+        shadow.color = Color::rgba(22, 75, 181, 137);
+        let a = Rect::new(26, 28, 24, 19);
+        let c = Candidate::new(a, 8, shadow, (0, 0), CLIP).expect("whole reach");
+        let mut cache = Cache::default();
+        cache.insert(c, &captured(a, 8, shadow));
+        shadow.color = Color::rgba(200, 17, 7, 137);
+        let b = Rect::new(33, 39, 24, 19);
+        let moved = Candidate::new(b, 8, shadow, (0, 0), CLIP).expect("whole reach");
+        let replay = cache.get(moved, shadow.color).expect("hit");
+        same_runs(&replay, &captured(b, 8, shadow));
+        assert_eq!(cache.hits(), 1);
+        shadow.color.a = 138;
+        let changed = Candidate::new(b, 8, shadow, (0, 0), CLIP).expect("whole reach");
+        assert!(cache.get(changed, shadow.color).is_none());
+        shadow.color.a = 137;
+        let changed_radius = Candidate::new(b, 9, shadow, (0, 0), CLIP).expect("whole reach");
+        assert!(cache.get(changed_radius, shadow.color).is_none());
+        shadow.spread = -2;
+        let changed_spread = Candidate::new(b, 8, shadow, (0, 0), CLIP).expect("whole reach");
+        assert!(cache.get(changed_spread, shadow.color).is_none());
+        shadow.spread = 3;
+        shadow.blur = 8;
+        let changed_blur = Candidate::new(b, 8, shadow, (0, 0), CLIP).expect("whole reach");
+        assert!(cache.get(changed_blur, shadow.color).is_none());
+        shadow.blur = 7;
+        let wider = Candidate::new(Rect::new(33, 39, 25, 19), 8, shadow, (0, 0), CLIP)
+            .expect("whole reach");
+        assert!(cache.get(wider, shadow.color).is_none());
+        let taller = Candidate::new(Rect::new(33, 39, 24, 20), 8, shadow, (0, 0), CLIP)
+            .expect("whole reach");
+        assert!(cache.get(taller, shadow.color).is_none());
+        assert_eq!(cache.hits(), 1);
+    }
+
+    #[test]
+    fn candidate_rejects_clip_edges_empty_and_oversized_reach() {
+        let shadow = Shadow::drop(7, 2, 137);
+        assert!(Candidate::new(Rect::new(0, 0, 24, 19), 8, shadow, (0, 0), CLIP).is_none());
+        assert!(Candidate::new(Rect::new(26, 28, 0, 19), 8, shadow, (0, 0), CLIP).is_none());
+        let large_clip = Rect::new(0, 0, 900, 900);
+        assert!(
+            Candidate::new(Rect::new(30, 30, 300, 300), 8, shadow, (0, 0), large_clip).is_none()
+        );
+        assert!(
+            Candidate::new(Rect::new(26, 28, 24, 19), 8, shadow, (i64::MAX, 0), CLIP).is_none()
+        );
+    }
+
+    #[test]
+    fn oversized_capture_cannot_replace_bounded_entry() {
+        let shadow = Shadow::drop(7, 2, 137);
+        let rect = Rect::new(26, 28, 24, 19);
+        let c = Candidate::new(rect, 8, shadow, (0, 0), CLIP).expect("whole reach");
+        let mut cache = Cache::default();
+        cache.insert(c, &captured(rect, 8, shadow));
+        let mut oversized = captured(rect, 8, shadow);
+        oversized.alpha.resize(BUDGET + 1, 0);
+        cache.insert(c, &oversized);
+        let replay = cache.get(c, shadow.color).expect("previous entry");
+        same_runs(&replay, &captured(rect, 8, shadow));
+    }
+}

@@ -45,6 +45,8 @@ gpu-profile = ["gpu"]
 gpu-admission-trial = ["gpu"]
 # Experimental, runtime-disabled compact path instances.
 gpu-compact-path-trial = ["gpu"]
+# Experimental, runtime-disabled bounded reuse of ordinary opacity-specific shadow runs.
+gpu-shadow-cache-trial = ["gpu"]
 
 [dependencies]
 fusuma-render = { workspace = true, features = ["bitmap"] }

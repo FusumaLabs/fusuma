@@ -39,6 +39,8 @@ mod kept;
 #[cfg(not(target_arch = "wasm32"))]
 mod probe;
 mod shade;
+#[cfg(feature = "gpu-shadow-cache-trial")]
+mod shadow_cache;
 mod split;
 mod tracked;
 
@@ -598,6 +600,8 @@ pub struct Gpu {
     steps: Vec<u8>,
     /// Room for the runs of a shadow, and for those of one colour of it.
     sunk: Option<RunSink>,
+    #[cfg(feature = "gpu-shadow-cache-trial")]
+    shadow_cache: Option<shadow_cache::Cache>,
     one: Vec<(i32, i32, u32, u32)>,
     /// Coverage the CPU worked out (of paths and glyphs), each box's bytes one after another, row by row: as it
     /// fills, and on the GPU (read by its byte's place).
@@ -665,6 +669,22 @@ impl core::fmt::Debug for Gpu {
 }
 
 impl Gpu {
+    /// Enables the experimental, opacity-specific ordinary-shadow run cache, disabled by default.
+    /// Toggling resets its single bounded entry and hit counter; no GPU atlas content is retained.
+    #[cfg(feature = "gpu-shadow-cache-trial")]
+    pub fn set_shadow_cache_trial(&mut self, enabled: bool) {
+        self.shadow_cache = enabled.then(shadow_cache::Cache::default);
+    }
+
+    /// Successful replays since the shadow trial was enabled or reset.
+    #[cfg(feature = "gpu-shadow-cache-trial")]
+    #[must_use]
+    pub fn shadow_cache_trial_hits(&self) -> u64 {
+        self.shadow_cache
+            .as_ref()
+            .map_or(0, shadow_cache::Cache::hits)
+    }
+
     /// Enables the experimental two-observation policy for newly missed paths.
     ///
     /// Disabled by default, even with `gpu-admission-trial`. Changing the setting resets the bounded
@@ -909,6 +929,8 @@ impl Gpu {
             words: Vec::new(),
             steps: Vec::new(),
             sunk: None,
+            #[cfg(feature = "gpu-shadow-cache-trial")]
+            shadow_cache: None,
             one: Vec::new(),
             mask_bytes: RefCell::new(Vec::new()),
             masks,
@@ -2660,6 +2682,47 @@ impl Gpu {
         r
     }
 
+    /// Returns `None` without drawing if the conservative trial preflight rejects the call.
+    #[cfg(feature = "gpu-shadow-cache-trial")]
+    fn cached_shadow(
+        &mut self,
+        rect: Rect,
+        radius: u32,
+        shadow: Shadow,
+    ) -> Option<Result<(), Error<Infallible>>> {
+        self.shadow_cache.as_ref()?;
+        let cpu = self.cpu.get_mut();
+        if !cpu.gpu_plain() {
+            return None;
+        }
+        let clip = cpu.plain_clip()?;
+        let (offset, _) = cpu.gpu_where();
+        let candidate = shadow_cache::Candidate::new(rect, radius, shadow, offset, clip)?;
+        if !self.quads_ok() {
+            return None;
+        }
+        let size = self.cpu.get_mut().size();
+        self.clips_near([0, 0, size.w as i32, size.h as i32])?;
+        self.put_drawn();
+        if let Some(sink) = self.shadow_cache.as_mut()?.get(candidate, shadow.color) {
+            self.put_runs(&sink);
+            return Some(Ok(()));
+        }
+        let mut sink = self.sunk.take().unwrap_or_default();
+        sink.clear();
+        self.cpu.get_mut().run_sink = Some(sink);
+        let result = self.cpu(|c| c.draw_shadow(rect, radius, shadow));
+        let sink = self.cpu.get_mut().run_sink.take().unwrap_or_default();
+        if result.is_ok()
+            && let Some(cache) = &mut self.shadow_cache
+        {
+            cache.insert(candidate, &sink);
+        }
+        self.put_runs(&sink);
+        self.sunk = Some(sink);
+        Some(result)
+    }
+
     /// Puts on the runs in `sink`, a colour at a time in the order drawn. They are inside the clip, and so inside the
     /// picture.
     fn put_runs(&mut self, sink: &RunSink) {
@@ -3192,6 +3255,10 @@ impl Renderer for Gpu {
     }
 
     fn draw_shadow(&mut self, rect: Rect, radius: u32, shadow: Shadow) -> Result<(), Self::Error> {
+        #[cfg(feature = "gpu-shadow-cache-trial")]
+        if let Some(result) = self.cached_shadow(rect, radius, shadow) {
+            return result;
+        }
         self.sunk(|c| c.draw_shadow(rect, radius, shadow))
     }
 

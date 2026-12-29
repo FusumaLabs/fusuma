@@ -5275,3 +5275,85 @@ fn regression_compact_path_mixed_order_snapshots_and_resize() {
     compact.flush();
     assert_eq!(full.read(), compact.read(), "runtime escape");
 }
+
+#[cfg(feature = "gpu-shadow-cache-trial")]
+#[test]
+fn regression_shadow_cache_trial_exact_replay_and_fallbacks() {
+    use fusuma_render::{Affine, PathCmd, Shadow};
+
+    fn scene<R: Renderer>(r: &mut R)
+    where
+        R::Error: core::fmt::Debug,
+    {
+        let mut shadow = Shadow::drop(6, 2, 137);
+        shadow.spread = 2;
+        shadow.color = Color::rgba(30, 80, 190, 137);
+        r.clear(Color::rgb(20, 50, 70)).unwrap();
+        r.draw_shadow(Rect::new(24, 24, 18, 16), 6, shadow).unwrap();
+        r.fill_rect(Rect::new(32, 25, 16, 15), 0, Color::rgba(200, 30, 80, 180))
+            .unwrap();
+        shadow.color = Color::rgba(180, 20, 60, 137);
+        r.draw_shadow(Rect::new(45, 37, 18, 16), 6, shadow).unwrap();
+        // Preclipped and rounded clips must not reuse complete masks.
+        r.save().unwrap();
+        r.clip(Rect::new(45, 37, 10, 10)).unwrap();
+        r.draw_shadow(Rect::new(45, 37, 18, 16), 6, shadow).unwrap();
+        r.restore().unwrap();
+        r.save().unwrap();
+        r.clip_rounded(Rect::new(5, 5, 105, 105), 8).unwrap();
+        r.draw_shadow(Rect::new(45, 37, 18, 16), 6, shadow).unwrap();
+        r.restore().unwrap();
+        r.save().unwrap();
+        let path = [
+            PathCmd::MoveTo(Point::new(1, 1)),
+            PathCmd::LineTo(Point::new(118, 1)),
+            PathCmd::LineTo(Point::new(60, 118)),
+            PathCmd::Close,
+        ];
+        assert!(r.clip_path(&path).unwrap());
+        r.draw_shadow(Rect::new(45, 37, 18, 16), 6, shadow).unwrap();
+        r.restore().unwrap();
+        // Unsupported transform and new opacity must not reuse the entry.
+        r.save().unwrap();
+        assert!(r.transform(Affine::scale(0.75, 0.75)).unwrap());
+        r.draw_shadow(Rect::new(45, 37, 18, 16), 6, shadow).unwrap();
+        r.restore().unwrap();
+        shadow.color.a = 138;
+        r.draw_shadow(Rect::new(24, 55, 18, 16), 6, shadow).unwrap();
+    }
+
+    let Some(mut full) = gpu(128, 128) else {
+        return;
+    };
+    let Some(mut trial) = gpu(128, 128) else {
+        return;
+    };
+    let mut cpu = cpu_twin(128, 128);
+    trial.set_shadow_cache_trial(true);
+    scene(&mut full);
+    scene(&mut trial);
+    scene(&mut cpu);
+    assert_eq!(
+        trial.shadow_cache_trial_hits(),
+        1,
+        "only the translated opaque-RGB change hits"
+    );
+    full.flush();
+    trial.flush();
+    assert_eq!(full.read(), trial.read(), "trial and established GPU path");
+    let (mean, most, at) = apart(&trial, &cpu, 128, 128);
+    same(most, mean, at);
+    full.resize(144, 144).unwrap();
+    trial.resize(144, 144).unwrap();
+    scene(&mut full);
+    scene(&mut trial);
+    full.flush();
+    trial.flush();
+    assert_eq!(trial.shadow_cache_trial_hits(), 2);
+    assert_eq!(full.read(), trial.read(), "retained CPU runs after resize");
+    trial.set_shadow_cache_trial(false);
+    scene(&mut trial);
+    trial.flush();
+    assert_eq!(trial.shadow_cache_trial_hits(), 0);
+    assert_eq!(full.read(), trial.read(), "runtime escape");
+}
