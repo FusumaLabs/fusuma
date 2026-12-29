@@ -16,6 +16,12 @@ on:
         type: boolean
         default: false
 
+      extended_batch:
+        description: Also run the isolated Tsubo batch proofs and reachability controls
+        required: false
+        type: boolean
+        default: false
+
 permissions:
   contents: read
 
@@ -92,5 +98,43 @@ jobs:
         with:
           name: kani-damage-induction-${{ github.sha }}-${{ github.run_attempt }}
           path: ${{ runner.temp }}/fusuma-kani-induction-${{ github.run_id }}-${{ github.run_attempt }}/
+          if-no-files-found: warn
+          retention-days: 14
+
+  extended-batch:
+    if: github.event_name == 'workflow_dispatch' && inputs.extended_batch == true
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    env:
+      CARGO_BUILD_JOBS: '2'
+      CARGO_TERM_COLOR: never
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: hustcer/setup-nu@v3
+        with:
+          version: '0.116.1'
+      - name: Check bounded-batch driver controls
+        run: nu scripts/tests/test_kani_extended_batch.nu
+      - name: Install pinned Kani on hosted runner
+        run: |
+          cargo install --locked --version 0.69.0 kani-verifier
+          cargo kani setup
+      - name: Obtain workspace inputs
+        run: cargo fetch --locked
+      - name: Verify bounded batch and reachability on exact source
+        env:
+          EXPECTED_SHA: ${{ inputs.expected_sha }}
+          KANI_OUTPUT: ${{ runner.temp }}/fusuma-kani-batch-${{ github.run_id }}-${{ github.run_attempt }}
+        run: nu scripts/ci/kani_extended_batch.nu "$EXPECTED_SHA" "$KANI_OUTPUT"
+      - name: Retain individual verdicts and logs
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: kani-extended-batch-${{ github.sha }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/fusuma-kani-batch-${{ github.run_id }}-${{ github.run_attempt }}/
           if-no-files-found: warn
           retention-days: 14
