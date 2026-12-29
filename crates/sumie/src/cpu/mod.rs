@@ -4250,6 +4250,9 @@ impl<P: Pixel, T: DrawTarget<Color = P> + PixelSource<P>, L> Probe for Embedded<
     }
 }
 
+#[cfg(all(test, feature = "gpu"))]
+mod shadow_reuse_tests;
+
 #[cfg(test)]
 mod tests {
     extern crate std;
