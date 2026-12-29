@@ -22,6 +22,8 @@ bitmap-extended = ["fusuma-render/bitmap-extended"]
 # The timing against sumie's GPU engine (`tests/gpu_pages.rs`) needs it built with its GPU engine too.
 gpu = ["std", "dep:vello_gpu", "dep:wgpu", "dep:pollster", "vello_gpu?/text", "dep:glifo", "dep:sumie", "sumie?/gpu"]
 gpu-profile = ["gpu", "sumie/gpu-profile"]
+# Manual path-trial comparison harness; both Sumie runtime switches remain off unless selected.
+gpu-vector-trials = ["gpu", "sumie/gpu-admission-trial", "sumie/gpu-compact-path-trial"]
 
 [dependencies]
 fusuma-render = { workspace = true, features = ["bitmap"] }

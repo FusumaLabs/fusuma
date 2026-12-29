@@ -4,6 +4,10 @@ use fusuma::render::{Color, PathCmd, Point, Probe, Rect, Renderer};
 use std::time::Instant;
 use sumie::{Embedded, Frame32};
 
+#[cfg(feature = "gpu-vector-trials")]
+#[path = "support/vector_trial.rs"]
+mod vector_trial;
+
 const W: u32 = 320;
 const H: u32 = 192;
 const PHASES: usize = 32;
