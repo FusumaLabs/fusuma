@@ -135,6 +135,10 @@ impl Pieces {
 #[path = "kani_damage.rs"]
 mod kani_damage;
 
+#[cfg(kani)]
+#[path = "kani_damage_induction.rs"]
+mod kani_damage_induction;
+
 #[cfg(test)]
 mod tests {
     use super::*;

@@ -10,6 +10,11 @@ on:
         description: Full commit SHA of dispatched ref
         required: true
         type: string
+      damage_induction:
+        description: Run the additive damage-induction pilot
+        required: false
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -49,5 +54,43 @@ jobs:
         with:
           name: kani-engines-${{ github.sha }}-${{ github.run_attempt }}
           path: ${{ runner.temp }}/fusuma-kani-${{ github.run_id }}-${{ github.run_attempt }}/
+          if-no-files-found: warn
+          retention-days: 14
+
+  damage-induction:
+    if: github.event_name == 'workflow_dispatch' && inputs.damage_induction == true
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    env:
+      CARGO_BUILD_JOBS: '2'
+      CARGO_TERM_COLOR: never
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: hustcer/setup-nu@v3
+        with:
+          version: '0.116.1'
+      - name: Check induction controls
+        run: nu scripts/tests/test_kani_damage_induction.nu
+      - name: Install pinned Kani on hosted runner
+        run: |
+          cargo install --locked --version 0.69.0 kani-verifier
+          cargo kani setup
+      - name: Obtain workspace inputs
+        run: cargo fetch --locked
+      - name: Verify experimental induction on exact source
+        env:
+          EXPECTED_SHA: ${{ inputs.expected_sha }}
+          KANI_OUTPUT: ${{ runner.temp }}/fusuma-kani-induction-${{ github.run_id }}-${{ github.run_attempt }}
+        run: nu scripts/ci/kani_damage_induction.nu "$EXPECTED_SHA" "$KANI_OUTPUT"
+      - name: Retain individual verdicts and logs
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: kani-damage-induction-${{ github.sha }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/fusuma-kani-induction-${{ github.run_id }}-${{ github.run_attempt }}/
           if-no-files-found: warn
           retention-days: 14
