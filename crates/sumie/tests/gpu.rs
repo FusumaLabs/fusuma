@@ -1723,6 +1723,57 @@ fn kept_pictures_are_placed_again_by_size_and_after_the_atlas_empties() {
     assert_eq!(kept_colour(&mut g, 7, (2, 2), blue, 6), Some(b));
 }
 
+/// Pending atlas users must be submitted before an atlas generation is reused. Do not probe a pixel between
+/// draws: that would flush the pending work and hide an ordering bug at rotation.
+#[test]
+fn regression_pending_atlas_paths_and_pictures_survive_rotation_and_fallback() {
+    use fusuma_render::{Image, PathCmd};
+
+    fn paint<R: Renderer>(r: &mut R)
+    where
+        R::Error: core::fmt::Debug,
+    {
+        r.clear(Color::rgb(7, 11, 13)).unwrap();
+        r.save().unwrap();
+        r.clip(Rect::new(1, 1, 62, 30)).unwrap();
+        for k in 0..5 {
+            // Four 250 kB images fill more than 7/8 of the 1 MiB atlas. The next path or image rotates it.
+            let rgba = [20 + k as u8 * 35, 40, 190 - k as u8 * 20, 255].repeat(250 * 250);
+            let image = Image::new(250, 250, &rgba).unwrap().keep(100 + k as u64);
+            r.draw_image_in(&image, Rect::new(k * 12, 4, 10, 10))
+                .unwrap();
+            // Distinct slanted paths create independent coverage masks, interleaved with kept pictures.
+            let x = k * 12;
+            let triangle = [
+                PathCmd::MoveTo(Point::new(x, 16)),
+                PathCmd::LineTo(Point::new(x + 11, 17)),
+                PathCmd::LineTo(Point::new(x + 4, 30)),
+                PathCmd::Close,
+            ];
+            r.fill_path(&triangle, Color::rgb(200, 30 + k as u8 * 30, 50))
+                .unwrap();
+        }
+        // Larger than a quarter of the atlas: exercise the non-kept image path after rotation.
+        let rgba = [33, 180, 90, 255].repeat(520 * 520);
+        let image = Image::new(520, 520, &rgba).unwrap().keep(999);
+        r.draw_image_in(&image, Rect::new(48, 1, 8, 3)).unwrap();
+        r.restore().unwrap();
+    }
+
+    let Some(mut g) = gpu(64, 32) else { return };
+    g.keep_at_most(1 << 20);
+    let mut c = cpu_twin(64, 32);
+    paint(&mut g);
+    paint(&mut c);
+    let (mean, most, at) = apart(&g, &c, 64, 32);
+    same(most, mean, at);
+    #[cfg(feature = "gpu-profile")]
+    assert!(
+        g.trace().atlas_rotations > 0,
+        "fixture must rotate the atlas"
+    );
+}
+
 /// Shadows, elevations (cut out and not, corners of their own) and inner shadows, over the picture's edge, moved,
 /// inside a rounded clip and a clip by a path.
 fn shadows<R: Renderer>(r: &mut R)

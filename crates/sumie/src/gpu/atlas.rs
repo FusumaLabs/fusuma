@@ -109,6 +109,33 @@ mod tests {
     }
 
     #[test]
+    fn pending_upload_survives_failed_placement_and_keeps_word_boundaries() {
+        let mut a = Atlas::new(64, 24);
+        assert!(a.keeps(6));
+        assert!(!a.keeps(7));
+        assert_eq!(a.put(&[1, 2, 3]), Some(64));
+        assert_eq!(a.put(&[4, 5, 6, 7, 8]), Some(68));
+        assert_eq!(
+            a.upload(),
+            Some((64, [1, 2, 3, 0, 4, 5, 6, 7, 8, 0, 0, 0].as_slice()))
+        );
+        // A failed insertion must not silently lose, pad again, or relocate earlier pending bytes.
+        assert_eq!(a.put(&[9; 13]), None);
+        assert_eq!(
+            a.upload(),
+            Some((64, [1, 2, 3, 0, 4, 5, 6, 7, 8, 0, 0, 0].as_slice()))
+        );
+        assert_eq!(a.put(&[10; 9]), Some(76));
+        assert_eq!(a.upload().unwrap().1.len(), 24);
+        a.uploaded();
+        assert!(a.upload().is_none());
+        assert_eq!(a.put(&[11]), None);
+        a.empty();
+        assert_eq!(a.put(&[12]), Some(64));
+        assert_eq!(a.upload(), Some((64, [12, 0, 0, 0].as_slice())));
+    }
+
+    #[test]
     fn emptied_it_starts_again_and_forgets_its_glyphs() {
         let mut a = Atlas::new(0, 64);
         a.glyphs.insert(7, 0);
