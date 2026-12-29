@@ -43,6 +43,8 @@ webgpu = ["gpu", "wgpu/webgpu"]
 gpu-profile = ["gpu"]
 # Experimental, runtime-disabled two-observation path cache admission policy.
 gpu-admission-trial = ["gpu"]
+# Experimental, runtime-disabled compact path instances.
+gpu-compact-path-trial = ["gpu"]
 
 [dependencies]
 fusuma-render = { workspace = true, features = ["bitmap"] }

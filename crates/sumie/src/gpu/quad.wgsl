@@ -28,22 +28,40 @@ struct Out {
     @location(6) @interpolate(flat) clip_rads: vec4<i32>,
 };
 
-@vertex fn vs(
-    @builtin(vertex_index) i: u32,
-    @location(0) area: vec4<i32>,
-    @location(1) outer: vec4<i32>,
-    @location(2) inner: vec4<i32>,
-    @location(3) rads: vec4<i32>,
-    @location(4) paint: vec4<u32>,
-    @location(5) clip0: vec4<i32>,
-    @location(6) clip1: vec4<i32>,
-    @location(7) clip_rads: vec4<i32>,
+fn quad_vertex(
+    i: u32, area: vec4<i32>, outer: vec4<i32>, inner: vec4<i32>, rads: vec4<i32>,
+    paint: vec4<u32>, clip0: vec4<i32>, clip1: vec4<i32>, clip_rads: vec4<i32>,
 ) -> Out {
     // The four corners of the part that shows: (x0, y0), (x1, y0), (x0, y1), (x1, y1).
     let corner = vec2<u32>(i & 1u, (i >> 1u) & 1u);
     let p = vec2<f32>(f32(select(area.x, area.z, corner.x == 1u)), f32(select(area.y, area.w, corner.y == 1u)));
     let clip = vec2<f32>(p.x / u.size.x * 2.0 - 1.0, 1.0 - p.y / u.size.y * 2.0);
     return Out(vec4<f32>(clip, 0.0, 1.0), outer, inner, rads, paint, clip0, clip1, clip_rads);
+}
+
+@vertex fn vs(
+    @builtin(vertex_index) i: u32,
+    @location(0) area: vec4<i32>, @location(1) outer: vec4<i32>,
+    @location(2) inner: vec4<i32>, @location(3) rads: vec4<i32>,
+    @location(4) paint: vec4<u32>, @location(5) clip0: vec4<i32>,
+    @location(6) clip1: vec4<i32>, @location(7) clip_rads: vec4<i32>,
+) -> Out {
+    return quad_vertex(i, area, outer, inner, rads, paint, clip0, clip1, clip_rads);
+}
+
+// Compact path quads reconstruct exactly the inputs of the regular vertex shader. `data` holds colour,
+// byte address, stride and coverage kind. `tail` holds clip radii, mask depth and unused padding.
+@vertex fn vs_path(
+    @builtin(vertex_index) i: u32,
+    @location(0) area: vec4<i32>,
+    @location(1) data: vec4<u32>,
+    @location(2) clip0: vec4<i32>,
+    @location(3) clip1: vec4<i32>,
+    @location(4) tail: vec4<i32>,
+) -> Out {
+    return quad_vertex(i, area, area, vec4<i32>(bitcast<i32>(data.y), bitcast<i32>(data.z), 0, 0),
+              vec4<i32>(0, -1, 0, i32(data.w)), vec4<u32>(data.x, 0u, 0u, 0u),
+              clip0, clip1, tail);
 }
 
 // A square as low and high 32-bit words. Inputs are at most sqrt(2) * MOST_RAD (under 2^23).

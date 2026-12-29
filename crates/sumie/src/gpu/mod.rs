@@ -223,6 +223,42 @@ const MASK_LAYERS: u32 = 4;
 
 impl Quad {
     const BYTES: u64 = 128;
+
+    /// Only compress fields whose omitted values are exactly reconstructed by `vs_path`.
+    #[cfg(feature = "gpu-compact-path-trial")]
+    fn compact_path(self) -> Option<[u32; 20]> {
+        if self.outer != self.area
+            || self.inner[2..] != [0, 0]
+            || self.rads[..3] != [0, -1, 0]
+            || !matches!(self.rads[3], 0 | 1)
+            || (self.rads[3] == 0 && self.inner[..2] != [0, 0])
+            || self.paint[1..] != [0, 0, 0]
+        {
+            return None;
+        }
+        let mut words = [0; 20];
+        for (out, value) in words[..4].iter_mut().zip(self.area) {
+            *out = value as u32;
+        }
+        words[4..8].copy_from_slice(&[
+            self.paint[0],
+            self.inner[0] as u32,
+            self.inner[1] as u32,
+            self.rads[3] as u32,
+        ]);
+        for (out, value) in words[8..16]
+            .iter_mut()
+            .zip(self.clips.into_iter().flatten())
+        {
+            *out = value as u32;
+        }
+        words[16..19].copy_from_slice(&[
+            self.clip_rads[0] as u32,
+            self.clip_rads[1] as u32,
+            self.masks as u32,
+        ]);
+        Some(words)
+    }
 }
 
 /// The rounded clips near `area` (device pixels): a clip far past the picture brought in to just outside the area,
@@ -333,6 +369,8 @@ fn stage_size(w: u32, h: u32) -> u64 {
 enum Pipe {
     Sprite(Put),
     Quad,
+    #[cfg(feature = "gpu-compact-path-trial")]
+    CompactPath,
     /// Quads that read the texture from outside lent under this id.
     Outside(u64),
     /// The upload at this place in `Pending::uploads`.
@@ -432,6 +470,10 @@ struct Pending {
     /// The instances as the shaders take them.
     sprites: Vec<[f32; 12]>,
     quads: Vec<[u32; 32]>,
+    #[cfg(feature = "gpu-compact-path-trial")]
+    compact_paths: Vec<[u32; 20]>,
+    #[cfg(feature = "gpu-compact-path-trial")]
+    compact_path_trial: bool,
     /// Path instances in this pending list, classified at emission, not by their bytes.
     #[cfg(feature = "gpu-profile")]
     path_quads: u64,
@@ -464,6 +506,23 @@ impl Pending {
         self.quad_in(Pipe::Quad, q);
     }
 
+    /// Called only for path coverage. Failure to encode always uses the unchanged full quad.
+    fn path_quad(&mut self, q: Quad) {
+        #[cfg(feature = "gpu-compact-path-trial")]
+        if self.compact_path_trial
+            && let Some(words) = q.compact_path()
+        {
+            self.run(Pipe::CompactPath, self.compact_paths.len());
+            self.compact_paths.push(words);
+            return;
+        }
+        self.quad(q);
+        #[cfg(feature = "gpu-profile")]
+        {
+            self.path_quads += 1;
+        }
+    }
+
     fn quad_in(&mut self, pipe: Pipe, q: Quad) {
         self.run(pipe, self.quads.len());
         let mut v = [0u32; 32];
@@ -487,6 +546,8 @@ struct Pipes {
     over: wgpu::RenderPipeline,
     replace: wgpu::RenderPipeline,
     quad: wgpu::RenderPipeline,
+    #[cfg(feature = "gpu-compact-path-trial")]
+    compact_path: wgpu::RenderPipeline,
     bind: wgpu::BindGroup,
     /// What a bind group with another texture from outside is made of: the layout, the size, and the views of
     /// bindings 1, 2, 3 and 5.
@@ -552,9 +613,10 @@ pub struct Gpu {
     root_clip: Option<RootClip>,
     masks_open: i32,
     /// The buffers of sprites and of quads.
-    instances: RefCell<[Option<wgpu::Buffer>; 2]>,
+    instances:
+        RefCell<[Option<wgpu::Buffer>; 2 + cfg!(feature = "gpu-compact-path-trial") as usize]>,
     /// Exact last-written instance bytes, independently bounded; an empty snapshot means no reusable batch.
-    instance_bytes: RefCell<[Vec<u8>; 2]>,
+    instance_bytes: RefCell<[Vec<u8>; 2 + cfg!(feature = "gpu-compact-path-trial") as usize]>,
     /// What the CPU engine drew, to go into `drawn` at the next draw: the bytes, in rows of 256-byte steps, on their
     /// way through `stage`.
     staged: RefCell<Staged>,
@@ -611,6 +673,13 @@ impl Gpu {
     #[cfg(feature = "gpu-admission-trial")]
     pub fn set_path_cache_admission_trial(&mut self, enabled: bool) {
         self.kept.set_admission_trial(enabled);
+    }
+
+    /// Enables experimental compact instances for eligible path quads, off by default.
+    /// Already-pending draws keep their original representation and order.
+    #[cfg(feature = "gpu-compact-path-trial")]
+    pub fn set_compact_path_trial(&mut self, enabled: bool) {
+        self.pending.get_mut().compact_path_trial = enabled;
     }
 
     /// The engine on the best adapter there is, without a window. Not on the web, where nothing can wait: use
@@ -847,8 +916,8 @@ impl Gpu {
             mask_layers: [None; MASK_LAYERS as usize],
             root_clip: None,
             masks_open: 0,
-            instances: RefCell::new([None, None]),
-            instance_bytes: RefCell::new([Vec::new(), Vec::new()]),
+            instances: RefCell::new(core::array::from_fn(|_| None)),
+            instance_bytes: RefCell::new(core::array::from_fn(|_| Vec::new())),
             staged: RefCell::new(Staged::default()),
             stage,
             runs: RefCell::new(Vec::new()),
@@ -857,6 +926,10 @@ impl Gpu {
             pending: RefCell::new(Pending {
                 sprites: Vec::new(),
                 quads: Vec::new(),
+                #[cfg(feature = "gpu-compact-path-trial")]
+                compact_paths: Vec::new(),
+                #[cfg(feature = "gpu-compact-path-trial")]
+                compact_path_trial: false,
                 #[cfg(feature = "gpu-profile")]
                 path_quads: 0,
                 runs: Vec::new(),
@@ -1172,13 +1245,14 @@ impl Gpu {
         ];
         let pipeline = |module: &wgpu::ShaderModule,
                         layout: wgpu::VertexBufferLayout<'_>,
-                        blend: Option<wgpu::BlendState>| {
+                        blend: Option<wgpu::BlendState>,
+                        entry: &str| {
             device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
                 label: Some("sumie sprite"),
                 layout: Some(&pipeline_layout),
                 vertex: wgpu::VertexState {
                     module,
-                    entry_point: Some("vs"),
+                    entry_point: Some(entry),
                     compilation_options: wgpu::PipelineCompilationOptions::default(),
                     buffers: &[Some(layout)],
                 },
@@ -1209,8 +1283,8 @@ impl Gpu {
         };
         let over = Some(wgpu::BlendState::PREMULTIPLIED_ALPHA_BLENDING);
         Pipes {
-            over: pipeline(&module, sprites(), over),
-            replace: pipeline(&module, sprites(), None),
+            over: pipeline(&module, sprites(), over, "vs"),
+            replace: pipeline(&module, sprites(), None, "vs"),
             quad: pipeline(
                 &quad_module,
                 wgpu::VertexBufferLayout {
@@ -1219,6 +1293,18 @@ impl Gpu {
                     attributes: &quad_attributes,
                 },
                 over,
+                "vs",
+            ),
+            #[cfg(feature = "gpu-compact-path-trial")]
+            compact_path: pipeline(
+                &quad_module,
+                wgpu::VertexBufferLayout {
+                    array_stride: 80,
+                    step_mode: wgpu::VertexStepMode::Instance,
+                    attributes: &wgpu::vertex_attr_array![0 => Sint32x4, 1 => Uint32x4, 2 => Sint32x4, 3 => Sint32x4, 4 => Sint32x4],
+                },
+                over,
+                "vs_path",
             ),
             bind,
             layout,
@@ -1456,10 +1542,13 @@ impl Gpu {
                 self.trace_event(|t| {
                     if slot == 0 {
                         t.sprite_bytes += bytes.len() as u64;
-                    } else {
+                    } else if slot == 1 {
                         t.quad_bytes += bytes.len() as u64;
                         t.path_quad_bytes += path_quad_bytes;
                         t.other_quad_bytes += bytes.len() as u64 - path_quad_bytes;
+                    } else {
+                        t.quad_bytes += bytes.len() as u64;
+                        t.path_quad_bytes += bytes.len() as u64;
                     }
                 });
                 snapshots[slot].clear();
@@ -1473,8 +1562,16 @@ impl Gpu {
             fill(0, "sumie sprites", bytemuck::cast_slice(&pending.sprites)),
             fill(1, "sumie quads", bytemuck::cast_slice(&pending.quads)),
         ];
+        #[cfg(feature = "gpu-compact-path-trial")]
+        let has_compact = fill(
+            2,
+            "sumie compact paths",
+            bytemuck::cast_slice(&pending.compact_paths),
+        );
         let sprites = kept[0].as_ref().filter(|_| has[0]);
         let quads = kept[1].as_ref().filter(|_| has[1]);
+        #[cfg(feature = "gpu-compact-path-trial")]
+        let compact_paths = kept[2].as_ref().filter(|_| has_compact);
         let view = self
             .target
             .create_view(&wgpu::TextureViewDescriptor::default());
@@ -1589,6 +1686,8 @@ impl Gpu {
                     Pipe::Sprite(Put::Over) => (&self.pipes.over, sprites),
                     Pipe::Sprite(Put::Replace) => (&self.pipes.replace, sprites),
                     Pipe::Quad | Pipe::Outside(_) => (&self.pipes.quad, quads),
+                    #[cfg(feature = "gpu-compact-path-trial")]
+                    Pipe::CompactPath => (&self.pipes.compact_path, compact_paths),
                     Pipe::Mask(_) => break,
                 };
                 at += 1;
@@ -1623,6 +1722,8 @@ impl Gpu {
         self.queue.submit([encoder.finish()]);
         pending.sprites.clear();
         pending.quads.clear();
+        #[cfg(feature = "gpu-compact-path-trial")]
+        pending.compact_paths.clear();
         #[cfg(feature = "gpu-profile")]
         {
             pending.path_quads = 0;
@@ -2278,7 +2379,7 @@ impl Gpu {
             let Some((area, _, _)) = crop(piece) else {
                 continue;
             };
-            self.pending.get_mut().quad(Quad {
+            self.pending.get_mut().path_quad(Quad {
                 area,
                 outer: area,
                 inner: [0; 4],
@@ -2288,10 +2389,6 @@ impl Gpu {
                 clip_rads: clips.1,
                 masks: self.masks_open,
             });
-            #[cfg(feature = "gpu-profile")]
-            {
-                self.pending.get_mut().path_quads += 1;
-            }
         }
         let kept = cut.atlas.map(|(_, at)| at);
         let mut from = 0;
@@ -2313,11 +2410,8 @@ impl Gpu {
                         (at, cw as u32)
                     }
                 };
-                self.mask_quad_by(area, (at, stride), color, clips);
-                #[cfg(feature = "gpu-profile")]
-                {
-                    self.pending.get_mut().path_quads += 1;
-                }
+                let q = self.make_mask_quad(area, (at, stride), color, clips);
+                self.pending.get_mut().path_quad(q);
             }
             from += n;
         }
@@ -2674,7 +2768,18 @@ impl Gpu {
         color: Color,
         clips: Clips,
     ) {
-        self.pending.get_mut().quad(Quad {
+        let quad = self.make_mask_quad(area, (at, stride), color, clips);
+        self.pending.get_mut().quad(quad);
+    }
+
+    fn make_mask_quad(
+        &self,
+        area: [i32; 4],
+        (at, stride): (u32, u32),
+        color: Color,
+        clips: Clips,
+    ) -> Quad {
+        Quad {
             area,
             outer: area,
             inner: [at as i32, stride as i32, 0, 0],
@@ -2683,7 +2788,7 @@ impl Gpu {
             clips: clips.0,
             clip_rads: clips.1,
             masks: self.masks_open,
-        });
+        }
     }
 
     /// Room for the coverage of a box `w` by `h` (no larger than the picture), zeroed and filled by `fill` (a row
@@ -3515,6 +3620,9 @@ impl Gpu {
         self.cpu.get_mut().set_fonts(set);
     }
 }
+
+#[cfg(all(test, feature = "gpu-compact-path-trial"))]
+mod compact_path_tests;
 
 #[cfg(test)]
 mod tests {

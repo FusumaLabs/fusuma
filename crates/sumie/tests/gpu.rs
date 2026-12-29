@@ -5184,3 +5184,94 @@ fn regression_root_clip_reuse_translation_and_transforms_preserve_pixels() {
     // The translated root must not be mistaken for the previous device-space coverage.
     assert_eq!(g.trace().clip_uploads, 3);
 }
+
+#[cfg(all(feature = "gpu-profile", feature = "gpu-compact-path-trial"))]
+#[test]
+fn regression_compact_path_mixed_order_snapshots_and_resize() {
+    use fusuma_render::PathCmd;
+    fn scene<R: Renderer>(r: &mut R, complex: bool)
+    where
+        R::Error: core::fmt::Debug,
+    {
+        let path = [
+            PathCmd::MoveTo(Point::new(4, 4)),
+            PathCmd::LineTo(Point::new(50, 9)),
+            PathCmd::LineTo(Point::new(9, 52)),
+            PathCmd::Close,
+        ];
+        r.clear(Color::rgb(10, 20, 30)).unwrap();
+        r.fill_path(&path, Color::rgba(30, 190, 90, 180)).unwrap();
+        r.fill_rect(Rect::new(15, 15, 25, 20), 4, Color::rgba(220, 40, 90, 160))
+            .unwrap();
+        if complex {
+            r.save().unwrap();
+            r.clip_rounded(Rect::new(4, 4, 50, 50), 8).unwrap();
+            assert!(r.clip_path(&path).unwrap());
+            r.translate(5, 3).unwrap();
+            r.fill_path(&path, Color::rgba(50, 60, 200, 150)).unwrap();
+            r.restore().unwrap();
+            r.fill_rect(Rect::new(30, 3, 10, 30), 0, Color::rgba(90, 90, 20, 120))
+                .unwrap();
+        }
+    }
+    let Some(mut full) = gpu(64, 64) else { return };
+    let Some(mut compact) = gpu(64, 64) else {
+        return;
+    };
+    compact.set_compact_path_trial(true);
+    let (a0, b0) = (full.trace(), compact.trace());
+    scene(&mut full, false);
+    scene(&mut compact, false);
+    full.flush();
+    compact.flush();
+    let (a1, b1) = (full.trace(), compact.trace());
+    let a = a1.path_quad_bytes - a0.path_quad_bytes;
+    let b = b1.path_quad_bytes - b0.path_quad_bytes;
+    assert!(a > 0 && b > 0);
+    assert_eq!(a % 128, 0);
+    assert_eq!(b % 80, 0);
+    assert_eq!(a / 128, b / 80);
+    assert_eq!(full.read(), compact.read());
+    scene(&mut full, false);
+    scene(&mut compact, false);
+    full.flush();
+    compact.flush();
+    let b2 = compact.trace();
+    assert_eq!(
+        b2.path_quad_bytes, b1.path_quad_bytes,
+        "identical compact instance snapshot"
+    );
+    assert_eq!(full.read(), compact.read());
+    scene(&mut full, true);
+    scene(&mut compact, true);
+    let mut cpu = cpu_twin(64, 64);
+    scene(&mut cpu, true);
+    full.flush();
+    compact.flush();
+    assert_eq!(
+        full.read(),
+        compact.read(),
+        "mixed paths, quads and clip-mask transitions"
+    );
+    let (mean, most, at) = apart(&compact, &cpu, 64, 64);
+    same(most, mean, at);
+    let b3 = compact.trace();
+    assert_eq!(b3.quad_bytes, b3.path_quad_bytes + b3.other_quad_bytes);
+    full.resize(72, 72).unwrap();
+    compact.resize(72, 72).unwrap();
+    scene(&mut full, true);
+    scene(&mut compact, true);
+    full.flush();
+    compact.flush();
+    assert_eq!(
+        full.read(),
+        compact.read(),
+        "resize resets both instance snapshots"
+    );
+    compact.set_compact_path_trial(false);
+    scene(&mut full, false);
+    scene(&mut compact, false);
+    full.flush();
+    compact.flush();
+    assert_eq!(full.read(), compact.read(), "runtime escape");
+}
