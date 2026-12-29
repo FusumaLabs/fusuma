@@ -117,6 +117,16 @@ pub struct GpuTrace {
     pub path_clipped: u64,
     /// GPU coverage atlas clear-all generations.
     pub atlas_rotations: u64,
+    /// Number of atlas buffer write calls.
+    pub atlas_uploads: u64,
+    /// Instrumented host nanoseconds inside complete-path miss rasterization; zero on wasm.
+    pub path_cover_ns: u64,
+    /// Instrumented host nanoseconds splitting complete-path miss coverage; zero on wasm.
+    pub path_cut_ns: u64,
+    /// Instrumented host nanoseconds admitting complete-path coverage to the CPU cache; zero on wasm.
+    pub path_keep_ns: u64,
+    /// Instrumented host nanoseconds writing atlas bytes to the queue; zero on wasm.
+    pub atlas_upload_ns: u64,
 }
 
 /// Why there is no GPU engine.
@@ -2083,44 +2093,69 @@ impl Gpu {
         self.atlas_room();
         // Lent out while the engine draws with what it holds.
         let mut kept = core::mem::take(&mut self.kept);
-        let ok = match kept.get(path, stroke) {
-            Some(cut) => {
-                #[cfg(feature = "gpu-profile")]
-                self.trace_event(|t| t.path_hits += 1);
-                self.atlas_path(cut);
-                self.put_cut(cut, color, delta, clip)
-            }
-            None => {
-                #[cfg(feature = "gpu-profile")]
-                self.trace_event(|t| t.path_misses += 1);
-                let mut cut = core::mem::take(&mut self.cut);
-                cut.clear();
-                let spans = self.spans.get_mut();
-                let rasterized = self
-                    .cpu
-                    .get_mut()
-                    .gpu_path_cover_at(
-                        path,
-                        stroke,
-                        (-bounds[0], -bounds[1]),
-                        (0, 0, bounds[2] - bounds[0], bounds[3] - bounds[1]),
-                        spans,
-                    )
-                    .is_some();
-                let spans = core::mem::take(self.spans.get_mut());
-                self.cut_runs(&spans.runs, &spans.alpha, &mut cut);
-                *self.spans.get_mut() = spans;
-                if rasterized {
-                    self.atlas_path(&mut cut);
+        let ok =
+            match kept.get(path, stroke) {
+                Some(cut) => {
+                    #[cfg(feature = "gpu-profile")]
+                    self.trace_event(|t| t.path_hits += 1);
+                    self.atlas_path(cut);
+                    self.put_cut(cut, color, delta, clip)
                 }
-                let ok = rasterized && self.put_cut(&cut, color, delta, clip);
-                if ok {
-                    kept.keep(path, stroke, &cut);
+                None => {
+                    #[cfg(feature = "gpu-profile")]
+                    self.trace_event(|t| t.path_misses += 1);
+                    let mut cut = core::mem::take(&mut self.cut);
+                    cut.clear();
+                    let spans = self.spans.get_mut();
+                    #[cfg(all(feature = "gpu-profile", not(target_arch = "wasm32")))]
+                    let begin = std::time::Instant::now();
+                    let rasterized = self
+                        .cpu
+                        .get_mut()
+                        .gpu_path_cover_at(
+                            path,
+                            stroke,
+                            (-bounds[0], -bounds[1]),
+                            (0, 0, bounds[2] - bounds[0], bounds[3] - bounds[1]),
+                            spans,
+                        )
+                        .is_some();
+                    #[cfg(all(feature = "gpu-profile", not(target_arch = "wasm32")))]
+                    self.trace_event(|t| {
+                        t.path_cover_ns = t.path_cover_ns.saturating_add(
+                            begin.elapsed().as_nanos().min(u128::from(u64::MAX)) as u64,
+                        );
+                    });
+                    let spans = core::mem::take(self.spans.get_mut());
+                    #[cfg(all(feature = "gpu-profile", not(target_arch = "wasm32")))]
+                    let begin = std::time::Instant::now();
+                    self.cut_runs(&spans.runs, &spans.alpha, &mut cut);
+                    #[cfg(all(feature = "gpu-profile", not(target_arch = "wasm32")))]
+                    self.trace_event(|t| {
+                        t.path_cut_ns = t.path_cut_ns.saturating_add(
+                            begin.elapsed().as_nanos().min(u128::from(u64::MAX)) as u64,
+                        );
+                    });
+                    *self.spans.get_mut() = spans;
+                    if rasterized {
+                        self.atlas_path(&mut cut);
+                    }
+                    let ok = rasterized && self.put_cut(&cut, color, delta, clip);
+                    if ok {
+                        #[cfg(all(feature = "gpu-profile", not(target_arch = "wasm32")))]
+                        let begin = std::time::Instant::now();
+                        kept.keep(path, stroke, &cut);
+                        #[cfg(all(feature = "gpu-profile", not(target_arch = "wasm32")))]
+                        self.trace_event(|t| {
+                            t.path_keep_ns = t.path_keep_ns.saturating_add(
+                                begin.elapsed().as_nanos().min(u128::from(u64::MAX)) as u64,
+                            );
+                        });
+                    }
+                    self.cut = cut;
+                    ok
                 }
-                self.cut = cut;
-                ok
-            }
-        };
+            };
         self.kept = kept;
         ok
     }
@@ -2655,10 +2690,22 @@ impl Gpu {
     /// Sends what was placed in `atlas` to the GPU: it is there before the next submission's commands.
     fn upload_atlas(&self, atlas: &mut atlas::Atlas) {
         if let Some((at, bytes)) = atlas.upload() {
+            #[cfg(all(feature = "gpu-profile", not(target_arch = "wasm32")))]
+            let begin = std::time::Instant::now();
             self.queue.write_buffer(&self.masks, u64::from(at), bytes);
-            self.send(bytes.len());
             #[cfg(feature = "gpu-profile")]
-            self.trace_event(|t| t.atlas_bytes += bytes.len() as u64);
+            self.trace_event(|t| {
+                t.atlas_uploads += 1;
+                #[cfg(not(target_arch = "wasm32"))]
+                {
+                    t.atlas_upload_ns =
+                        t.atlas_upload_ns.saturating_add(
+                            begin.elapsed().as_nanos().min(u128::from(u64::MAX)) as u64,
+                        );
+                }
+                t.atlas_bytes += bytes.len() as u64;
+            });
+            self.send(bytes.len());
             atlas.uploaded();
         }
     }

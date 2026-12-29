@@ -1,5 +1,7 @@
 # ENG-07: stable versus changing vector paths
 
+A separate [streaming host-stage diagnostic](DYNAMIC-VECTOR-STAGES.md) records CPU coverage, splitting, cache admission and atlas queue-write observations; it is not a matched frame benchmark.
+
 **Status: implementation in progress; no benchmark or parity result yet.** This fixture is independent of the gallery and makes no performance claim. Sumie and Vello receive the same prebuilt path slices, count, order, colours, background, and target dimensions. Six cases draw eight unchanged UI rectangles and 32 tiny paths or four larger 36-command sawtooth paths: stable, a 32-phase cycle, and a nonrepeating stream of up to 32,768 deterministic phases. The first phase is identical across all three. Every case gets a fresh renderer and 32 warmup frames; the stream's measured phases do not repeat its warmup inputs. Cycling is a warm-cache workload, not a stand-in for an unlimited stream. Every full frame clears and redraws: this is a raster/cache workload, not retained UI, SVG parsing, animation input, scene construction, or a displayed-frame-latency measurement. Precomputation is outside the timed interval for both engines. The source-only reconciliation base is `21e565e7b2b5a9164289c00a8468bd63dfb0f78b`; the `draw_lent_image`/hosted-GPU-surface path is intentionally **not exercised**: these are path-only frames with no hosted texture. Tectum producer rendering, texture registration, viewport sampling, host surface damage and camera integration require separate end-to-end measurements.
 
 ## Required acceptance
