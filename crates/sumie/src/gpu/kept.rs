@@ -126,6 +126,9 @@ pub(super) struct Kept {
     map: HashMap<u64, Entry>,
     order: VecDeque<u64>,
     bytes: usize,
+    /// Disabled unless explicitly selected at runtime; observed fingerprints never substitute for exact keys.
+    #[cfg(feature = "gpu-admission-trial")]
+    admission: Option<super::admission::Admission>,
     /// In tests: every key the same, so a found entry is right only by its comparison.
     #[cfg(test)]
     collide: bool,
@@ -134,6 +137,11 @@ pub(super) struct Kept {
 }
 
 impl Kept {
+    #[cfg(feature = "gpu-admission-trial")]
+    pub(super) fn set_admission_trial(&mut self, enabled: bool) {
+        self.admission = enabled.then(super::admission::Admission::default);
+    }
+
     #[cfg(test)]
     pub(super) fn benchmark_usage(&self) -> (usize, usize) {
         (self.map.len(), self.bytes)
@@ -165,6 +173,10 @@ impl Kept {
             return;
         }
         let key = self.key(path, stroke);
+        #[cfg(feature = "gpu-admission-trial")]
+        if self.admission.as_mut().is_some_and(|a| !a.repeat(key)) {
+            return;
+        }
         let old = self
             .map
             .get(&key)
@@ -298,6 +310,42 @@ mod tests {
         assert!(k.get(&tri(0), None).is_some());
         assert!(k.get(&tri(1), None).is_none());
         assert!(k.get(&tri(0), Some(2)).is_none());
+    }
+
+    #[cfg(feature = "gpu-admission-trial")]
+    #[test]
+    fn trial_admission_retains_repeats_and_rejects_one_shots_without_wrong_hits() {
+        let mut k = Kept::default();
+        k.set_admission_trial(true);
+        for n in 0..64 {
+            k.keep(&tri(n), None, &cut(16));
+            assert!(k.get(&tri(n), None).is_none());
+        }
+        // Repeat exact identity, including stroke, promotes. Geometric translation through the renderer's offset
+        // is not part of this key; changing the path coordinates themselves is a different identity.
+        k.keep(&tri(0), Some(1), &cut(16));
+        assert!(k.get(&tri(0), Some(1)).is_none());
+        k.keep(&tri(0), None, &cut(16));
+        assert!(k.get(&tri(0), None).is_some());
+        assert!(k.get(&tri(1), None).is_none());
+        k.set_admission_trial(false);
+        k.keep(&tri(200), None, &cut(4));
+        assert!(k.get(&tri(200), None).is_some());
+    }
+
+    #[cfg(feature = "gpu-admission-trial")]
+    #[test]
+    fn trial_hash_collision_is_only_an_admission_hint_never_a_false_hit() {
+        let mut k = Kept {
+            collide: true,
+            ..Kept::default()
+        };
+        k.set_admission_trial(true);
+        k.keep(&tri(0), None, &cut(16));
+        // Identical fingerprints may promote an unrelated path, but must not return the first path's coverage.
+        k.keep(&tri(1), None, &cut(4));
+        assert!(k.get(&tri(0), None).is_none());
+        assert_eq!(k.get(&tri(1), None).map(|c| c.bytes.len()), Some(4));
     }
 
     #[test]

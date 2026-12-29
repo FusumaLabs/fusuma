@@ -31,6 +31,8 @@ use crate::Embedded;
 use crate::cpu::{Alone, GlyphSink, RunSink, Spans, SunkGlyph, gpu_matrix, round_rect, sample};
 use crate::raster::cover;
 
+#[cfg(feature = "gpu-admission-trial")]
+mod admission;
 pub(crate) mod atlas;
 mod fade;
 mod kept;
@@ -601,6 +603,16 @@ impl core::fmt::Debug for Gpu {
 }
 
 impl Gpu {
+    /// Enables the experimental two-observation policy for newly missed paths.
+    ///
+    /// Disabled by default, even with `gpu-admission-trial`. Changing the setting resets the bounded
+    /// observation filter but does not evict already retained paths. Use a fresh renderer for comparisons.
+    /// A fingerprint collision may admit a one-shot path; full path and stroke equality still guards hits.
+    #[cfg(feature = "gpu-admission-trial")]
+    pub fn set_path_cache_admission_trial(&mut self, enabled: bool) {
+        self.kept.set_admission_trial(enabled);
+    }
+
     /// The engine on the best adapter there is, without a window. Not on the web, where nothing can wait: use
     /// [`request`](Self::request) there.
     ///

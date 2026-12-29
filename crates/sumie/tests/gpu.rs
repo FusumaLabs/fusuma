@@ -4686,6 +4686,52 @@ fn regression_gpu_trace_counts_clip_mask_uploads() {
     assert_eq!(t.staged_runs, 0);
 }
 
+#[cfg(all(feature = "gpu-profile", feature = "gpu-admission-trial"))]
+#[test]
+fn regression_trial_admission_translation_rotation_and_cpu_pixels() {
+    use fusuma_render::{Image, PathCmd};
+
+    fn draw<R: Renderer>(r: &mut R)
+    where
+        R::Error: core::fmt::Debug,
+    {
+        let path = [
+            PathCmd::MoveTo(Point::new(1, 1)),
+            PathCmd::LineTo(Point::new(11, 3)),
+            PathCmd::LineTo(Point::new(2, 13)),
+            PathCmd::Close,
+        ];
+        r.clear(Color::rgb(7, 11, 13)).unwrap();
+        for dx in [0, 12, 24] {
+            r.save().unwrap();
+            r.translate(dx, 0).unwrap();
+            r.fill_path(&path, Color::rgb(200, 30, 50)).unwrap();
+            r.restore().unwrap();
+        }
+        // Force atlas rotation without intermediate reads, then reuse the retained path in its new generation.
+        for k in 0..5 {
+            let rgba = [20 + k as u8 * 35, 40, 90, 255].repeat(250 * 250);
+            let image = Image::new(250, 250, &rgba).unwrap().keep(100 + k as u64);
+            r.draw_image_in(&image, Rect::new(k * 8, 20, 7, 7)).unwrap();
+        }
+        r.fill_path(&path, Color::rgb(200, 30, 50)).unwrap();
+    }
+
+    let Some(mut g) = gpu(64, 32) else { return };
+    g.keep_at_most(1 << 20);
+    g.set_path_cache_admission_trial(true);
+    let mut c = cpu_twin(64, 32);
+    let before = g.trace();
+    draw(&mut g);
+    draw(&mut c);
+    let (mean, most, at) = apart(&g, &c, 64, 32);
+    same(most, mean, at);
+    let after = g.trace();
+    assert_eq!(after.path_misses - before.path_misses, 2);
+    assert_eq!(after.path_hits - before.path_hits, 2);
+    assert!(after.atlas_rotations > before.atlas_rotations);
+}
+
 #[cfg(feature = "gpu-profile")]
 #[test]
 fn regression_gpu_trace_counts_path_hit_and_miss() {

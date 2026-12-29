@@ -41,6 +41,8 @@ gpu = ["text", "dep:wgpu", "dep:pollster", "dep:bytemuck", "dep:log"]
 webgpu = ["gpu", "wgpu/webgpu"]
 # Opt-in frame-boundary GPU diagnostic counters; absent from normal builds.
 gpu-profile = ["gpu"]
+# Experimental, runtime-disabled two-observation path cache admission policy.
+gpu-admission-trial = ["gpu"]
 
 [dependencies]
 fusuma-render = { workspace = true, features = ["bitmap"] }
