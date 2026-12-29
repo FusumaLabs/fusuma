@@ -192,12 +192,9 @@ impl Style {
         self.wrap || self.cols > 0
     }
 
-    /// Column wrapping is opt-in and needs a fixed height or finite intrinsic maximum.
+    /// A column flow stays vertical even without a definite wrapping limit.
     const fn wraps_column(&self) -> bool {
-        self.wrap
-            && self.column_wrap
-            && self.cols == 0
-            && crate::wrap::column_wrap_limit(self.height, self.min.h, self.max.h).is_some()
+        self.wrap && self.column_wrap && self.cols == 0
     }
 
     /// Whether it is a row that wraps at a width its parent gives it: its height is known only once it is placed.
@@ -266,6 +263,9 @@ impl Dirty {
     /// It wraps at a width that the styles above it give whatever is in them ([`width_given`]), or such a one is or was
     /// under it. A layout leaves this one set, and a node that is moved to another parent may keep it.
     pub const FLOWS: Self = Self(32);
+    /// A percentage-height column flow is under this node. Retained as a
+    /// subtree summary to skip unrelated definiteness invalidation walks.
+    const PERCENT_COLUMN: Self = Self(64);
     /// Everything: what a tree that keeps no marks says of every node.
     pub const ALL: Self = Self(15);
 
@@ -278,7 +278,7 @@ impl Dirty {
     /// The marks a byte holds.
     #[must_use]
     pub const fn from_bits(bits: u8) -> Self {
-        Self(bits & 63)
+        Self(bits & 127)
     }
 
     /// Whether any mark of `other` is set.
@@ -304,7 +304,7 @@ impl Dirty {
     const WORK: Self = Self(1 | 2 | 4);
     /// Whether nothing is marked but where a wrapping row with a known width is: nothing to do here or under it.
     const fn idle(self) -> bool {
-        self.0 & !Self::FLOWS.0 == 0
+        self.0 & !(Self::FLOWS.0 | Self::PERCENT_COLUMN.0) == 0
     }
     /// What sends the measuring walk into a node.
     const MEASURE: Self = Self(1 | 2 | 8);
@@ -708,6 +708,17 @@ impl<T: Nodes> Cells for Kids<'_, T> {
         )
     }
 
+    fn column_height_fraction(&self, id: Self::Id, room: u32) -> Option<u64> {
+        let st = self.tree.style(id);
+        let [_, t, _, b] = st.padding;
+        crate::wrap::column_height_fraction(
+            st.height,
+            room,
+            st.bounds(Axis::Column),
+            t.saturating_add(b),
+        )
+    }
+
     fn flow_child(&self, id: T::Id, cell: &Cell, line: &Line) -> Child {
         let style = self.tree.style(self.parent);
         let parent = Style {
@@ -1005,6 +1016,10 @@ fn root_rect<T: Nodes>(tree: &T, root: T::Id, bounds: Rect) -> Rect {
 
 /// Measures the tree under `root` and places it: `root` gets `bounds` where it fills or asks for a percent, its own size
 /// otherwise, at the corner of `bounds`. Only what changed is looked at, in a tree that says what did ([`mark`]).
+/// A percent- or fill-height subtree root uses these bounds as its independent
+/// basis. If the root's rectangle changes, or its independent height basis may
+/// differ, a retained tree keeps the placement path to its parent dirty so a
+/// later whole-tree layout restores the parent-derived geometry.
 pub fn layout<T: Nodes>(tree: &mut T, root: T::Id, bounds: Rect) {
     layout_with_resolved(tree, root, bounds, None);
 }
@@ -1468,6 +1483,20 @@ fn layout_with_resolved_inner<T: Nodes>(
     output: &[u32],
     index: Option<ExtendedIndex<'_, T::Id>>,
 ) {
+    // A subtree root resolves percentages and fill against these bounds,
+    // independently of its real parent. Revisit that context even when its
+    // rectangle happens to match the preceding whole-tree placement.
+    let has_parent = tree.parent(root).is_some();
+    let original_rect = tree.rect(root);
+    let subtree_context = has_parent
+        && (tree.style(root).height.is_percent()
+            || matches!(tree.style(root).height, Length::Fill(_)));
+    if subtree_context {
+        add(tree, root, Dirty::PLACE);
+        if tree.dirty(root).any(Dirty::PERCENT_COLUMN) {
+            invalidate_percent_height_descendants(tree, root);
+        }
+    }
     // Nothing marked and the same bounds: everything is where it was put.
     if !tree.dirty(root).any(Dirty::WORK) && root_rect(tree, root, bounds) == tree.rect(root) {
         return;
@@ -1479,6 +1508,9 @@ fn layout_with_resolved_inner<T: Nodes>(
     // With no wrapping row waiting for its width, this is the last walk: it clears the marks as it goes.
     place_walk_resolved(tree, root, !met.soft, resolved, templates, output, index);
     if !met.soft {
+        if subtree_context || (has_parent && tree.rect(root) != original_rect) {
+            mark_subtree_context(tree, root);
+        }
         return;
     }
     // A wrapping row was measured as one line. Now that it has a width, it is measured again at that, and what its new height
@@ -1492,6 +1524,27 @@ fn layout_with_resolved_inner<T: Nodes>(
         place_walk_resolved(tree, root, false, resolved, templates, output, index);
     }
     clear(tree, root);
+    if subtree_context || (has_parent && tree.rect(root) != original_rect) {
+        mark_subtree_context(tree, root);
+    }
+}
+
+// A later whole-tree layout must restore the parent-derived basis after a
+// subtree was laid out with independent bounds. Keep only the necessary
+// placement path dirty; the subtree's geometry remains the requested result.
+fn mark_subtree_context<T: Nodes>(tree: &mut T, root: T::Id) {
+    add(tree, root, Dirty::PLACE);
+    let mut parent = tree.parent(root);
+    if let Some(id) = parent {
+        // The child's own rectangle may differ from its whole-tree placement;
+        // only its immediate parent can recompute that rectangle.
+        add(tree, id, Dirty::PLACE.with(Dirty::BELOW));
+        parent = tree.parent(id);
+    }
+    while let Some(id) = parent {
+        add(tree, id, Dirty::BELOW);
+        parent = tree.parent(id);
+    }
 }
 
 /// `r` moved by `(dx, dy)`, or `None` when that is not surely where a placing puts it: positions are held to what an `i32`
@@ -1601,9 +1654,9 @@ pub fn measure<T: Nodes>(tree: &mut T, id: T::Id) -> Size {
 }
 
 /// Whether the measuring walk goes into a node with the marks `d`: `under` says a style above it changed (or the bounds
-/// did), so what wraps at a width that follows from the styles above it is measured again.
+/// did). Width-following flows are measured again; column summaries also travel to a changed parent after reparenting.
 const fn enters(d: Dirty, under: bool) -> bool {
-    d.any(Dirty::MEASURE) || (under && d.any(Dirty::FLOWS))
+    d.any(Dirty::MEASURE) || (under && d.any(Dirty::FLOWS.with(Dirty::PERCENT_COLUMN)))
 }
 
 /// Whether what wraps under the row `id` (marks `d`) is measured again for a change of one of its children: in a row
@@ -1679,6 +1732,10 @@ fn measure_walk<T: Nodes>(
             } else if tree.first_child(id).is_none() {
                 now = now.without(Dirty::FLOWS);
             }
+            let style = tree.style(id);
+            if style.wraps_column() && style.height.is_percent() {
+                now = now.with(Dirty::PERCENT_COLUMN);
+            }
             // A node that changed has its children placed. So has its parent: the length of a child is the parent's to share
             // out, and a child of another size moves the ones next to it.
             if d.any(Dirty::OWN) {
@@ -1699,18 +1756,45 @@ fn measure_walk<T: Nodes>(
                 // Where it is, for a later change of a style above it. Asked of every one that has the mark, not only of one
                 // that just got it: a box moved under another parent brings its mark along.
                 // (A tree that keeps no marks has none to bring.)
-                if now.any(Dirty::FLOWS) && tree.dirty(id).any(Dirty::FLOWS) {
-                    let mut up = Some(p);
-                    while let Some(u) = up {
-                        let du = tree.dirty(u);
-                        if du.any(Dirty::FLOWS) {
-                            break;
+                for summary in [Dirty::FLOWS, Dirty::PERCENT_COLUMN] {
+                    if now.any(summary) && tree.dirty(id).any(summary) {
+                        let mut up = Some(p);
+                        while let Some(u) = up {
+                            let du = tree.dirty(u);
+                            if du.any(summary) {
+                                break;
+                            }
+                            tree.set_dirty(u, du.with(summary));
+                            up = if u == top { None } else { tree.parent(u) };
                         }
-                        tree.set_dirty(u, du.with(Dirty::FLOWS));
-                        up = if u == top { None } else { tree.parent(u) };
                     }
                 }
             }
+        }
+        // Refresh summaries bottom-up along the changed path. In particular,
+        // a removed or restyled last flow must stop marking its ancestors.
+        let mut current = tree.dirty(id);
+        if current.any(Dirty::PERCENT_COLUMN) && (d.any(Dirty::MEASURE) || under.is_some()) {
+            let style = tree.style(id);
+            let mut found = style.wraps_column() && style.height.is_percent();
+            let mut child = tree.first_child(id);
+            while !found {
+                let Some(c) = child else { break };
+                found = tree.dirty(c).any(Dirty::PERCENT_COLUMN);
+                child = tree.next_sibling(c);
+            }
+            if !found {
+                current = current.without(Dirty::PERCENT_COLUMN);
+                tree.set_dirty(id, current);
+            }
+        }
+        // A reparented clean subtree carries its summary bit. Propagate it
+        // to the new ancestors without remeasuring its unchanged contents.
+        if current.any(Dirty::PERCENT_COLUMN)
+            && id != top
+            && let Some(p) = tree.parent(id)
+        {
+            add(tree, p, Dirty::PERCENT_COLUMN);
         }
         if under == Some(id) {
             under = None;
@@ -1805,14 +1889,18 @@ fn measure_one<T: Nodes>(
         if st.wraps_column() {
             // Both the wrap height and any definite cross width are imposed by the style;
             // only an indefinite cross width contributes to the measured container size.
-            let height = crate::wrap::column_wrap_limit(st.height, st.min.h, st.max.h).unwrap_or(0);
+            let height =
+                crate::wrap::column_wrap_limit(st.height, st.min.h, st.max.h).unwrap_or(u32::MAX);
             let [_, t, _, b] = st.padding;
             let padding = t.saturating_add(b);
             let height = st.clamp(Size::new(0, height.max(padding))).h;
             let size = st.wrapping(false).size(
-                &ColumnCells::new(&kids, None).with_height(
-                    matches!(st.height, Length::Fixed(_)).then_some(height.saturating_sub(padding)),
-                ),
+                &ColumnCells::new(&kids, None)
+                    .with_height(
+                        matches!(st.height, Length::Fixed(_))
+                            .then_some(height.saturating_sub(padding)),
+                    )
+                    .with_fractional(st.justify == Justify::Start),
                 height.saturating_sub(padding),
                 false,
             );
@@ -1884,6 +1972,29 @@ fn place_walk<T: Nodes>(tree: &mut T, top: T::Id, last: bool) {
     place_walk_resolved(tree, top, last, None, &[], &[], None);
 }
 
+// A changed ancestor can alter percentage definiteness even when its rectangle
+// stays the same. Revisit only percentage-height chains, not unrelated subtrees.
+fn invalidate_percent_height_descendants<T: Nodes>(tree: &mut T, top: T::Id) {
+    let mut cur = tree.first_child(top);
+    while let Some(id) = cur {
+        let dirty = tree.dirty(id);
+        if dirty.any(Dirty::PERCENT_COLUMN) && tree.style(id).height.is_percent() {
+            let own = dirty.any(Dirty::OWN);
+            add(tree, id, Dirty::PLACE);
+            // An independently changed child will propagate when visited.
+            // Avoid repeatedly traversing the same chain on an all-dirty tree.
+            cur = if own {
+                after_subtree(tree, id, top)
+            } else {
+                tree.first_child(id)
+                    .or_else(|| after_subtree(tree, id, top))
+            };
+        } else {
+            cur = after_subtree(tree, id, top);
+        }
+    }
+}
+
 fn place_walk_resolved<T: Nodes>(
     tree: &mut T,
     top: T::Id,
@@ -1900,6 +2011,9 @@ fn place_walk_resolved<T: Nodes>(
             // Nothing is marked in it and it is where it was: so is everything under it.
             cur = after_subtree(tree, id, top);
             continue;
+        }
+        if d.any(Dirty::OWN) && d.any(Dirty::PERCENT_COLUMN) {
+            invalidate_percent_height_descendants(tree, id);
         }
         if d.any(Dirty::PLACE) {
             let mut offset = 0;
@@ -1928,7 +2042,7 @@ fn place_walk_resolved<T: Nodes>(
                     offset += n;
                 }
             }
-            place_children_resolved(tree, id, selected);
+            place_children_resolved(tree, id, top, selected);
         }
         if last && d.any(Dirty::WORK) {
             tree.set_dirty(id, d.without(Dirty::WORK));
@@ -1941,7 +2055,12 @@ fn place_walk_resolved<T: Nodes>(
 }
 
 /// Gives every child of `id` its rectangle inside the one `id` has: those in the flow, then those pinned to a corner.
-fn place_children_resolved<T: Nodes>(tree: &mut T, id: T::Id, resolved: Option<ResolvedRoot<'_>>) {
+fn place_children_resolved<T: Nodes>(
+    tree: &mut T,
+    id: T::Id,
+    top: T::Id,
+    resolved: Option<ResolvedRoot<'_>>,
+) {
     if tree.first_child(id).is_none() {
         return;
     }
@@ -1949,7 +2068,7 @@ fn place_children_resolved<T: Nodes>(tree: &mut T, id: T::Id, resolved: Option<R
     let inner = st.inner(tree.rect(id));
     if let Some(first) = first_in(tree, id) {
         if st.wraps_column() {
-            place_column_wrap(tree, id, &st, inner);
+            place_column_wrap(tree, id, top, &st, inner);
         } else if st.wraps() {
             place_wrapped_resolved(tree, id, &st, inner, resolved);
         } else {
@@ -2075,12 +2194,35 @@ fn place_line<T: Nodes>(tree: &mut T, first: T::Id, st: &Style, inner: Rect) {
     }
 }
 
+/// Percentages need a chain of definite ancestor heights, not merely a
+/// finite maximum or a rectangle produced by intrinsic measurement.
+fn column_height_is_definite<T: Nodes>(tree: &T, mut id: T::Id, top: T::Id) -> bool {
+    loop {
+        let height = tree.style(id).height;
+        if matches!(height, Length::Fixed(_)) {
+            return true;
+        }
+        // A layout root's percent/fill height is resolved against the supplied
+        // bounds, even when it has a parent outside this layout subtree.
+        if id == top {
+            return height.is_percent() || matches!(height, Length::Fill(_));
+        }
+        if !height.is_percent() {
+            return false;
+        }
+        let Some(parent) = tree.parent(id) else {
+            return false;
+        };
+        id = parent;
+    }
+}
+
 /// Places columns using the same wrapping cursor and flex line solver as rows.
-fn place_column_wrap<T: Nodes>(tree: &mut T, id: T::Id, st: &Style, inner: Rect) {
+fn place_column_wrap<T: Nodes>(tree: &mut T, id: T::Id, top: T::Id, st: &Style, inner: Rect) {
     let batch = Batch::new();
     let wrap = st.wrapping(false);
     let cross = (!matches!(st.width, Length::Content)).then_some(inner.w);
-    let height = matches!(st.height, Length::Fixed(_)).then_some(inner.h);
+    let height = column_height_is_definite(tree, id, top).then_some(inner.h);
     let (grid, lines) = {
         let kids = Kids {
             tree: &*tree,
@@ -2088,7 +2230,9 @@ fn place_column_wrap<T: Nodes>(tree: &mut T, id: T::Id, st: &Style, inner: Rect)
             dense: false,
             batch: &batch,
         };
-        let columns = ColumnCells::new(&kids, cross).with_height(height);
+        let columns = ColumnCells::new(&kids, cross)
+            .with_height(height)
+            .with_fractional(st.justify == Justify::Start);
         let grid = wrap.cols(&columns, inner.h, false, None);
         let lines = wrap.shifts(&columns, (inner.h, inner.w), &grid, st.align_content);
         (grid, lines)
@@ -2103,16 +2247,30 @@ fn place_column_wrap<T: Nodes>(tree: &mut T, id: T::Id, st: &Style, inner: Rect)
             dense: false,
             batch: &batch,
         };
-        let columns = ColumnCells::new(&kids, cross).with_height(height);
+        let columns = ColumnCells::new(&kids, cross)
+            .with_height(height)
+            .with_fractional(st.justify == Justify::Start);
         let Some(slot) = wrap.next(&columns, inner.h, &grid, &mut cur) else {
             break;
         };
         let (cs, size) = (tree.style(slot.id), tree.measured(slot.id));
         let cell = columns.cell(slot.id);
         let cross_width = cell.size.h;
-        let [ml, mt, mr, _mb] = cs.margin;
+        let [ml, mt, mr, mb] = cs.margin;
         let (height, y) = if st.justify == Justify::Start && !cur.flexible() {
-            (cell.size.w, i64::from(slot.x.saturating_add(mt)))
+            (
+                if cur.zero_fill() {
+                    0
+                } else if cur.fractional()
+                    && cs.height.is_percent()
+                    && slot.x.saturating_add(slot.w) < u32::MAX
+                {
+                    slot.w.saturating_sub(mt).saturating_sub(mb)
+                } else {
+                    cell.size.w
+                },
+                i64::from(slot.x.saturating_add(mt)),
+            )
         } else {
             let line = Line {
                 axis: Axis::Column,
@@ -2620,6 +2778,36 @@ mod grid_explicit_overflow_tests {
     }
 
     #[test]
+    fn ancestor_percent_column_preserves_fractional_half_edges() {
+        let root = Style {
+            width: Length::Fixed(100),
+            height: Length::Fixed(202),
+            ..Style::DEFAULT
+        };
+        let flow = Style {
+            width: Length::Fixed(100),
+            height: Length::Percent(50),
+            wrap: true,
+            column_wrap: true,
+            ..Style::DEFAULT
+        };
+        let child = Style {
+            width: Length::Fixed(20),
+            height: Length::Percent(50),
+            ..Style::DEFAULT
+        };
+        let mut tree = OffsetGrid {
+            styles: [root, flow, child, child],
+            sizes: [Size::default(); 4],
+            rects: [Rect::default(); 4],
+        };
+        layout(&mut tree, 0, Rect::new(0, 0, 100, 202));
+        assert_eq!(tree.rects[1], Rect::new(0, 0, 100, 101));
+        assert_eq!(tree.rects[2], Rect::new(0, 0, 20, 51));
+        assert_eq!(tree.rects[3], Rect::new(0, 51, 20, 50));
+    }
+
+    #[test]
     fn grid_walk_keeps_explicit_width_beside_offset_span() {
         let mut tracks = [Track::EQUAL; 8];
         tracks[..3].copy_from_slice(&[Track::fixed(20), Track::fill(2), Track::fill(1)]);
@@ -2854,6 +3042,113 @@ mod dirty_tests {
         }
     }
 
+    struct ReviewThree {
+        styles: [Style; 4],
+        sizes: [Size; 4],
+        rects: [Rect; 4],
+    }
+    impl Nodes for ReviewThree {
+        type Id = usize;
+        fn style(&self, id: usize) -> Style {
+            self.styles[id]
+        }
+        fn parent(&self, id: usize) -> Option<usize> {
+            (id > 0).then_some(0)
+        }
+        fn first_child(&self, id: usize) -> Option<usize> {
+            (id == 0).then_some(1)
+        }
+        fn next_sibling(&self, id: usize) -> Option<usize> {
+            (id > 0 && id < 3).then_some(id + 1)
+        }
+        fn measured(&self, id: usize) -> Size {
+            self.sizes[id]
+        }
+        fn set_measured(&mut self, id: usize, size: Size) {
+            self.sizes[id] = size;
+        }
+        fn rect(&self, id: usize) -> Rect {
+            self.rects[id]
+        }
+        fn set_rect(&mut self, id: usize, rect: Rect) {
+            self.rects[id] = rect;
+        }
+    }
+    #[test]
+    fn regression_zero_fill_after_full_max_height_line() {
+        let root = Style {
+            width: Length::Fixed(100),
+            height: Length::Fixed(u32::MAX),
+            wrap: true,
+            column_wrap: true,
+            ..Style::DEFAULT
+        };
+        let pct = Style {
+            width: Length::Fixed(20),
+            height: Length::Percent(50),
+            ..Style::DEFAULT
+        };
+        let fill = Style {
+            width: Length::Fixed(20),
+            height: Length::Fill(1),
+            ..Style::DEFAULT
+        };
+        let mut tree = ReviewThree {
+            styles: [root, pct, pct, fill],
+            sizes: [
+                Size::new(0, 0),
+                Size::new(20, 0),
+                Size::new(20, 0),
+                Size::new(20, 20),
+            ],
+            rects: [Rect::new(0, 0, 0, 0); 4],
+        };
+        super::place_column_wrap(&mut tree, 0, 0, &root, Rect::new(0, 0, 100, u32::MAX));
+        assert_eq!(tree.rects[3].h, 0);
+    }
+
+    #[test]
+    fn review_root_percent_column_uses_layout_bounds_for_child_percentages() {
+        let mut tree = Tiny::new();
+        tree.untracked = true;
+        tree.styles[0] = Style {
+            wrap: true,
+            column_wrap: true,
+            width: Length::Fixed(100),
+            height: Length::Percent(50),
+            ..Style::DEFAULT
+        };
+        for style in &mut tree.styles[1..=2] {
+            style.width = Length::Fixed(20);
+            style.height = Length::Percent(50);
+        }
+        super::layout(&mut tree, 0, Rect::new(0, 0, 100, 200));
+        assert_eq!(tree.rects[0], Rect::new(0, 0, 100, 100));
+        assert_eq!(tree.rects[1], Rect::new(0, 0, 20, 50));
+        assert_eq!(tree.rects[2], Rect::new(0, 50, 20, 50));
+    }
+
+    #[test]
+    fn review_root_fill_column_uses_layout_bounds_for_child_percentages() {
+        let mut tree = Tiny::new();
+        tree.untracked = true;
+        tree.styles[0] = Style {
+            wrap: true,
+            column_wrap: true,
+            width: Length::Fixed(100),
+            height: Length::Fill(1),
+            ..Style::DEFAULT
+        };
+        for style in &mut tree.styles[1..=2] {
+            style.width = Length::Fixed(20);
+            style.height = Length::Percent(50);
+        }
+        super::layout(&mut tree, 0, Rect::new(0, 0, 100, 200));
+        assert_eq!(tree.rects[0], Rect::new(0, 0, 100, 200));
+        assert_eq!(tree.rects[1], Rect::new(0, 0, 20, 100));
+        assert_eq!(tree.rects[2], Rect::new(0, 100, 20, 100));
+    }
+
     #[test]
     fn regression_intrinsic_column_wrap_respects_finite_maximum() {
         let mut tree = Tiny::new();
@@ -2874,14 +3169,21 @@ mod dirty_tests {
         tree.sizes[2] = Size::new(20, 40);
         measure_one(&mut tree, 0, false, 0, None);
         assert_eq!(tree.sizes[0], Size::new(41, 40));
-        super::place_column_wrap(&mut tree, 0, &root, Rect::new(0, 0, 41, 40));
+        super::place_column_wrap(&mut tree, 0, 0, &root, Rect::new(0, 0, 41, 40));
         assert_eq!(tree.rects[1], Rect::new(0, 0, 10, 30));
         assert_eq!(tree.rects[2], Rect::new(21, 0, 20, 40));
         tree.styles[0].max.h = u32::MAX;
-        assert!(!tree.styles[0].wraps_column());
+        assert!(tree.styles[0].wraps_column());
+        measure_one(&mut tree, 0, false, 0, None);
+        assert_eq!(tree.sizes[0], Size::new(20, 77));
+        let unbounded = tree.styles[0];
+        super::place_column_wrap(&mut tree, 0, 0, &unbounded, Rect::new(0, 0, 20, 77));
+        assert_eq!(tree.rects[1], Rect::new(0, 0, 10, 30));
+        assert_eq!(tree.rects[2], Rect::new(0, 37, 20, 40));
         tree.styles[0].height = Length::Percent(50);
         tree.styles[0].max.h = 50;
-        assert!(!tree.styles[0].wraps_column());
+        assert!(tree.styles[0].wraps_column());
+        assert!(super::column_height_is_definite(&tree, 0, 0));
     }
 
     #[test]
@@ -2947,6 +3249,35 @@ mod dirty_tests {
     }
 
     #[test]
+    fn regression_column_percentage_halves_keep_odd_height() {
+        let mut tree = Tiny::new();
+        let mut root = Style {
+            width: Length::Fixed(100),
+            height: Length::Fixed(101),
+            wrap: true,
+            column_wrap: true,
+            ..Style::DEFAULT
+        };
+        tree.styles[1].width = Length::Fixed(20);
+        tree.styles[1].height = Length::Percent(50);
+        tree.styles[2] = tree.styles[1];
+        tree.sizes[1] = Size::new(20, 0);
+        tree.sizes[2] = Size::new(20, 0);
+        for (height, reverse) in [(101, false), (100, false), (101, true)] {
+            root.height = Length::Fixed(height);
+            root.wrap_reverse = reverse;
+            tree.styles[0] = root;
+            super::place_column_wrap(&mut tree, 0, 0, &root, Rect::new(0, 0, 100, height));
+            let x = if reverse { 80 } else { 0 };
+            assert_eq!(tree.rects[1], Rect::new(x, 0, 20, height.div_ceil(2)));
+            assert_eq!(
+                tree.rects[2],
+                Rect::new(x, height.div_ceil(2) as i32, 20, height / 2)
+            );
+        }
+    }
+
+    #[test]
     fn wrap_reverse_reflects_fixed_height_columns_and_overflow() {
         let mut tree = Tiny::new();
         let root = Style {
@@ -2966,7 +3297,7 @@ mod dirty_tests {
         tree.styles[2].height = Length::Fixed(40);
         tree.sizes[1] = Size::new(10, 30);
         tree.sizes[2] = Size::new(20, 40);
-        super::place_column_wrap(&mut tree, 0, &root, Rect::new(3, 5, 100, 50));
+        super::place_column_wrap(&mut tree, 0, 0, &root, Rect::new(3, 5, 100, 50));
         assert_eq!(tree.rects[1], Rect::new(93, 5, 10, 30));
         assert_eq!(tree.rects[2], Rect::new(62, 5, 20, 40));
         assert_eq!(super::reverse_cross(true, 10, 7, 8), -5);
@@ -3351,9 +3682,9 @@ mod dirty_tests {
 
     #[test]
     fn regression_measure_walk_enters_only_for_marks_or_affected_flows() {
-        for bits in 0..64 {
+        for bits in 0..128 {
             for under in [false, true] {
-                let expected = bits & (1 | 2 | 8) != 0 || (under && bits & 32 != 0);
+                let expected = bits & (1 | 2 | 8) != 0 || (under && bits & (32 | 64) != 0);
                 assert_eq!(
                     enters(Dirty::from_bits(bits), under),
                     expected,
@@ -3364,9 +3695,9 @@ mod dirty_tests {
     }
 
     #[test]
-    fn a_mark_byte_keeps_six_bits_and_round_trips() {
+    fn a_mark_byte_keeps_seven_bits_and_round_trips() {
         for b in 0..=u8::MAX {
-            assert_eq!(Dirty::from_bits(b).bits(), b & 63);
+            assert_eq!(Dirty::from_bits(b).bits(), b & 127);
         }
         assert!(Dirty::ALL.any(Dirty::OWN) && Dirty::ALL.any(Dirty::PLACE));
         assert!(!Dirty::CLEAN.any(Dirty::OWN));
@@ -3533,6 +3864,214 @@ mod extended_tree_tests {
         fn set_dirty(&mut self, id: usize, d: Dirty) {
             self.dirty[id] = d;
         }
+    }
+
+    #[test]
+    fn review_subtree_percent_column_uses_supplied_layout_bounds() {
+        let mut tree = Nested::new();
+        tree.styles[0].height = Length::Content;
+        tree.styles[1] = Style {
+            wrap: true,
+            column_wrap: true,
+            width: Length::Fixed(100),
+            height: Length::Percent(50),
+            ..Style::DEFAULT
+        };
+        for style in &mut tree.styles[2..14] {
+            *style = Style {
+                width: Length::Fixed(20),
+                height: Length::Percent(50),
+                ..Style::DEFAULT
+            };
+        }
+        super::layout(&mut tree, 1, crate::Rect::new(0, 0, 100, 200));
+        assert_eq!(tree.rects[1], crate::Rect::new(0, 0, 100, 100));
+        assert_eq!(tree.rects[2], crate::Rect::new(0, 0, 20, 50));
+    }
+
+    #[test]
+    fn review_switching_between_whole_tree_and_subtree_rechecks_basis() {
+        let mut tree = Nested::new();
+        tree.styles[0] = Style {
+            width: Length::Fixed(100),
+            height: Length::Content,
+            min: Size::new(0, 200),
+            ..Style::DEFAULT
+        };
+        tree.styles[1] = Style {
+            wrap: true,
+            column_wrap: true,
+            width: Length::Fixed(100),
+            height: Length::Percent(50),
+            ..Style::DEFAULT
+        };
+        for style in &mut tree.styles[2..14] {
+            *style = Style {
+                width: Length::Fixed(20),
+                height: Length::Percent(50),
+                ..Style::DEFAULT
+            };
+        }
+        let bounds = Rect::new(0, 0, 100, 200);
+        super::layout(&mut tree, 0, bounds);
+        assert_eq!(tree.rects[1].h, 100);
+        assert_eq!(tree.rects[2].h, 0);
+        super::layout(&mut tree, 1, bounds);
+        assert_eq!(tree.rects[1].h, 100);
+        assert_eq!(tree.rects[2].h, 50);
+        super::layout(&mut tree, 0, bounds);
+        assert_eq!(tree.rects[1].h, 100);
+        assert_eq!(tree.rects[2].h, 0);
+    }
+
+    #[test]
+    fn review_context_switch_restores_changed_subtree_rect() {
+        let mut tree = Nested::new();
+        tree.styles[0] = Style {
+            width: Length::Fixed(100),
+            height: Length::Fixed(200),
+            ..Style::DEFAULT
+        };
+        tree.styles[1] = Style {
+            wrap: true,
+            column_wrap: true,
+            width: Length::Fixed(100),
+            height: Length::Percent(50),
+            ..Style::DEFAULT
+        };
+        for style in &mut tree.styles[2..14] {
+            *style = Style {
+                width: Length::Fixed(20),
+                height: Length::Percent(50),
+                ..Style::DEFAULT
+            };
+        }
+        let bounds = Rect::new(0, 0, 100, 200);
+        super::layout(&mut tree, 0, bounds);
+        assert_eq!(tree.rects[1].h, 100);
+        super::layout(&mut tree, 1, Rect::new(0, 0, 100, 300));
+        assert_eq!(tree.rects[1].h, 150);
+        let mut fresh = tree.clone();
+        fresh.dirty = [Dirty::ALL; 14];
+        super::layout(&mut tree, 0, bounds);
+        super::layout(&mut fresh, 0, bounds);
+        assert_eq!(tree.rects[1], fresh.rects[1]);
+        assert_eq!(tree.rects[2], fresh.rects[2]);
+    }
+
+    #[test]
+    fn review_fixed_subtree_context_move_restores_parent_geometry() {
+        let mut tree = Nested::new();
+        tree.styles[0] = Style {
+            width: Length::Fixed(100),
+            height: Length::Fixed(200),
+            ..Style::DEFAULT
+        };
+        tree.styles[1] = Style {
+            wrap: true,
+            column_wrap: true,
+            width: Length::Fixed(100),
+            height: Length::Fixed(100),
+            ..Style::DEFAULT
+        };
+        for style in &mut tree.styles[2..14] {
+            *style = Style {
+                width: Length::Fixed(20),
+                height: Length::Percent(50),
+                ..Style::DEFAULT
+            };
+        }
+        let bounds = Rect::new(0, 0, 100, 200);
+        super::layout(&mut tree, 0, bounds);
+        assert_eq!(tree.rects[1].x, 0);
+        super::layout(&mut tree, 1, Rect::new(0, 0, 100, 300));
+        assert!(tree.dirty.iter().all(|d| d.idle()));
+        for (x, y) in [(30, 0), (0, 35), (-20, 15)] {
+            let subtree_bounds = Rect::new(x, y, 100, 300);
+            super::layout(&mut tree, 1, subtree_bounds);
+            assert_eq!((tree.rects[1].x, tree.rects[1].y), (x, y));
+            // Repeating the same subtree call must not lose the dirty path.
+            super::layout(&mut tree, 1, subtree_bounds);
+            let mut fresh = tree.clone();
+            fresh.dirty = [Dirty::ALL; 14];
+            super::layout(&mut tree, 0, bounds);
+            super::layout(&mut fresh, 0, bounds);
+            assert_eq!(tree.rects, fresh.rects);
+        }
+    }
+
+    #[test]
+    fn review_ancestor_definiteness_change_invalidates_clean_flow() {
+        let mut tree = Nested::new();
+        tree.styles[0] = Style {
+            width: Length::Fixed(100),
+            height: Length::Fixed(200),
+            ..Style::DEFAULT
+        };
+        tree.styles[1] = Style {
+            wrap: true,
+            column_wrap: true,
+            width: Length::Fixed(100),
+            height: Length::Percent(50),
+            ..Style::DEFAULT
+        };
+        for style in &mut tree.styles[2..14] {
+            *style = Style {
+                width: Length::Fixed(20),
+                height: Length::Percent(50),
+                ..Style::DEFAULT
+            };
+        }
+        let bounds = crate::Rect::new(0, 0, 100, 200);
+        super::layout(&mut tree, 0, bounds);
+        assert_eq!(tree.rects[2].h, 50);
+        tree.styles[0].height = Length::Content;
+        tree.styles[0].min.h = 200;
+        let mut fresh = tree.clone();
+        fresh.dirty = [Dirty::ALL; 14];
+        super::mark(&mut tree, 0);
+        super::layout(&mut tree, 0, bounds);
+        super::layout(&mut fresh, 0, bounds);
+        assert_eq!(tree.rects[0], fresh.rects[0]);
+        assert_eq!(tree.rects[1], fresh.rects[1]);
+        assert_eq!(tree.rects[2], fresh.rects[2]);
+    }
+
+    #[test]
+    fn review_ancestor_becomes_definite_without_resizing() {
+        let mut tree = Nested::new();
+        tree.styles[0] = Style {
+            width: Length::Fixed(100),
+            height: Length::Content,
+            min: Size::new(0, 200),
+            ..Style::DEFAULT
+        };
+        tree.styles[1] = Style {
+            wrap: true,
+            column_wrap: true,
+            width: Length::Fixed(100),
+            height: Length::Percent(50),
+            ..Style::DEFAULT
+        };
+        for style in &mut tree.styles[2..14] {
+            *style = Style {
+                width: Length::Fixed(20),
+                height: Length::Percent(50),
+                ..Style::DEFAULT
+            };
+        }
+        let bounds = crate::Rect::new(0, 0, 100, 200);
+        super::layout(&mut tree, 0, bounds);
+        assert_eq!(tree.rects[2].h, 0);
+        tree.styles[0].height = Length::Fixed(200);
+        let mut fresh = tree.clone();
+        fresh.dirty = [Dirty::ALL; 14];
+        super::mark(&mut tree, 0);
+        super::layout(&mut tree, 0, bounds);
+        super::layout(&mut fresh, 0, bounds);
+        assert_eq!(tree.rects[0], fresh.rects[0]);
+        assert_eq!(tree.rects[1], fresh.rects[1]);
+        assert_eq!(tree.rects[2], fresh.rects[2]);
     }
 
     #[test]
@@ -4341,3 +4880,7 @@ mod extended_tree_tests {
         );
     }
 }
+
+include!("review_ancestor_counts.rs");
+
+include!("review_ancestor_retained.rs");

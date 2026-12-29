@@ -1197,6 +1197,70 @@ fn regression_column_flow_both_walks_agree() {
 }
 
 #[test]
+fn regression_fractional_column_fit_and_real_overflow_both_walks() {
+    let mut top = plain(What::Column, None);
+    (top.width, top.height) = (Length::Fixed(SCREEN.0), Length::Fixed(SCREEN.1));
+    let mut flow = plain(What::ColumnFlow, Some(0));
+    (flow.width, flow.height) = (Length::Fixed(100), Length::Fixed(101));
+    let mut child = plain(What::Leaf, Some(1));
+    (child.width, child.height) = (Length::Fixed(20), Length::Percent(50));
+    let all = [top, flow, child, child, child];
+    let rects = ours(&all);
+    assert_eq!(rects, theirs(&all));
+    assert_eq!(rects[2], Rect::new(0, 0, 20, 51));
+    assert_eq!(rects[3], Rect::new(0, 51, 20, 50));
+    assert_eq!(rects[4], Rect::new(20, 0, 20, 51));
+}
+
+#[test]
+fn regression_fractional_column_followed_by_fill_both_walks() {
+    let mut top = plain(What::Column, None);
+    (top.width, top.height) = (Length::Fixed(SCREEN.0), Length::Fixed(SCREEN.1));
+    let mut flow = plain(What::ColumnFlow, Some(0));
+    (flow.width, flow.height) = (Length::Fixed(100), Length::Fixed(101));
+    let mut child = plain(What::Leaf, Some(1));
+    (child.width, child.height) = (Length::Fixed(20), Length::Percent(50));
+    let mut fill = child;
+    fill.height = Length::Fill(1);
+    for (basis, expected) in [
+        (0, Rect::new(0, 101, 20, 0)),
+        (20, Rect::new(20, 0, 20, 101)),
+    ] {
+        fill.basis = basis;
+        let all = [top, flow, child, child, fill];
+        let rects = ours(&all);
+        assert_eq!(rects, theirs(&all), "basis={basis}");
+        assert_eq!(rects[2], Rect::new(0, 0, 20, 51), "basis={basis}");
+        assert_eq!(rects[3], Rect::new(0, 51, 20, 50), "basis={basis}");
+        assert_eq!(rects[4], expected, "basis={basis}");
+    }
+}
+
+#[test]
+fn regression_fractional_column_zero_fill_at_saturated_extent() {
+    let mut px = [0u16; 1];
+    let screen = Embedded::new(Frame::new(1, 1, &mut px[..]).unwrap());
+    for height in [101, u32::MAX - 1, u32::MAX] {
+        let mut flow = plain(What::ColumnFlow, None);
+        (flow.width, flow.height) = (Length::Fixed(100), Length::Fixed(height));
+        let mut half = plain(What::Leaf, Some(0));
+        (half.width, half.height) = (Length::Fixed(20), Length::Percent(50));
+        let mut fill = plain(What::Column, Some(0));
+        (fill.width, fill.height) = (Length::Fixed(20), Length::Fill(1));
+        let mut inner = plain(What::Leaf, Some(3));
+        (inner.width, inner.height) = (Length::Fixed(20), Length::Fixed(20));
+        let all = [flow, half, half, fill, inner];
+        let bounds = Rect::new(0, 0, 100, height);
+        let (mut ui, ids) = build_toolkit(&all);
+        ui.update(&screen, &Theme::CYBERDECK, bounds);
+        let mut flat = build_flat(&all, true, 128);
+        layout(&mut flat, 0, bounds);
+        assert_eq!(ui.rect(ids[3]).unwrap().h, 0, "toolkit height={height}");
+        assert_eq!(flat.rect[3].h, 0, "tsubo height={height}");
+    }
+}
+
+#[test]
 fn regression_column_flow_style_edits_match_fresh_walks() {
     let mut tree = Tree::<8>::new();
     let root = tree
@@ -1288,6 +1352,8 @@ fn column_flows_of_both_walks_agree() {
             if r.one_in(3) {
                 child.height = Length::Fill(1 + r.next(3) as u16);
                 child.basis = (5 + r.next(80)) as u16;
+            } else if r.one_in(3) {
+                child.height = Length::PercentBasisPoints((1 + r.next(9999)) as u16);
             } else {
                 child.height = Length::Fixed(5 + r.next(80));
             }
@@ -1337,6 +1403,271 @@ fn regression_integer_percentage_overflow_in_both_walks() {
             );
             assert_eq!(flat.rect[1].w, expected, "standalone: {room}, {width:?}");
         }
+    }
+}
+
+/// Exact rectangles captured from HeadlessChrome 158 by run 52350366102.
+/// The outer element is a separate ancestor: the percentage case must not
+/// be reduced to the already-covered fixed-height flow case.
+fn ancestor_column_case(
+    outer_height: Length,
+    flow_height: Length,
+    max_height: Option<u16>,
+    height: u32,
+) {
+    let mut root = plain(What::Column, None);
+    (root.width, root.height) = (Length::Fixed(400), Length::Fixed(300));
+    let mut outer = plain(What::Column, Some(0));
+    (outer.width, outer.height) = (Length::Fixed(100), outer_height);
+    let mut flow = plain(What::ColumnFlow, Some(1));
+    (flow.width, flow.height) = (Length::Fixed(100), flow_height);
+    flow.max = max_height.map(|h| (u16::MAX, h));
+    let mut child = plain(What::Leaf, Some(2));
+    (child.width, child.height) = (Length::Fixed(20), Length::Percent(50));
+    let all = [root, outer, flow, child, child];
+    let expected = [
+        Rect::new(0, 0, 100, height),
+        Rect::new(0, 0, 20, height / 2),
+        Rect::new(0, (height / 2) as i32, 20, height / 2),
+    ];
+    let relative = |boxes: Vec<Rect>| {
+        let parent = boxes[2];
+        let rel =
+            |actual: Rect| Rect::new(actual.x - parent.x, actual.y - parent.y, actual.w, actual.h);
+        [
+            Rect::new(0, 0, parent.w, parent.h),
+            rel(boxes[3]),
+            rel(boxes[4]),
+        ]
+    };
+    assert_eq!(
+        [relative(ours(&all)), relative(theirs(&all))],
+        [expected, expected],
+        "toolkit and generic versus Chrome: {}",
+        show(&all)
+    );
+}
+
+#[test]
+fn browser_column_fixed_height() {
+    ancestor_column_case(Length::Fixed(200), Length::Fixed(100), None, 100);
+}
+
+#[test]
+fn browser_column_ancestor_derived_percent_height() {
+    ancestor_column_case(Length::Fixed(200), Length::Percent(50), None, 100);
+}
+
+#[test]
+fn ancestor_fractional_column_combines_definiteness_and_edge_rounding() {
+    let mut outer = plain(What::Column, None);
+    (outer.width, outer.height) = (Length::Fixed(100), Length::Fixed(202));
+    let mut flow = plain(What::ColumnFlow, Some(0));
+    (flow.width, flow.height) = (Length::Fixed(100), Length::Percent(50));
+    let mut child = plain(What::Leaf, Some(1));
+    (child.width, child.height) = (Length::Fixed(20), Length::Percent(50));
+    let all = [outer, flow, child, child];
+    let expected = [
+        Rect::new(0, 0, 100, 202),
+        Rect::new(0, 0, 100, 101),
+        Rect::new(0, 0, 20, 51),
+        Rect::new(0, 51, 20, 50),
+    ];
+    let (mut tree, ids) = build_toolkit(&all);
+    let mut px = [0u16; 1];
+    let screen = Embedded::new(Frame::new(1, 1, &mut px[..]).unwrap());
+    tree.update(&screen, &Theme::CYBERDECK, Rect::new(0, 0, 100, 202));
+    let toolkit: Vec<_> = ids.iter().map(|&id| tree.rect(id).unwrap()).collect();
+    let mut flat = build_flat(&all, true, 128);
+    layout(&mut flat, 0, tsubo::Rect::new(0, 0, 100, 202));
+    let generic: Vec<_> = flat
+        .rect
+        .iter()
+        .map(|r| Rect::new(r.x, r.y, r.w, r.h))
+        .collect();
+    assert_eq!(toolkit, expected);
+    assert_eq!(generic, expected);
+}
+
+#[test]
+fn browser_column_intrinsic_height_is_indefinite() {
+    ancestor_column_case(Length::Content, Length::Content, None, 0);
+}
+
+#[test]
+fn browser_column_finite_max_is_not_definite() {
+    ancestor_column_case(Length::Content, Length::Content, Some(100), 0);
+}
+
+#[test]
+fn regression_column_percent_chain_uses_placed_inner_height() {
+    let mut root = plain(What::Column, None);
+    (root.width, root.height) = (Length::Fixed(400), Length::Fixed(300));
+    let mut outer = plain(What::Column, Some(0));
+    (outer.width, outer.height, outer.padding) = (Length::Fixed(100), Length::Fixed(200), 10);
+    let mut middle = plain(What::Column, Some(1));
+    (middle.width, middle.height) = (Length::Fixed(80), Length::Percent(50));
+    let mut flow = plain(What::ColumnFlow, Some(2));
+    (flow.width, flow.height) = (Length::Fixed(80), Length::Percent(50));
+    let mut child = plain(What::Leaf, Some(3));
+    (child.width, child.height) = (Length::Fixed(20), Length::Percent(40));
+    let all = [root, outer, middle, flow, child, child];
+    for boxes in [ours(&all), theirs(&all)] {
+        assert_eq!(boxes[2].h, 90);
+        assert_eq!(boxes[3].h, 45);
+        assert_eq!((boxes[4].h, boxes[5].h), (18, 18));
+        assert_eq!(boxes[5].y - boxes[4].y, 18);
+    }
+}
+
+#[test]
+fn regression_column_percent_ancestor_resize_matches_fresh() {
+    let mut root = plain(What::Column, None);
+    (root.width, root.height) = (Length::Fixed(400), Length::Fixed(300));
+    let mut outer = plain(What::Column, Some(0));
+    (outer.width, outer.height) = (Length::Fixed(100), Length::Fixed(200));
+    let mut flow = plain(What::ColumnFlow, Some(1));
+    (flow.width, flow.height) = (Length::Fixed(100), Length::Percent(50));
+    let mut child = plain(What::Leaf, Some(2));
+    (child.width, child.height) = (Length::Fixed(20), Length::Percent(50));
+    let specs = [root, outer, flow, child, child];
+    let (mut tree, ids) = build_toolkit(&specs);
+    let mut generic = BenchFlat {
+        flat: build_flat(&specs, true, 128),
+        dirty: vec![tsubo::tree::Dirty::ALL; specs.len()],
+    };
+    let mut pixels = [0u16; 1];
+    let screen = Embedded::new(Frame::new(1, 1, &mut pixels[..]).unwrap());
+    for (height, expected) in [(200, 50), (100, 25), (200, 50)] {
+        tree.set_style(
+            ids[1],
+            Style::new()
+                .width(Length::Fixed(100))
+                .height(Length::Fixed(height)),
+        );
+        tree.update(&screen, &Theme::CYBERDECK, Rect::new(0, 0, 400, 300));
+        outer.height = Length::Fixed(height);
+        generic.flat.style[1].height = Length::Fixed(height);
+        tsubo::tree::mark(&mut generic, 1);
+        layout(&mut generic, 0, tsubo::Rect::new(0, 0, 400, 300));
+        let generic_retained: Vec<_> = generic
+            .flat
+            .rect
+            .iter()
+            .map(|r| Rect::new(r.x, r.y, r.w, r.h))
+            .collect();
+        let all = [root, outer, flow, child, child];
+        let retained: Vec<_> = ids.iter().map(|&id| tree.rect(id).unwrap()).collect();
+        assert_eq!(retained[3].h, expected);
+        assert_eq!(retained[4].y - retained[3].y, expected as i32);
+        assert_eq!(retained, ours(&all), "retained toolkit versus fresh");
+        assert_eq!(retained, theirs(&all), "retained toolkit versus generic");
+        assert_eq!(
+            generic_retained,
+            theirs(&all),
+            "retained generic versus fresh"
+        );
+    }
+}
+
+#[test]
+fn regression_column_intrinsic_fixed_children_stay_vertical() {
+    let mut root = plain(What::Column, None);
+    (root.width, root.height) = (Length::Fixed(400), Length::Fixed(300));
+    let mut flow = plain(What::ColumnFlow, Some(0));
+    flow.width = Length::Fixed(100);
+    let mut child = plain(What::Leaf, Some(1));
+    (child.width, child.height) = (Length::Fixed(20), Length::Fixed(15));
+    let all = [root, flow, child, child];
+    for boxes in [ours(&all), theirs(&all)] {
+        assert_eq!((boxes[1].w, boxes[1].h), (100, 30));
+        assert_eq!(
+            (boxes[2].x, boxes[2].y, boxes[3].x, boxes[3].y),
+            (0, 0, 0, 15)
+        );
+    }
+}
+
+#[test]
+fn regression_root_column_percent_or_fill_uses_layout_bounds() {
+    let mut root = plain(What::ColumnFlow, None);
+    root.width = Length::Fixed(100);
+    let mut child = plain(What::Leaf, Some(0));
+    (child.width, child.height) = (Length::Fixed(20), Length::Percent(50));
+    for (height, parent_height, child_height) in [
+        (Length::Percent(50), 150, 75),
+        (Length::Fill(1), 300, 150),
+        (Length::Content, 0, 0),
+    ] {
+        root.height = height;
+        let all = [root, child, child];
+        // Toolkit assigns the viewport directly to its root; the generic
+        // tree resolves the root style against the supplied bounds.
+        let toolkit = ours(&all);
+        assert_eq!(toolkit[0].h, 300);
+        assert_eq!(toolkit[1].h, 150);
+        assert_eq!(toolkit[2].y - toolkit[1].y, 150);
+        let generic = theirs(&all);
+        assert_eq!(generic[0].h, parent_height);
+        assert_eq!(generic[1].h, child_height);
+        assert_eq!(generic[2].y - generic[1].y, child_height as i32);
+    }
+}
+
+#[test]
+fn regression_column_ancestor_definiteness_changes_without_resize() {
+    let mut root = plain(What::Column, None);
+    (root.width, root.height) = (Length::Fixed(400), Length::Fixed(300));
+    let mut outer = plain(What::Column, Some(0));
+    (outer.width, outer.height) = (Length::Fixed(100), Length::Fixed(200));
+    let mut flow = plain(What::ColumnFlow, Some(1));
+    (flow.width, flow.height) = (Length::Fixed(100), Length::Percent(50));
+    let mut child = plain(What::Leaf, Some(2));
+    (child.width, child.height) = (Length::Fixed(20), Length::Percent(50));
+    let specs = [root, outer, flow, child, child];
+    let (mut tree, ids) = build_toolkit(&specs);
+    let mut generic = BenchFlat {
+        flat: build_flat(&specs, true, 128),
+        dirty: vec![tsubo::tree::Dirty::ALL; specs.len()],
+    };
+    let mut pixels = [0u16; 1];
+    let screen = Embedded::new(Frame::new(1, 1, &mut pixels[..]).unwrap());
+    for (height, min, expected) in [
+        (Length::Fixed(200), 0, 50),
+        (Length::Content, 200, 0),
+        (Length::Fixed(200), 200, 50),
+    ] {
+        tree.set_style(
+            ids[1],
+            Style::new()
+                .width(Length::Fixed(100))
+                .height(height)
+                .min_size(0, min),
+        );
+        tree.update(&screen, &Theme::CYBERDECK, Rect::new(0, 0, 400, 300));
+        outer.height = height;
+        outer.min = (0, min);
+        generic.flat.style[1].height = height;
+        generic.flat.style[1].min.h = u32::from(min);
+        tsubo::tree::mark(&mut generic, 1);
+        layout(&mut generic, 0, tsubo::Rect::new(0, 0, 400, 300));
+        let retained: Vec<_> = ids.iter().map(|&id| tree.rect(id).unwrap()).collect();
+        let generic_retained: Vec<_> = generic
+            .flat
+            .rect
+            .iter()
+            .map(|r| Rect::new(r.x, r.y, r.w, r.h))
+            .collect();
+        let fresh = [root, outer, flow, child, child];
+        assert_eq!(retained[1].h, 200);
+        assert_eq!(retained[3].h, expected);
+        assert_eq!(retained, ours(&fresh), "retained toolkit versus fresh");
+        assert_eq!(
+            generic_retained,
+            theirs(&fresh),
+            "retained generic versus fresh"
+        );
+        assert_eq!(retained, generic_retained, "both retained walks");
     }
 }
 

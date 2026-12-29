@@ -2591,19 +2591,30 @@ fn regression_column_wrap_restyles_and_falls_back_when_height_is_indefinite() {
     };
     assert_eq!(positions(&tree), [(0, 0), (0, 40), (20, 0)]);
 
-    for height in [
-        Length::Content,
-        Length::Fill(1),
-        Length::Percent(50),
-        Length::PercentBasisPoints(5000),
+    // Content is intrinsic and has no wrapping limit. At this layout root,
+    // fill and percentages instead resolve against the 100px-tall bounds.
+    for (height, root_height, expected) in [
+        (Length::Content, 120, [(0, 0), (0, 40), (0, 80)]),
+        (Length::Fill(1), 100, [(0, 0), (0, 40), (20, 0)]),
+        (Length::Percent(50), 50, [(0, 0), (20, 0), (40, 0)]),
+        (
+            Length::PercentBasisPoints(5000),
+            50,
+            [(0, 0), (20, 0), (40, 0)],
+        ),
     ] {
         tree.nodes[root].style.height = height;
         tree.touch(root);
         layout(&mut tree, root, bounds);
-        assert_eq!(positions(&tree), [(0, 0), (20, 0), (40, 0)]);
+        assert_eq!(
+            tree.nodes[root].rect,
+            Rect::new(0, 0, 100, root_height),
+            "{height:?}"
+        );
+        assert_eq!(positions(&tree), expected, "{height:?}");
         let mut fresh = tree.fresh();
         layout(&mut fresh, root, bounds);
-        assert_eq!(tree.rects(), fresh.rects());
+        assert_eq!(tree.rects(), fresh.rects(), "{height:?}");
     }
 
     tree.nodes[root].style.height = Length::Fixed(120);

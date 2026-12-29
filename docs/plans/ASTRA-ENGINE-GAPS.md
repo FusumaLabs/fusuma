@@ -136,8 +136,80 @@ also checks retained and fresh results during fixed-height resizes. Additional
 Tsubo fixtures cover padding, margins, a min bound, line wrapping, shrink, fill
 basis and the intrinsic finite-maximum control. Local results are scoped to
 these fixtures and seed-7 walk comparisons; the patch itself still requires
-exact-SHA hosted browser/oracle and complete quality qualification. Percentage
-heights in other indefinite or parent-resolved cases remain separate work.
+exact-SHA hosted browser/oracle and complete quality qualification. Additional
+sources of definiteness beyond fixed and percentage ancestor chains remain open.
+
+**Fractional fit slice:** definite, start-justified column flows preserve
+percentage-height fractions through line fitting and round cumulative edges.
+Lines with a growing or shrinking child fall back to the existing integral flex
+solver, as do non-start justifications; their fractional behavior remains open.
+A non-fitting flex child does not change the previous line, and a zero-basis,
+zero-padding fill at the end of a fully occupied line remains zero-sized there,
+including at `u32::MAX`. A mode-checked last-slot cursor bit carries this fact
+without treating a saturated coordinate as a sentinel or interpreting a grid
+column number as a flow flag; generic and toolkit walks have saturation
+regressions, and all 16 ordinary grid slots have a flag regression.
+The cursor reuses flow-only bits and does not grow its fixed storage. An odd
+101px parent with two 50% children now places both in one column, and a third
+still wraps. Retained 101→100→101, reverse direction, padding/bounds and a
+real gap have regressions. Independent local replays of the supplied 100-case
+Chrome 154 capture found 12 cases outside 1px on baseline in both alloc and
+fixed builds; this candidate had none. The assigned local build slot passed
+four UI library configurations, strict scoped Clippy and paired-walk seeded
+controls. Exact-SHA hosted browser/oracle and CI qualification remain required.
+A review caught and corrected a later-child fallback that moved already-fitted
+children; a no-percent fixed-column control observes 20 `flow_child` calls in
+both modes, not a timing result. The separately developed ancestor-derived and
+zero-height intrinsic fixes are described below; their combination needs
+exact-SHA qualification. A standalone combined regression covers a 202px fixed
+ancestor, 50% flow and 50% children, producing a 101px flow with 51px/50px
+children. This is not a claim for general flexible lines, non-start
+justifications, or unrestricted CSS.
+
+An opt-in observation fixture isolates a 100 px fixed wrapped column, a 50%
+wrapped column inside a fixed 200 px ancestor, an intrinsic-height control, and
+an intrinsic column with only a 100 px maximum. Each has two 50%-height
+children. Dispatch `chromium-grid.yml` with `expected_sha` set to the candidate
+SHA and `ancestor_column=true`; inspect the `chromium-ancestor-column-*`
+artifact. The capture driver validates framing but does not itself replay
+Fusuma. Hosted Chrome 158 run `52350366102` at `2057ad20` gave 100×100 flow
+boxes with children `(0,0,20,50)` and `(0,50,20,50)` in both fixed and
+ancestor-percentage cases. Intrinsic and max-only flows were 100×0, with both
+children `(0,0,20,0)`.
+
+Four `browser_column_*` tests compare those exact rectangles with both toolkit
+and generic walks. On baseline `84ae8597` both `box-model` and
+`box-model,alloc` ran all four tests: fixed and max-only passed; ancestor-derived
+percentage and intrinsic failed identically in both walks. The percentage case
+resolved the flow to 100 px but gave children `(0,0,20,0)` and `(20,0,20,0)`.
+The intrinsic case gave the correct zero heights but placed the second child at
+`x=20`, rather than Chrome's `x=0`. A subsequent candidate routes unbounded
+column flows vertically and uses a definite fixed/percentage ancestor chain
+to establish the placement basis. All four regressions pass locally in both
+feature configurations. A padded multi-level percentage chain and a retained
+200→100→200 ancestor resize also pass against fresh toolkit and generic walks.
+Independent review found two regressions in that first candidate: generic root
+percent/fill and explicit subtree layouts ignored supplied bounds, and a
+fixed-to-intrinsic definiteness change with unchanged rectangles could leave
+clean descendants stale. A subsequent candidate threads the actual layout
+root through placement and invalidates affected percentage chains. The six
+review cases, including switching between whole-tree and subtree layouts,
+pass standalone; toolkit and generic retained transitions in both directions
+match fresh layouts. A percentage- or fill-height subtree layout leaves its
+placement path dirty for a subsequent whole-tree walk to restore its original
+basis. Review subsequently found the subtree's own rectangle could remain at
+its temporary size; the latest candidate also marks its immediate parent for
+placement. A later fixed-height subtree move exposed the same geometry issue;
+the follow-up also marks the path when any subtree root rectangle changes.
+An existing dirty-byte bit summarizes percentage-height column flows to avoid a
+whole clean percentage chain being revisited. The summary is refreshed along
+changed paths so removing the last flow does not leave it permanently marked.
+Instrumented 128-node chains with no flows, including after the last flow was
+removed, used 10 style reads versus 640 before the respective fixes (operation
+counts, not timing results). Reparenting, sibling flows, and unchanged bounds
+have dedicated tests. These are local results; exact-SHA hosted qualification
+remains open. Other sources of definiteness, including non-root
+flex allocation and stretch, are not inferred.
 
 ### API milestones and acceptance fixtures
 

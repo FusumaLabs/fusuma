@@ -1,0 +1,33 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>Wrapped column ancestor definiteness observation</title>
+<style>
+  .outer { width: 100px; }
+  .outer-fixed { height: 200px; }
+  .container { display: flex; flex-flow: column wrap; width: 100px;
+    align-items: flex-start; align-content: flex-start; }
+  .fixed { height: 100px; }
+  .percent { height: 50%; }
+  .max-only { max-height: 100px; }
+  .child { width: 20px; height: 50%; flex-shrink: 0; }
+</style>
+<div class="outer outer-fixed"><div id="fixed" class="container fixed"><div class="child"></div><div class="child"></div></div></div>
+<div class="outer outer-fixed"><div id="percent" class="container percent"><div class="child"></div><div class="child"></div></div></div>
+<div class="outer"><div id="intrinsic" class="container"><div class="child"></div><div class="child"></div></div></div>
+<div class="outer"><div id="max_only" class="container max-only"><div class="child"></div><div class="child"></div></div></div>
+<pre id="result" data-state="pending"></pre>
+<script>
+  const cases = ["fixed", "percent", "intrinsic", "max_only"].map(id => {
+    const parent = document.getElementById(id);
+    const bounds = parent.getBoundingClientRect();
+    const children = [...parent.children].map(child => {
+      const rect = child.getBoundingClientRect();
+      return [rect.x - bounds.x, rect.y - bounds.y, rect.width, rect.height];
+    });
+    return {id, parent: [bounds.width, bounds.height], children};
+  });
+  const result = document.getElementById("result");
+  result.textContent = JSON.stringify({schema: 1, device_pixel_ratio: devicePixelRatio,
+    user_agent: navigator.userAgent, cases});
+  result.dataset.state = "done";
+</script>

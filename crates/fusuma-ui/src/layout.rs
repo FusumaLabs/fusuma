@@ -180,6 +180,19 @@ impl<const N: usize> Cells for Kids<'_, N> {
         )
     }
 
+    fn column_height_fraction(&self, id: Self::Id, room: u32) -> Option<u64> {
+        let n = &self.tree.nodes[usize::from(id)];
+        let style = self.tree.effective_style(n);
+        #[cfg(feature = "box-model")]
+        let style = style.with_bounds_in((None, Some(room)));
+        tsubo::wrap::column_height_fraction(
+            style.height,
+            room,
+            style.bounds(Axis::Column),
+            style.pad_h(),
+        )
+    }
+
     fn flow_child(&self, id: u16, cell: &Cell, line: &Line) -> Child {
         let node = &self.tree.nodes[usize::from(id)];
         let parent = self.tree.effective_style(&self.tree.nodes[self.i]);
@@ -1032,19 +1045,54 @@ impl<const N: usize> Tree<N> {
         Kids { tree: self, i }
     }
 
-    /// Whether this flow has a resolved block limit for column wrapping.
+    /// A column flow stays vertical even without a definite wrapping limit.
     fn column_wrap(&self, i: usize) -> bool {
-        let n = &self.nodes[i];
         matches!(
-            n.kind,
+            self.nodes[i].kind,
             Kind::Flow {
                 cols: 0,
                 column_wrap: true,
                 ..
             }
-        ) && {
-            let (min, max) = n.style.bounds(Axis::Column);
-            tsubo::wrap::column_wrap_limit(n.style.height, min, max).is_some()
+        )
+    }
+
+    /// A percentage is definite only when its ancestor chain supplies a
+    /// definite height; a finite maximum or intrinsic rectangle is not one.
+    pub(crate) fn column_height_is_definite(&self, mut i: usize) -> bool {
+        loop {
+            let height = self.nodes[i].style.height;
+            if matches!(height, Length::Fixed(_)) {
+                return true;
+            }
+            // The toolkit root is always assigned the supplied viewport bounds,
+            // irrespective of its style's requested height.
+            let Some(parent) = self.nodes[i].parent else {
+                return true;
+            };
+            if !height.is_percent() {
+                return false;
+            }
+            i = usize::from(parent);
+        }
+    }
+
+    /// A changed basis can alter descendants without changing their rectangles.
+    /// Request placement only for column flows reached through percent heights.
+    pub(crate) fn invalidate_percent_height_columns(&mut self, top: usize) {
+        let mut cur = self.nodes[top].first.map(usize::from);
+        while let Some(i) = cur {
+            if self.nodes[i].style.height.is_percent() {
+                if self.column_wrap(i) {
+                    self.request(i, Flags::PLACE);
+                }
+                cur = self.nodes[i]
+                    .first
+                    .map(usize::from)
+                    .or_else(|| self.after_subtree(i, top));
+            } else {
+                cur = self.after_subtree(i, top);
+            }
         }
     }
 
@@ -1100,15 +1148,18 @@ impl<const N: usize> Tree<N> {
     fn column_flow_size(&self, i: usize) -> Size {
         let style = self.effective_style(&self.nodes[i]);
         let (min, max) = style.bounds(Axis::Column);
-        let height = tsubo::wrap::column_wrap_limit(style.height, min, max).unwrap_or(0);
+        let height = tsubo::wrap::column_wrap_limit(style.height, min, max).unwrap_or(u32::MAX);
         let padding = style.pad_h();
         let height = style.clamp(Size::new(0, height.max(padding))).h;
         // A definite cross width is imposed on the container, so only the
         // indefinite-width case contributes to its measured size here.
         let size = self.wrap_of(i).size(
-            &ColumnCells::new(&self.kids(i), None).with_height(
-                matches!(style.height, Length::Fixed(_)).then_some(height.saturating_sub(padding)),
-            ),
+            &ColumnCells::new(&self.kids(i), None)
+                .with_height(
+                    matches!(style.height, Length::Fixed(_))
+                        .then_some(height.saturating_sub(padding)),
+                )
+                .with_fractional(style.justify_of() == tsubo::Justify::Start),
             height.saturating_sub(padding),
             false,
         );
@@ -1155,10 +1206,12 @@ impl<const N: usize> Tree<N> {
     fn place_column_flow(&mut self, i: usize, inner: Rect, st: Style) {
         let wrap = self.wrap_of(i);
         let cross = (!matches!(st.width, Length::Content)).then_some(inner.w);
-        let height = matches!(st.height, Length::Fixed(_)).then_some(inner.h);
+        let height = self.column_height_is_definite(i).then_some(inner.h);
         let (grid, lines) = {
             let kids = self.kids(i);
-            let columns = ColumnCells::new(&kids, cross).with_height(height);
+            let columns = ColumnCells::new(&kids, cross)
+                .with_height(height)
+                .with_fractional(st.justify_of() == tsubo::Justify::Start);
             let grid = wrap.cols(&columns, inner.h, false, None);
             let lines = wrap.shifts(&columns, (inner.h, inner.w), &grid, st.content_align());
             (grid, lines)
@@ -1175,7 +1228,9 @@ impl<const N: usize> Tree<N> {
         let mut flow_row = 0;
         loop {
             let kids = self.kids(i);
-            let columns = ColumnCells::new(&kids, cross).with_height(height);
+            let columns = ColumnCells::new(&kids, cross)
+                .with_height(height)
+                .with_fractional(st.justify_of() == tsubo::Justify::Start);
             let Some(slot) = wrap.next(&columns, inner.h, &grid, &mut cur) else {
                 break;
             };
@@ -1184,9 +1239,21 @@ impl<const N: usize> Tree<N> {
             let (size, style) = (n.size, n.style);
             let cell = columns.cell(slot.id);
             let cross_width = cell.size.h;
-            let [ml, mt, mr, _] = style.margins();
+            let [ml, mt, mr, mb] = style.margins();
             let (height, y) = if st.justify_of() == tsubo::Justify::Start && !cur.flexible() {
-                (cell.size.w, i64::from(slot.x.saturating_add(mt)))
+                (
+                    if cur.zero_fill() {
+                        0
+                    } else if cur.fractional()
+                        && style.height.is_percent()
+                        && slot.x.saturating_add(slot.w) < u32::MAX
+                    {
+                        slot.w.saturating_sub(mt).saturating_sub(mb)
+                    } else {
+                        cell.size.w
+                    },
+                    i64::from(slot.x.saturating_add(mt)),
+                )
             } else {
                 let line = Line {
                     axis: Axis::Column,
