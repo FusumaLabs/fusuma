@@ -178,6 +178,61 @@ mod tests {
     }
 
     #[test]
+    fn bounded_induction_composition_ignores_inactive_storage() {
+        // Boundaries, disjoint, touching, containment and near-join examples.
+        // This is a finite cross-check, not the universal Kani verdict.
+        let inputs = [
+            r(0, 0, 1, 1),
+            r(15, 15, 4, 4),
+            r(0, 0, 4, 4),
+            r(4, 0, 4, 4),
+            r(9, 0, 2, 1),
+            r(2, 2, 1, 1),
+        ];
+        let poison = [
+            r(i32::MIN, i32::MAX, u32::MAX, u32::MAX),
+            r(i32::MAX, i32::MIN, 0, u32::MAX),
+            r(-1, -1, 17, 18),
+            r(15, 15, 4, 4),
+        ];
+        for a in inputs {
+            for b in inputs {
+                for c in inputs {
+                    let original = [a, b, c];
+                    let mut state = Pieces::new();
+                    for (step, added) in original.into_iter().enumerate() {
+                        // The induction transition uses bounded filler values for
+                        // inactive slots; the real state can retain stale values.
+                        let mut poisoned = state;
+                        for (slot, replacement) in poisoned.list[state.len..].iter_mut().zip(poison)
+                        {
+                            *slot = replacement;
+                        }
+                        poisoned.add(added);
+                        state.add(added);
+                        assert_eq!(state.as_slice(), poisoned.as_slice());
+                        assert_eq!(state.bounds(), poisoned.bounds());
+                        assert!(!state.is_empty());
+                        assert!(state.len <= step + 1 && state.len <= MAX_PIECES);
+                        for piece in state.as_slice() {
+                            assert!((0..=15).contains(&piece.x) && (0..=15).contains(&piece.y));
+                            assert!((1..=19).contains(&piece.w) && (1..=19).contains(&piece.h));
+                            assert!(piece.right() <= 19 && piece.bottom() <= 19);
+                        }
+                        let bounds = state.bounds().expect("nonempty state");
+                        for witness in &original[..=step] {
+                            assert!(state.covers(witness));
+                            assert!(bounds.x <= witness.x && bounds.y <= witness.y);
+                            assert!(bounds.right() >= witness.right());
+                            assert!(bounds.bottom() >= witness.bottom());
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    #[test]
     fn bounded_damage_witnesses_really_exercise_join_and_capacity_paths() {
         let mut touching = Pieces::new();
         let three = [r(0, 0, 2, 2), r(2, 0, 2, 2), r(12, 12, 1, 1)];
