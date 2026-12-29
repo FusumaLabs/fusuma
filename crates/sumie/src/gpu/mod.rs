@@ -89,6 +89,12 @@ pub struct GpuTrace {
     pub cpu_callbacks: u64,
     /// Shader calls routed to CPU evaluation (including transformed shaders).
     pub shader_cpu_fallbacks: u64,
+    /// Fallback calls for which neither WGSL nor a kernel was supplied for this frame.
+    pub shader_cpu_no_gpu_implementation: u64,
+    /// Fallback calls whose supplied WGSL or kernel could not use the GPU quad path. This includes
+    /// transforms, unsupported geometry, clip or layer state, and pipeline or resource rejection;
+    /// it does not identify which of those conditions applied.
+    pub shader_cpu_gpu_path_unavailable: u64,
     /// Fill and stroke path calls routed to the CPU target.
     pub path_cpu_fallbacks: u64,
     /// Glyph-atlas lookups that found an entry (not the CPU glyph-mask cache).
@@ -2929,7 +2935,14 @@ impl Renderer for Gpu {
             }
         }
         #[cfg(feature = "gpu-profile")]
-        self.trace_event(|t| t.shader_cpu_fallbacks += 1);
+        self.trace_event(|t| {
+            t.shader_cpu_fallbacks += 1;
+            if src.is_some() {
+                t.shader_cpu_gpu_path_unavailable += 1;
+            } else {
+                t.shader_cpu_no_gpu_implementation += 1;
+            }
+        });
         self.cpu(|c| c.draw_shader(rect, radius, shader, uniforms))
     }
 

@@ -4686,6 +4686,52 @@ fn regression_gpu_trace_distinguishes_glyph_reuse_and_cpu_fallbacks() {
 
 #[cfg(feature = "gpu-profile")]
 #[test]
+fn regression_gpu_trace_shader_fallback_reasons_and_pixels() {
+    use fusuma_render::{Affine, TextShader, Uniforms};
+
+    fn paint<R: Renderer>(r: &mut R, text: &TextShader)
+    where
+        R::Error: core::fmt::Debug,
+    {
+        let u = Uniforms::at(31).param(0, -17);
+        r.clear(Color::rgba(30, 50, 90, 255)).unwrap();
+        r.save().unwrap();
+        r.clip_rounded(Rect::new(2, 1, 23, 19), 3).unwrap();
+        r.draw_shader(Rect::new(0, 0, 16, 16), 2, text, u).unwrap();
+        r.draw_shader(Rect::new(10, 0, 16, 16), 2, &Ink, u).unwrap();
+        r.draw_shader(Rect::new(0, 8, 16, 16), 2, &Broken, u)
+            .unwrap();
+        r.restore().unwrap();
+    }
+
+    let Some(mut gpu) = gpu(32, 24) else { return };
+    let mut cpu = cpu_twin(32, 24);
+    // Includes negative values, division by zero, saturation and non-opaque alpha.
+    let text = TextShader::parse("x*255/w, p0/0, 2147483647*2147483647*4, 123").unwrap();
+    let before = gpu.trace();
+    paint(&mut cpu, &text);
+    paint(&mut gpu, &text);
+    gpu.flush();
+    let (mean, most, at) = apart(&cpu, &gpu, 32, 24);
+    same(most, mean, at);
+    assert!(gpu.transform(Affine::scale(2.0, 2.0)).unwrap());
+    gpu.draw_shader(Rect::new(4, 4, 8, 8), 1, &Ink, Uniforms::at(31))
+        .unwrap();
+    gpu.flush();
+    let after = gpu.trace();
+    assert_eq!(after.shader_cpu_fallbacks - before.shader_cpu_fallbacks, 3);
+    assert_eq!(
+        after.shader_cpu_no_gpu_implementation - before.shader_cpu_no_gpu_implementation,
+        1
+    );
+    assert_eq!(
+        after.shader_cpu_gpu_path_unavailable - before.shader_cpu_gpu_path_unavailable,
+        2
+    );
+}
+
+#[cfg(feature = "gpu-profile")]
+#[test]
 fn regression_gpu_trace_categorizes_gradient_and_shader_uploads() {
     use fusuma_render::{Gradient, Uniforms};
     let Some(mut g) = gpu(64, 64) else { return };
