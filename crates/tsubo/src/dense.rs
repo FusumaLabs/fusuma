@@ -17,6 +17,8 @@ pub struct Packer {
     from: usize,
     /// A width-specific prefix whose rows have no contiguous opening of that width even for a one-row child.
     blocked: [usize; Self::MAX_COLS as usize],
+    // Occupancy only grows: no identical footprint can start before its previous first-fit row.
+    previous: (u32, u32, u32),
 }
 
 impl Packer {
@@ -32,6 +34,7 @@ impl Packer {
             cols: cols.clamp(1, Self::MAX_COLS),
             from: 0,
             blocked: [0; Self::MAX_COLS as usize],
+            previous: (0, 0, 0),
         }
     }
 
@@ -49,6 +52,9 @@ impl Packer {
         let mask = ((1u16 << span) - 1) as u8;
         let mut r = self.from.max(self.blocked[span - 1]);
         let mut blocked = r;
+        if rows > 1 && (self.previous.0, self.previous.1) == (span as u32, rows as u32) {
+            r = r.max(self.previous.2 as usize);
+        }
         let (row, col) = 'found: loop {
             let (top, below) = taken.get(r..r.checked_add(rows)?)?.split_first()?;
             let mut opening = false;
@@ -71,6 +77,9 @@ impl Packer {
         };
         let placed_row = u32::try_from(row).ok()?;
         self.blocked[span - 1] = blocked;
+        if rows > 1 {
+            self.previous = (span as u32, rows as u32, placed_row);
+        }
         for t in &mut taken[row..row + rows] {
             *t |= mask << col;
         }
@@ -88,6 +97,9 @@ impl Packer {
         let full = ((1u32 << cols) - 1) as u16;
         let mask = ((1u32 << span) - 1) as u16;
         let mut row = self.from;
+        if (self.previous.0, self.previous.1) == (span as u32, rows as u32) {
+            row = row.max(self.previous.2 as usize);
+        }
         let col = loop {
             let start = row.checked_mul(2)?;
             let end = row.checked_add(rows)?.checked_mul(2)?;
@@ -111,6 +123,7 @@ impl Packer {
             row = row.checked_add(1)?;
         };
         let result = (u32::try_from(row).ok()?, u32::try_from(col).ok()?);
+        self.previous = (span as u32, rows as u32, result.0);
         let start = row.checked_mul(2)?;
         let end = row.checked_add(rows)?.checked_mul(2)?;
         for pair in taken.get_mut(start..end)?.as_chunks_mut::<2>().0 {
@@ -241,18 +254,25 @@ mod tests {
     }
 
     #[test]
-    fn wide_packer_matches_independent_two_dimensional_first_fit() {
+    fn packer_matches_independent_two_dimensional_first_fit() {
         let mut seed = 7123u64;
-        for cols in 9usize..=16 {
-            for _ in 0..100 {
+        for cols in 1usize..=16 {
+            let stride = if cols > 8 { 2 } else { 1 };
+            for shape in 0..100 {
                 let mut taken = [0u8; 48];
                 let mut occupied = [[false; 16]; 24];
-                let mut packer = Packer::new(cols as u8, &mut taken);
-                for _ in 0..48 {
+                let taken = &mut taken[..24 * stride];
+                let mut packer = Packer::new(cols as u8, taken);
+                for step in 0..48 {
                     seed = seed.wrapping_mul(6_364_136_223_846_793_005).wrapping_add(1);
                     let span = 1 + ((seed >> 32) as usize % cols);
                     seed = seed.wrapping_mul(6_364_136_223_846_793_005).wrapping_add(1);
                     let rows = 1 + ((seed >> 32) as usize % 4);
+                    let (span, rows) = match shape {
+                        0 => (cols.saturating_sub(1).max(1), 2),
+                        1 => [(cols, 2), (1, 1), (cols, 2), (1, 3)][step % 4],
+                        _ => (span, rows),
+                    };
                     let mut expected = None;
                     'rows: for row in 0..=occupied.len() - rows {
                         for col in 0..=cols - span {
@@ -268,13 +288,20 @@ mod tests {
                             }
                         }
                     }
-                    let before = taken;
-                    assert_eq!(packer.place(&mut taken, span as u32, rows as u32), expected);
+                    let mut before = [0; 48];
+                    before[..taken.len()].copy_from_slice(taken);
+                    let previous = packer.previous;
+                    assert_eq!(packer.place(taken, span as u32, rows as u32), expected);
                     if expected.is_none() {
-                        assert_eq!(taken, before);
+                        assert_eq!(taken, &before[..taken.len()]);
+                        assert_eq!(packer.previous, previous);
                     }
                     for (row, line) in occupied.iter().enumerate() {
-                        let bits = u16::from_le_bytes([taken[2 * row], taken[2 * row + 1]]);
+                        let bits = if stride == 2 {
+                            u16::from_le_bytes([taken[2 * row], taken[2 * row + 1]])
+                        } else {
+                            u16::from(taken[row])
+                        };
                         for (col, used) in line[..cols].iter().enumerate() {
                             assert_eq!((bits & (1 << col)) != 0, *used);
                         }
