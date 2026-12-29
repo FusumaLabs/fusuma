@@ -177,13 +177,16 @@ def main [--source: path --commit: string --latency-binary: path --latency-sha: 
         for t in $order {
             let r = (run-child $lat $latency_sha $LATENCY (envs $case $t $frames) $timeout ($raw | path join $"latency-($i)-($t).json"))
             let result = (parse-latency $r $case $t $frames $adapter)
-            $runs = ($runs | append ($r | merge {pair: $i trial: $t result: $result}))
+            let row = ($r | merge {pair: $i trial: $t result: $result})
+            $runs = ($runs ++ [$row])
         }
     }
     mut profiles = []
     for t in [off $trial] {
         let r = (run-child $prof $profile_sha $PROFILE (envs $case $t $frames) $timeout ($raw | path join $"profile-($t).json"))
-        $profiles = ($profiles | append ($r | merge {trial: $t counters: (parse-profile $r $case $t $frames $adapter)}))
+        let counters = (parse-profile $r $case $t $frames $adapter)
+        let row = ($r | insert trial $t | insert counters $counters)
+        $profiles = ($profiles ++ [$row])
     }
     let calibration = (if $calibrate_delay_us != 0 {
         mut cal_runs = []
@@ -195,7 +198,8 @@ def main [--source: path --commit: string --latency-binary: path --latency-sha: 
                 let r = (run-child $lat $latency_sha $LATENCY (envs $case off $frames $delay) $timeout ($raw | path join $"calibration-($i)-($delay).json"))
                 let result = (parse-latency $r $case off $frames $adapter $delay)
                 $medians = ($medians | upsert (if $delay == 0 { 'baseline' } else { 'delayed' }) ($result.samples_ns | math median))
-                $cal_runs = ($cal_runs | append ($r | merge {pair: $i delay_us: $delay result: $result}))
+                let row = ($r | merge {pair: $i delay_us: $delay result: $result})
+                $cal_runs = ($cal_runs ++ [$row])
             }
             $shifts = ($shifts | append ($medians.delayed - $medians.baseline))
         }
