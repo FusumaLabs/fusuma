@@ -15,6 +15,8 @@ pub struct Packer {
     cols: u8,
     /// Every row before this one is full: where the search starts, so a long grid is not searched from the top each time.
     from: usize,
+    /// A width-specific prefix whose rows have no contiguous opening of that width even for a one-row child.
+    blocked: [usize; Self::MAX_COLS as usize],
 }
 
 impl Packer {
@@ -29,11 +31,13 @@ impl Packer {
         Self {
             cols: cols.clamp(1, Self::MAX_COLS),
             from: 0,
+            blocked: [0; Self::MAX_COLS as usize],
         }
     }
 
     /// The row and the column of the next child, `span` columns wide and `rows` rows tall: the first place from the top left
     /// where every cell it covers is free. `None` when `taken` (the bytes given to [`new`](Self::new)) has too few rows.
+    /// Preserve the occupancy written by this packer between calls; clearing occupied cells invalidates its search cursors.
     pub fn place(&mut self, taken: &mut [u8], span: u32, rows: u32) -> Option<(u32, u32)> {
         if self.cols > 8 {
             return self.place_wide(taken, span, rows);
@@ -43,24 +47,37 @@ impl Packer {
         let rows = rows.max(1) as usize;
         let full = ((1u16 << cols) - 1) as u8;
         let mask = ((1u16 << span) - 1) as u8;
-        let mut r = self.from;
+        let mut r = self.from.max(self.blocked[span - 1]);
+        let mut blocked = r;
         let (row, col) = 'found: loop {
-            let lines = taken.get(r..r.checked_add(rows)?)?;
+            let (top, below) = taken.get(r..r.checked_add(rows)?)?.split_first()?;
+            let mut opening = false;
             for col in 0..=cols - span {
                 let bits = mask << col;
-                if lines.iter().all(|t| t & bits == 0) {
+                if top & bits != 0 {
+                    continue;
+                }
+                opening = true;
+                if below.iter().all(|t| t & bits == 0) {
                     break 'found (r, col);
                 }
             }
+            // Occupancy only grows. Skip this row for this width forever only if even a one-row child
+            // could not fit. A tall child's failure says nothing about a shorter child's first fit.
+            if !opening && blocked == r {
+                blocked += 1;
+            }
             r += 1;
         };
+        let placed_row = u32::try_from(row).ok()?;
+        self.blocked[span - 1] = blocked;
         for t in &mut taken[row..row + rows] {
             *t |= mask << col;
         }
         while taken.get(self.from) == Some(&full) {
             self.from += 1;
         }
-        Some((u32::try_from(row).ok()?, col as u32))
+        Some((placed_row, col as u32))
     }
 
     // Two bytes per row, low byte first; no alignment requirement or allocation.
@@ -276,6 +293,30 @@ mod tests {
             assert_eq!(packer.place(&mut taken[..size], 9, 2), None);
             assert_eq!(taken, before);
         }
+    }
+
+    #[test]
+    fn repeated_wide_items_do_not_rescan_old_narrow_holes() {
+        let mut taken = [0; 6400];
+        let mut packer = Packer::new(3, &mut taken);
+        for row in 0..6400 {
+            assert_eq!(packer.place(&mut taken, 2, 1), Some((row, 0)));
+            // Each search starts no further than one row behind its answer; the global full-row prefix is still empty.
+            assert_eq!(packer.blocked[1], row as usize);
+            assert_eq!(packer.from, 0);
+        }
+        assert_eq!(packer.place(&mut taken, 1, 1), Some((0, 2)));
+    }
+
+    #[test]
+    fn a_tall_miss_does_not_skip_an_open_row_for_a_short_child() {
+        let mut taken = [0; 6];
+        let mut packer = Packer::new(3, &mut taken);
+        // Seed a monotonic occupancy prefix: row zero has room, but the row beneath cannot extend that opening.
+        taken[..2].copy_from_slice(&[0b001, 0b010]);
+        assert_eq!(packer.place(&mut taken, 2, 2), Some((2, 0)));
+        assert_eq!(packer.blocked[1], 0);
+        assert_eq!(packer.place(&mut taken, 2, 1), Some((0, 1)));
     }
 
     #[test]
