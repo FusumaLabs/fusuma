@@ -1,15 +1,16 @@
 //! The `fusuma-doctor` program.
 
 use fusuma_doctor::{
-    System, builtin, examine, fixes, json, parse, read_target_layer, render, select_targets,
-    user_targets_path,
+    AndroidDevice, System, android_device_snapshot, builtin, examine, fixes, json, parse,
+    read_target_layer, render, select_targets, user_targets_path,
 };
-use std::io::IsTerminal;
+use std::io::{IsTerminal, Read};
 use std::process::ExitCode;
 
 const HELP: &str = "fusuma-doctor: check local Fusuma development prerequisites
 
 usage: fusuma-doctor [fix] [AREA...] [--yes] [--json] [--checks FILE] [--no-color] [--list]
+       fusuma-doctor android-device [--serial EXACT] < successful-adb-devices-list.txt
 
   AREA          check only these (core, desktop, web, android, ios, linux-phone,
                 ubuntu-touch, esp, embedded...); include core to check Rust as well.
@@ -23,6 +24,7 @@ usage: fusuma-doctor [fix] [AREA...] [--yes] [--json] [--checks FILE] [--no-colo
   --json        the report as JSON, for a script or an editor
   --list        the areas and what each is for
   --no-color    plain text (also when NO_COLOR is set or the output is not a terminal)
+  android-device  inspect supplied adb devices -l stdout (not live discovery or device proof)
 
 Checks are read-only unless `fix --yes` is explicitly used. Tool presence does not
 verify builds, running apps, simulators, signing, or physical devices.
@@ -39,10 +41,14 @@ fn main() -> ExitCode {
 }
 
 fn run() -> Result<ExitCode, String> {
+    let arguments: Vec<String> = std::env::args().skip(1).collect();
+    if arguments.first().is_some_and(|s| s == "android-device") {
+        return android_device(&arguments[1..]);
+    }
     let mut named = Vec::new();
     let mut file = None;
     let (mut list, mut plain, mut json_out, mut fix, mut yes) = (false, false, false, false, false);
-    let mut args = std::env::args().skip(1);
+    let mut args = arguments.into_iter();
     while let Some(a) = args.next() {
         match a.as_str() {
             "-h" | "--help" => {
@@ -109,6 +115,33 @@ fn run() -> Result<ExitCode, String> {
     let color = !plain && std::env::var_os("NO_COLOR").is_none() && std::io::stdout().is_terminal();
     print!("{}", render(&report, color));
     Ok(if report.ok() {
+        ExitCode::SUCCESS
+    } else {
+        ExitCode::from(1)
+    })
+}
+
+/// Inspect an operator-supplied snapshot only; never invoke adb or print device identifiers.
+fn android_device(args: &[String]) -> Result<ExitCode, String> {
+    let serial = match args {
+        [] => None,
+        [flag, serial] if flag == "--serial" => Some(serial.as_str()),
+        _ => return Err("usage: fusuma-doctor android-device [--serial EXACT] < successful-adb-devices-list.txt".into()),
+    };
+    const LIMIT: u64 = 1024 * 1024;
+    let mut bytes = Vec::new();
+    std::io::stdin()
+        .lock()
+        .take(LIMIT + 1)
+        .read_to_end(&mut bytes)
+        .map_err(|_| "could not read Android device snapshot")?;
+    if bytes.len() as u64 > LIMIT {
+        return Err("Android device snapshot exceeds 1 MiB".into());
+    }
+    let text = std::str::from_utf8(&bytes).map_err(|_| "Android device snapshot is not UTF-8")?;
+    let result = android_device_snapshot(text, serial);
+    println!("{}", result.message());
+    Ok(if result == AndroidDevice::Connected {
         ExitCode::SUCCESS
     } else {
         ExitCode::from(1)
