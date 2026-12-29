@@ -234,6 +234,50 @@ fn geometry(s: &Showcase) -> Vec<(u32, i32, i32, u32, u32)> {
     result
 }
 
+// Optional, untimed full-RGBA receipts for comparing separately compiled paint
+// isolation binaries. Existing before/after in-process replay checks still run.
+fn save_snapshot(theme: &str, pattern: &str, engine: &str, pixels: &[[u8; 4]]) {
+    if let Some(dir) = std::env::var_os("FUSUMA_LIST_SNAPSHOT_DIR") {
+        let path = std::path::Path::new(&dir).join(format!("{theme}-{pattern}-{engine}.rgba"));
+        write_snapshot(&path, pixels).expect("write snapshot to a fresh path");
+    }
+}
+
+fn write_snapshot(path: &std::path::Path, pixels: &[[u8; 4]]) -> std::io::Result<()> {
+    use std::io::Write;
+    // Exclusive creation prevents accidentally comparing a previous run.
+    let mut file = std::fs::OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .open(path)?;
+    let mut bytes = Vec::with_capacity(pixels.len() * 4);
+    for pixel in pixels {
+        bytes.extend_from_slice(pixel);
+    }
+    file.write_all(&bytes)
+}
+
+#[test]
+fn snapshot_is_rgba_and_refuses_overwrite() {
+    let dir = std::env::temp_dir().join(format!(
+        "fusuma-list-snapshot-{}-{}",
+        std::process::id(),
+        std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_nanos()
+    ));
+    std::fs::create_dir(&dir).unwrap();
+    let path = dir.join("frame.rgba");
+    write_snapshot(&path, &[[1, 2, 3, 4], [5, 6, 7, 8]]).unwrap();
+    assert_eq!(std::fs::read(&path).unwrap(), [1, 2, 3, 4, 5, 6, 7, 8]);
+    assert_eq!(
+        write_snapshot(&path, &[[0; 4]]).unwrap_err().kind(),
+        std::io::ErrorKind::AlreadyExists
+    );
+    std::fs::remove_dir_all(dir).unwrap();
+}
+
 fn pattern_order(round: usize) -> [usize; 4] {
     if round & 1 == 0 {
         [0, 1, 1, 0]
@@ -317,7 +361,10 @@ fn cyberdeck_list_pattern_preference_paired() {
             }
             let pattern = if i == 0 { "on" } else { "off" };
             compare(&sumie, &vello, pattern, theme, "before");
-            references.push((frame_pixels(&sumie), frame_pixels(&vello)));
+            let pixels = (frame_pixels(&sumie), frame_pixels(&vello));
+            save_snapshot(theme, pattern, "sumie", &pixels.0);
+            save_snapshot(theme, pattern, "vello", &pixels.1);
+            references.push(pixels);
         }
         let expected_geometry = geometry(&scenes[0]);
         assert!(!expected_geometry.is_empty());
