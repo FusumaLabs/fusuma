@@ -692,11 +692,86 @@ impl<'a> GridView<'a> {
     }
 }
 
+/// Finds the first contiguous run using the occupancy supplied by the caller.
+fn free_run_by(col: u32, span: u32, cols: u32, occupied: impl Fn(u32) -> bool) -> Option<u32> {
+    (col..=cols.checked_sub(span)?).find(|&c| (c..c + span).all(|k| !occupied(k)))
+}
+
 /// The first column at or after `col` where `span` columns in a row of `cols` are all free (`occ` has a bit set for each column
 /// a child from a row above still lies over), or none if the rest of the row has no such place.
 fn free_run(col: u32, span: u32, cols: u32, occ: u16) -> Option<u32> {
-    (col..=cols.checked_sub(span)?)
-        .find(|&c| (c..c + span).all(|k| k >= u32::from(Wrap::MAX_COLS) || occ & (1u16 << k) == 0))
+    free_run_by(col, span, cols, |k| {
+        k < u32::from(Wrap::MAX_COLS) && occ & (1u16 << k) != 0
+    })
+}
+
+/// Caller-owned occupancy for a source-order grid walk, including columns past 16.
+///
+/// This is an occupancy primitive, **not** an extended-tree layout API: it does
+/// not compute row heights, retain child identities, stretch ended children, or
+/// replace the existing layout preflight. Existing tree walks continue to reject
+/// unsupported wide row spans. Supply one `u16` per column, initialize before a
+/// walk, and call [`begin_row`](Self::begin_row) exactly once between rows.
+/// Reservations include the current row. A failed operation does not alter storage.
+#[derive(Debug)]
+pub struct WideRowOccupancy<'a> {
+    columns: &'a mut [u16],
+}
+
+impl<'a> WideRowOccupancy<'a> {
+    const OCCUPIED: u16 = 1 << 8;
+
+    /// Initializes exactly `cols` entries. Zero columns or short storage returns
+    /// `None` without writing any entry; any excess storage is left untouched.
+    pub fn new(cols: u8, storage: &'a mut [u16]) -> Option<Self> {
+        if cols == 0 || storage.len() < usize::from(cols) {
+            return None;
+        }
+        let columns = &mut storage[..usize::from(cols)];
+        columns.fill(0);
+        Some(Self { columns })
+    }
+
+    /// Clears the active columns so the backing storage can be reused for a new walk.
+    pub fn reset(&mut self) {
+        self.columns.fill(0);
+    }
+
+    /// Advances to the next row, carrying reservations that extend into it.
+    pub fn begin_row(&mut self) {
+        for column in &mut *self.columns {
+            let left = *column & 0xff;
+            *column = if left == 0 {
+                0
+            } else {
+                Self::OCCUPIED | (left - 1)
+            };
+        }
+    }
+
+    /// First contiguous free run at or after `col`; zero-width runs are invalid.
+    #[must_use]
+    pub fn first_fit(&self, col: u32, span: u32) -> Option<u32> {
+        if span == 0 {
+            return None;
+        }
+        free_run_by(col, span, self.columns.len() as u32, |k| {
+            self.columns[k as usize] & Self::OCCUPIED != 0
+        })
+    }
+
+    /// Reserves `span` columns beginning at `col` for `rows` rows, including
+    /// the current row. Invalid, out-of-bounds, or overlapping requests leave
+    /// all entries unchanged; zero spans and zero rows are invalid.
+    pub fn reserve(&mut self, col: u32, span: u32, rows: u8) -> bool {
+        if rows == 0 || self.first_fit(col, span) != Some(col) {
+            return false;
+        }
+        let start = col as usize;
+        let end = start + span as usize;
+        self.columns[start..end].fill(Self::OCCUPIED | u16::from(rows - 1));
+        true
+    }
 }
 
 /// A child that lies over rows below the one it starts in, in one column.
@@ -2124,6 +2199,72 @@ mod kani_definite_fill;
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn compact_first_fit_matches_previous_search_for_all_eight_bit_masks() {
+        for cols in 1..=12u32 {
+            for occ in 0..=255u16 {
+                for col in 0..=cols {
+                    for span in 1..=cols {
+                        let expected = (col..=cols - span).find(|&at| {
+                            (at..at + span).all(|k| {
+                                k >= u32::from(super::Wrap::MAX_COLS) || occ & (1u16 << k) == 0
+                            })
+                        });
+                        assert_eq!(super::free_run(col, span, cols, occ), expected);
+                    }
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn wide_occupancy_first_fit_crossing_and_wide_spans() {
+        let mut storage = [91; 22];
+        let mut rows = super::WideRowOccupancy::new(20, &mut storage).unwrap();
+        assert_eq!(rows.first_fit(14, 4), Some(14));
+        assert!(rows.reserve(14, 4, 3));
+        assert!(rows.reserve(18, 2, 2));
+        assert_eq!(rows.first_fit(13, 3), None);
+        assert!(!rows.reserve(13, 3, 2));
+        rows.begin_row();
+        assert_eq!(rows.first_fit(13, 3), None);
+        rows.begin_row();
+        assert_eq!(rows.first_fit(18, 2), Some(18));
+        assert_eq!(rows.first_fit(14, 4), None);
+        rows.begin_row();
+        assert_eq!(rows.first_fit(14, 6), Some(14));
+        assert_eq!(&storage[20..], &[91, 91]);
+    }
+
+    #[test]
+    fn wide_occupancy_short_reset_and_invalid_are_atomic() {
+        let mut short = [7; 19];
+        assert!(super::WideRowOccupancy::new(0, &mut short).is_none());
+        assert!(super::WideRowOccupancy::new(20, &mut short).is_none());
+        assert_eq!(short, [7; 19]);
+        let mut storage = [7; 20];
+        let mut rows = super::WideRowOccupancy::new(20, &mut storage).unwrap();
+        assert!(!rows.reserve(19, 2, 2));
+        assert!(!rows.reserve(0, 0, 2));
+        assert!(!rows.reserve(0, 1, 0));
+        assert!(rows.reserve(15, 2, 255));
+        let mut before = [0; 20];
+        before.copy_from_slice(rows.columns);
+        assert!(!rows.reserve(16, 1, 1));
+        assert_eq!(rows.columns, &before);
+        for _ in 0..254 {
+            rows.begin_row();
+        }
+        assert_eq!(rows.first_fit(15, 2), Some(17));
+        rows.begin_row();
+        assert_eq!(rows.first_fit(15, 2), Some(15));
+        rows.reset();
+        assert_eq!(rows.first_fit(0, 20), Some(0));
+        assert!(rows.reserve(0, 20, 1));
+        rows.begin_row();
+        assert_eq!(rows.first_fit(0, 20), Some(0));
+    }
+
     #[test]
     fn borrowed_track_geometry_uses_all_twelve_sized_columns() {
         use super::TrackGeometry;

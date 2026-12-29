@@ -108,8 +108,13 @@ Their compact cursor tracks multi-row occupancy only within the first 16, so
 all three reject a multi-row span crossing that boundary before tree writes,
 rather than silently reducing it to one row. The root entry point retains its
 implicit-row behavior; the multi-template variants require explicit rows. An
-invalid-span error can modify track workspace. Caller-owned wider row-span
-occupancy and an exposed toolkit extended-grid walk remain open.
+invalid-span error can modify track workspace. `WideRowOccupancy` provides a
+caller-owned, bounded occupancy primitive for source-order walks across up to
+255 columns, using the same first-fit search as the compact cursor. It is not
+yet wired into extended-tree layout: it does not track child identities, ended
+children, or row heights, so it does not lift the tree preflight restriction.
+Actual wider row-span tree placement and an exposed toolkit extended-grid walk
+remain open.
 A standalone optimized probe on the M4 Pro (100 samples, late templates) measured
 legacy/indexed median preflight prefix 861/67 µs and whole layout 1,389/357 µs at
 10,000 nodes/128 templates, with output and rectangle parity. At 100 nodes/one
