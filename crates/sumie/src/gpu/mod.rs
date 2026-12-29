@@ -75,6 +75,10 @@ pub struct GpuTrace {
     pub sprite_bytes: u64,
     /// Quad instance buffer writes.
     pub quad_bytes: u64,
+    /// Of `quad_bytes`, instances emitted by path coverage (solid and edge boxes).
+    pub path_quad_bytes: u64,
+    /// Of `quad_bytes`, all other quad instances, including glyphs, shapes and images.
+    pub other_quad_bytes: u64,
     /// CPU-drawn staging bytes, including row padding and mask-layer stage data.
     pub staged_bytes: u64,
     /// Per-frame path/glyph masks and image data sent to the masks buffer.
@@ -426,6 +430,9 @@ struct Pending {
     /// The instances as the shaders take them.
     sprites: Vec<[f32; 12]>,
     quads: Vec<[u32; 32]>,
+    /// Path instances in this pending list, classified at emission, not by their bytes.
+    #[cfg(feature = "gpu-profile")]
+    path_quads: u64,
     /// Runs of one pipeline, in order: which, and from where to where in its list.
     runs: Vec<(Pipe, u32, u32)>,
     /// Clips by a mask to put into their layers, in the order of the runs: the layer, the box, and where in the stage
@@ -838,6 +845,8 @@ impl Gpu {
             pending: RefCell::new(Pending {
                 sprites: Vec::new(),
                 quads: Vec::new(),
+                #[cfg(feature = "gpu-profile")]
+                path_quads: 0,
                 runs: Vec::new(),
                 uploads: Vec::new(),
                 shelves: Shelves::new(aw, ah),
@@ -1408,6 +1417,8 @@ impl Gpu {
         const SNAPSHOT_LIMIT: usize = 1 << 20;
         let mut kept = self.instances.borrow_mut();
         let mut snapshots = self.instance_bytes.borrow_mut();
+        #[cfg(feature = "gpu-profile")]
+        let path_quad_bytes = pending.path_quads * Quad::BYTES;
         let mut fill = |slot: usize, label, bytes: &[u8]| {
             if bytes.is_empty() {
                 return false;
@@ -1435,6 +1446,8 @@ impl Gpu {
                         t.sprite_bytes += bytes.len() as u64;
                     } else {
                         t.quad_bytes += bytes.len() as u64;
+                        t.path_quad_bytes += path_quad_bytes;
+                        t.other_quad_bytes += bytes.len() as u64 - path_quad_bytes;
                     }
                 });
                 snapshots[slot].clear();
@@ -1598,6 +1611,10 @@ impl Gpu {
         self.queue.submit([encoder.finish()]);
         pending.sprites.clear();
         pending.quads.clear();
+        #[cfg(feature = "gpu-profile")]
+        {
+            pending.path_quads = 0;
+        }
         pending.runs.clear();
         pending.uploads.clear();
         pending.shelves.empty();
@@ -2259,6 +2276,10 @@ impl Gpu {
                 clip_rads: clips.1,
                 masks: self.masks_open,
             });
+            #[cfg(feature = "gpu-profile")]
+            {
+                self.pending.get_mut().path_quads += 1;
+            }
         }
         let kept = cut.atlas.map(|(_, at)| at);
         let mut from = 0;
@@ -2281,6 +2302,10 @@ impl Gpu {
                     }
                 };
                 self.mask_quad_by(area, (at, stride), color, clips);
+                #[cfg(feature = "gpu-profile")]
+                {
+                    self.pending.get_mut().path_quads += 1;
+                }
             }
             from += n;
         }

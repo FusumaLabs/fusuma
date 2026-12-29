@@ -4441,6 +4441,62 @@ fn kernels_past_a_binding_are_drawn_by_the_cpu_engine_or_one_at_a_time() {
     same(most, mean, at);
 }
 
+/// The traffic split follows uploaded instances, not calls or draws reusing a byte-identical batch.
+#[cfg(feature = "gpu-profile")]
+#[test]
+fn regression_path_quad_traffic_counts_uploads_not_reused_draws() {
+    use fusuma_render::PathCmd;
+    fn draw<R: Renderer>(r: &mut R, x: i32)
+    where
+        R::Error: core::fmt::Debug,
+    {
+        r.clear(Color::rgb(10, 20, 30)).unwrap();
+        let path = [
+            PathCmd::MoveTo(Point::new(4, 4)),
+            PathCmd::LineTo(Point::new(42, 9)),
+            PathCmd::LineTo(Point::new(9, 48)),
+            PathCmd::Close,
+        ];
+        r.fill_path(&path, Color::rgba(30, 190, 90, 180)).unwrap();
+        r.fill_rect(Rect::new(x, 15, 20, 20), 4, Color::rgb(220, 40, 90))
+            .unwrap();
+    }
+    let Some(mut g) = gpu(64, 64) else { return };
+    let mut c = cpu_twin(64, 64);
+    let initial = g.trace();
+    draw(&mut g, 30);
+    let pending = g.trace();
+    assert_eq!(pending.path_quad_bytes, initial.path_quad_bytes);
+    g.flush();
+    let first = g.trace();
+    assert!(first.path_quad_bytes > initial.path_quad_bytes);
+    assert!(first.other_quad_bytes > initial.other_quad_bytes);
+    assert_eq!(
+        first.quad_bytes - initial.quad_bytes,
+        first.path_quad_bytes - initial.path_quad_bytes + first.other_quad_bytes
+            - initial.other_quad_bytes
+    );
+    assert_eq!((first.path_quad_bytes - initial.path_quad_bytes) % 128, 0);
+    draw(&mut g, 30);
+    g.flush();
+    let reused = g.trace();
+    assert_eq!(reused.path_quad_bytes, first.path_quad_bytes);
+    assert_eq!(reused.other_quad_bytes, first.other_quad_bytes);
+    draw(&mut g, 31);
+    draw(&mut c, 31);
+    g.flush();
+    let changed = g.trace();
+    assert_eq!(
+        changed.quad_bytes - reused.quad_bytes,
+        changed.path_quad_bytes - reused.path_quad_bytes + changed.other_quad_bytes
+            - reused.other_quad_bytes
+    );
+    assert!(changed.path_quad_bytes > reused.path_quad_bytes);
+    assert!(changed.other_quad_bytes > reused.other_quad_bytes);
+    let (mean, most, at) = apart(&g, &c, 64, 64);
+    same(most, mean, at);
+}
+
 #[test]
 fn regression_repeated_batches_reuse_instance_bytes_without_skipping_draws() {
     let Some(mut g) = gpu(96, 80) else { return };
