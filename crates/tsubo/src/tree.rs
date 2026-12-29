@@ -1035,7 +1035,8 @@ pub enum ExtendedLayoutError {
     /// A wide grid has no template, a template does not name one node of this tree,
     /// or the same node was supplied twice.
     InvalidTemplate,
-    /// A grid item's column or row span exceeds the explicitly tracked area.
+    /// A grid item exceeds the supported columns or rows, or its multi-row
+    /// span extends beyond the first sixteen columns.
     InvalidSpan,
 }
 
@@ -1067,8 +1068,11 @@ struct ResolvedRoot<'a> {
 ///
 /// This first tree integration accepts one root grid with fixed width and
 /// height, a nonempty explicit row template, source-order placement, and
-/// start-aligned rows. Column and row spans and nested compact layouts are
-/// supported; extended templates on descendants are not.
+/// start-aligned rows. Column spans and row spans wholly within the first
+/// sixteen columns and nested compact layouts are supported. A multi-row span
+/// extending beyond column 15 is rejected rather than reduced to one row;
+/// single-row items may use wider columns. Extended templates on descendants
+/// are not supported.
 /// It recomputes the whole subtree on each call (including text settling), so
 /// template changes need no extra dirty marking. Compact [`layout`] is unchanged.
 ///
@@ -1079,8 +1083,9 @@ struct ResolvedRoot<'a> {
 /// changed. `bounds` supplies the root's position, not its fixed dimensions.
 ///
 /// # Errors
-/// Returns [`ExtendedLayoutError`] before modifying tree geometry or workspace
-/// when the supported root configuration or storage preflight fails.
+/// Returns [`ExtendedLayoutError`] before modifying tree geometry. Axis or
+/// storage preflight failures leave the workspace untouched; an invalid-span
+/// error may overwrite workspace with resolved tracks.
 pub fn layout_extended<T: Nodes>(
     tree: &mut T,
     root: T::Id,
@@ -1128,6 +1133,7 @@ pub fn layout_extended<T: Nodes>(
         .map_err(ExtendedLayoutError::Workspace)?;
     let (columns, rest) = output.split_at(columns.len());
     let rows = &rest[..rows.len()];
+    preflight_grid_spans(tree, root, st, inner, columns, rows, false)?;
     let mut node = Some(root);
     while let Some(id) = node {
         tree.set_dirty(id, tree.dirty(id).with(Dirty::ALL));
@@ -1272,9 +1278,10 @@ where
 /// Every template must name a distinct node in the subtree and have fixed width
 /// and height, non-dense source-order placement and start-aligned rows. A grid
 /// with more than eight columns must have a template. Other grids use compact
-/// tracks unless explicitly listed. At most sixteen columns are supported for
-/// row-span bookkeeping. Each listed grid's in-flow items must fit its explicit
-/// rows and columns; implicit rows are rejected rather than silently substituted.
+/// tracks unless explicitly listed. Multi-row spans must fit within the first
+/// sixteen columns; single-row items may use wider columns. Each listed grid's
+/// in-flow items must fit its explicit rows and columns; implicit rows are
+/// rejected rather than silently substituted.
 ///
 /// Output and scratch each need the sum of all template column and row counts,
 /// in template order. The number of templates is bounded only by these caller
@@ -1329,7 +1336,6 @@ fn layout_extended_many_inner<T: Nodes>(
             return Err(ExtendedLayoutError::UnsupportedRoot);
         };
         if st.cols == 0
-            || st.cols > Wrap::MAX_COLS
             || st.dense
             || st.align_content != Justify::Start
             || st.max_lines != 0
@@ -1416,31 +1422,7 @@ fn layout_extended_many_inner<T: Nodes>(
         )
         .expect("preflighted axes");
         let (widths, rows) = output[offset..offset + count].split_at(entry.tracks.columns.len());
-        let batch = Batch::new();
-        let kids = Kids {
-            tree: &*tree,
-            parent: entry.node,
-            dense: false,
-            batch: &batch,
-        };
-        let wrap = st.wrapping(false);
-        let cols = wrap.cols(&kids, inner.w, false, Some(inner.h));
-        let view = GridView::borrowed(&cols, widths)
-            .expect("preflighted columns")
-            .with_rows(rows);
-        let mut cursor = Cursor::new();
-        while let Some(slot) = wrap.next_in(&kids, inner.w, view, &mut cursor) {
-            let item = tree.style(slot.id);
-            let first = cursor.lines().saturating_sub(1);
-            if u32::from(item.span.max(1)) > u32::from(st.cols)
-                || first
-                    .checked_add(u32::from(item.row_span.max(1)))
-                    .is_none_or(|end| end > rows.len() as u32)
-                || !cursor.tracked_grid_span()
-            {
-                return Err(ExtendedLayoutError::InvalidSpan);
-            }
-        }
+        preflight_grid_spans(tree, entry.node, st, inner, widths, rows, true)?;
         offset += count;
     }
     let mut node = Some(root);
@@ -1451,6 +1433,47 @@ fn layout_extended_many_inner<T: Nodes>(
             .or_else(|| after_subtree(tree, id, root));
     }
     layout_with_resolved_many(tree, root, bounds, templates, output, index);
+    Ok(())
+}
+
+// Use the production placement cursor so validation follows the same occupied
+// columns as layout. The compact cursor only tracks multi-row occupancy in the
+// first 16 columns; a one-row item outside that range needs no such state.
+fn preflight_grid_spans<T: Nodes>(
+    tree: &T,
+    node: T::Id,
+    st: Style,
+    inner: Rect,
+    widths: &[u32],
+    rows: &[u32],
+    require_explicit_rows: bool,
+) -> Result<(), ExtendedLayoutError> {
+    let batch = Batch::new();
+    let kids = Kids {
+        tree,
+        parent: node,
+        dense: false,
+        batch: &batch,
+    };
+    let wrap = st.wrapping(false);
+    let cols = wrap.cols(&kids, inner.w, false, Some(inner.h));
+    let view = GridView::borrowed(&cols, widths)
+        .expect("preflighted columns")
+        .with_rows(rows);
+    let mut cursor = Cursor::new();
+    while let Some(slot) = wrap.next_in(&kids, inner.w, view, &mut cursor) {
+        let item = tree.style(slot.id);
+        let first = cursor.lines().saturating_sub(1);
+        if u32::from(item.span.max(1)) > u32::from(st.cols)
+            || (require_explicit_rows
+                && first
+                    .checked_add(u32::from(item.row_span.max(1)))
+                    .is_none_or(|end| end > rows.len() as u32))
+            || (item.row_span > 1 && !cursor.tracked_grid_span())
+        {
+            return Err(ExtendedLayoutError::InvalidSpan);
+        }
+    }
     Ok(())
 }
 
@@ -3923,6 +3946,268 @@ mod extended_tree_tests {
         fn content_at(&self, id: usize, width: u32) -> Option<Size> {
             (id == 13).then_some(Size::new(width, if width < 180 { 20 } else { 10 }))
         }
+    }
+
+    #[derive(Clone)]
+    struct Wide {
+        styles: [Style; 22],
+        sizes: [Size; 22],
+        rects: [Rect; 22],
+        dirty: [Dirty; 22],
+    }
+    impl Wide {
+        fn new() -> Self {
+            let mut styles = [Style::DEFAULT; 22];
+            styles[0] = Style {
+                width: Length::Fixed(200),
+                height: Length::Fixed(30),
+                cols: 20,
+                align: CrossAlign::Stretch,
+                ..Style::DEFAULT
+            };
+            Self {
+                styles,
+                sizes: [Size::new(1, 2); 22],
+                rects: [Rect::new(7, 8, 9, 10); 22],
+                dirty: [Dirty::CLEAN; 22],
+            }
+        }
+    }
+    impl Nodes for Wide {
+        type Id = usize;
+        fn style(&self, id: usize) -> Style {
+            self.styles[id]
+        }
+        fn parent(&self, id: usize) -> Option<usize> {
+            (id != 0).then_some(0)
+        }
+        fn first_child(&self, id: usize) -> Option<usize> {
+            (id == 0).then_some(1)
+        }
+        fn next_sibling(&self, id: usize) -> Option<usize> {
+            (id > 0 && id < 21).then_some(id + 1)
+        }
+        fn measured(&self, id: usize) -> Size {
+            self.sizes[id]
+        }
+        fn set_measured(&mut self, id: usize, s: Size) {
+            self.sizes[id] = s;
+        }
+        fn rect(&self, id: usize) -> Rect {
+            self.rects[id]
+        }
+        fn set_rect(&mut self, id: usize, r: Rect) {
+            self.rects[id] = r;
+        }
+        fn dirty(&self, id: usize) -> Dirty {
+            self.dirty[id]
+        }
+        fn set_dirty(&mut self, id: usize, d: Dirty) {
+            self.dirty[id] = d;
+        }
+    }
+
+    #[test]
+    fn regression_extended_wide_span_preflight_agrees_and_rejects_atomically() {
+        use super::{
+            ExtendedIndexSlot, ExtendedTemplate, IndexedExtendedLayoutError, layout_extended_many,
+            layout_extended_many_indexed,
+        };
+        let cols = [Track::Fixed(10); 20];
+        let rows = [Track::Fixed(10); 3];
+        let tracks = ExtendedTracks {
+            columns: &cols,
+            rows: &rows,
+        };
+        let templates = [ExtendedTemplate { node: 0, tracks }];
+        let bounds = Rect::new(0, 0, 200, 30);
+        // A span ending at column 16 is tracked; ordinary children beyond it are valid.
+        let mut a = Wide::new();
+        a.styles[15].span = 2;
+        a.styles[15].row_span = 2;
+        let mut b = a.clone();
+        let mut c = a.clone();
+        let mut output = [0; 23];
+        let mut scratch = [Scratch::default(); 23];
+        layout_extended(
+            &mut a,
+            0,
+            bounds,
+            tracks,
+            ExtendedWorkspace {
+                output: &mut output,
+                scratch: &mut scratch,
+            },
+        )
+        .unwrap();
+        layout_extended_many(
+            &mut b,
+            0,
+            bounds,
+            &templates,
+            ExtendedWorkspace {
+                output: &mut output,
+                scratch: &mut scratch,
+            },
+        )
+        .unwrap();
+        let mut index = [ExtendedIndexSlot::default(); 1];
+        layout_extended_many_indexed(
+            &mut c,
+            0,
+            bounds,
+            &templates,
+            ExtendedWorkspace {
+                output: &mut output,
+                scratch: &mut scratch,
+            },
+            &mut index,
+        )
+        .unwrap();
+        assert_eq!(a.rects, b.rects);
+        assert_eq!(a.rects, c.rects);
+        assert_eq!(a.rects[15], Rect::new(140, 0, 20, 20));
+        assert_eq!(a.rects[16].x, 160);
+        // A span crossing the bookkeeping boundary is not silently shortened.
+        let mut bad = Wide::new();
+        bad.styles[16].span = 2;
+        bad.styles[16].row_span = 2;
+        let before = bad.clone();
+        assert_eq!(
+            layout_extended(
+                &mut bad,
+                0,
+                bounds,
+                tracks,
+                ExtendedWorkspace {
+                    output: &mut output,
+                    scratch: &mut scratch
+                }
+            ),
+            Err(ExtendedLayoutError::InvalidSpan)
+        );
+        assert_eq!(
+            layout_extended_many(
+                &mut bad,
+                0,
+                bounds,
+                &templates,
+                ExtendedWorkspace {
+                    output: &mut output,
+                    scratch: &mut scratch
+                }
+            ),
+            Err(ExtendedLayoutError::InvalidSpan)
+        );
+        assert_eq!(
+            layout_extended_many_indexed(
+                &mut bad,
+                0,
+                bounds,
+                &templates,
+                ExtendedWorkspace {
+                    output: &mut output,
+                    scratch: &mut scratch
+                },
+                &mut index
+            ),
+            Err(IndexedExtendedLayoutError::Layout(
+                ExtendedLayoutError::InvalidSpan
+            ))
+        );
+        assert_eq!(bad.rects, before.rects);
+        assert_eq!(bad.sizes, before.sizes);
+        assert_eq!(bad.dirty, before.dirty);
+        // A one-column span starting immediately beyond the boundary is also rejected.
+        bad.styles[16] = Style::DEFAULT;
+        bad.styles[17].row_span = 2;
+        assert_eq!(
+            layout_extended(
+                &mut bad,
+                0,
+                bounds,
+                tracks,
+                ExtendedWorkspace {
+                    output: &mut output,
+                    scratch: &mut scratch
+                }
+            ),
+            Err(ExtendedLayoutError::InvalidSpan)
+        );
+        assert_eq!(
+            layout_extended_many(
+                &mut bad,
+                0,
+                bounds,
+                &templates,
+                ExtendedWorkspace {
+                    output: &mut output,
+                    scratch: &mut scratch
+                }
+            ),
+            Err(ExtendedLayoutError::InvalidSpan)
+        );
+        assert_eq!(
+            layout_extended_many_indexed(
+                &mut bad,
+                0,
+                bounds,
+                &templates,
+                ExtendedWorkspace {
+                    output: &mut output,
+                    scratch: &mut scratch
+                },
+                &mut index
+            ),
+            Err(IndexedExtendedLayoutError::Layout(
+                ExtendedLayoutError::InvalidSpan
+            ))
+        );
+        assert_eq!(
+            layout_extended(
+                &mut bad,
+                0,
+                bounds,
+                tracks,
+                ExtendedWorkspace {
+                    output: &mut output,
+                    scratch: &mut scratch[..22]
+                }
+            ),
+            Err(ExtendedLayoutError::Workspace(BatchError::ScratchTooShort))
+        );
+        assert_eq!(
+            layout_extended_many(
+                &mut bad,
+                0,
+                bounds,
+                &templates,
+                ExtendedWorkspace {
+                    output: &mut output,
+                    scratch: &mut scratch[..22]
+                }
+            ),
+            Err(ExtendedLayoutError::Workspace(BatchError::ScratchTooShort))
+        );
+        assert_eq!(
+            layout_extended_many_indexed(
+                &mut bad,
+                0,
+                bounds,
+                &templates,
+                ExtendedWorkspace {
+                    output: &mut output,
+                    scratch: &mut scratch[..22]
+                },
+                &mut index
+            ),
+            Err(IndexedExtendedLayoutError::Layout(
+                ExtendedLayoutError::Workspace(BatchError::ScratchTooShort)
+            ))
+        );
+        assert_eq!(bad.rects, before.rects);
+        assert_eq!(bad.sizes, before.sizes);
+        assert_eq!(bad.dirty, before.dirty);
     }
 
     #[derive(Clone)]

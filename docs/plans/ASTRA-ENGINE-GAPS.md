@@ -98,6 +98,14 @@ templates on nodes outside the subtree. `layout_extended_many_indexed` is an opt
 alternative for `Ord` node IDs: it rebuilds a validated sorted index in one
 caller-owned slot per template and uses it in placement without enlarging nodes.
 It preserves failure-atomic tree geometry; the index is scratch even on errors.
+Extended tree entry points accept single-row children in columns beyond 15;
+the multi-template entry points also accept templates wider than 16 columns.
+Their compact cursor tracks multi-row occupancy only within the first 16, so
+all three reject a multi-row span crossing that boundary before tree writes,
+rather than silently reducing it to one row. The root entry point retains its
+implicit-row behavior; the multi-template variants require explicit rows. An
+invalid-span error can modify track workspace. Caller-owned wider row-span
+occupancy and an exposed toolkit extended-grid walk remain open.
 A standalone optimized probe on the M4 Pro (100 samples, late templates) measured
 legacy/indexed median preflight prefix 861/67 µs and whole layout 1,389/357 µs at
 10,000 nodes/128 templates, with output and rectangle parity. At 100 nodes/one
