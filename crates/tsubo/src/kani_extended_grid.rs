@@ -269,7 +269,7 @@ fn tsubo_extended_batch_short_extents_one_atomic() {
 fn tsubo_extended_batch_extents_zero_nonvacuity() {
     let marker: u32 = kani::any();
     short_batch_is_atomic(2, 0, marker, kani::any());
-    assert!(marker != marker, "reachable extents zero control");
+    assert!(false, "reachable extents zero control");
 }
 
 #[cfg(kani)]
@@ -278,7 +278,7 @@ fn tsubo_extended_batch_extents_zero_nonvacuity() {
 fn tsubo_extended_batch_extents_one_nonvacuity() {
     let marker: u32 = kani::any();
     short_batch_is_atomic(2, 1, marker, kani::any());
-    assert!(marker != marker, "reachable extents one control");
+    assert!(false, "reachable extents one control");
 }
 
 #[cfg(kani)]
