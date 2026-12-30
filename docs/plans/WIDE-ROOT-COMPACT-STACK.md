@@ -57,7 +57,12 @@ Standalone `rustc --test` with warnings denied passed 240/240 on Rust 1.100 and
 look-ahead tests check the correct ended child and a missing child. An initial
 mutant reversing the child identity check survived the pre-existing 239 tests;
 after adding those controls the same compiled mutant failed both named tests.
-This tests the extracted seam, not a proof of all placements. No Cargo,
-hosted CI, Node-size test, browser oracle, cross-walk parity, Kani, timing, or
-real-device check was run for this seam. Keep the wide trial unmerged until its
-remaining compact-stack, runtime and correctness gates are addressed.
+This tests the extracted seam, not a proof of all placements. On exact code
+commit `7e6948bc59c41106eff843d1d1c2baf9283f77dd`, locked offline Cargo ran
+`test -p tsubo --lib tree::extended_tree_tests` (26/26), `check -p tsubo --lib
+--target thumbv6m-none-eabi`, and `clippy -p tsubo --all-targets -- -D warnings`
+successfully. Logs and source/binary hashes are under
+`/tmp/sumie/wide-stack-comparison/`. No hosted CI, Node-size test, browser oracle,
+cross-walk parity, Kani, timing, or real-device check was run for this seam.
+Keep the wide trial unmerged until its remaining compact-stack, runtime and
+correctness gates are addressed.
