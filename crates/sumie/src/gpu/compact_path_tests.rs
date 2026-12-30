@@ -119,3 +119,43 @@ fn compact_path_fallback_and_mixed_runs_stay_in_order() {
     assert_eq!(p.compact_paths.len(), 3);
     assert_eq!(p.quads.len(), 3);
 }
+
+#[test]
+fn compact_cross_pipeline_matching_indices_never_merge() {
+    // Both independent buffers reach length two before switching back. At each
+    // later boundary the next index equals the previous run's exclusive end,
+    // but that index belongs to a different pipeline's buffer.
+    for compact_first in [false, true] {
+        let mut p = Pending {
+            sprites: Vec::new(),
+            quads: Vec::new(),
+            compact_paths: Vec::new(),
+            compact_path_trial: true,
+            #[cfg(feature = "gpu-profile")]
+            path_quads: 0,
+            runs: Vec::new(),
+            uploads: Vec::new(),
+            shelves: Shelves::new(1, 1),
+        };
+        let q = path_quad();
+        for compact in [compact_first, !compact_first, compact_first, !compact_first] {
+            for _ in 0..2 {
+                if compact {
+                    p.path_quad(q);
+                } else {
+                    p.quad(q);
+                }
+            }
+        }
+        let (first, second) = if compact_first {
+            (Pipe::CompactPath, Pipe::Quad)
+        } else {
+            (Pipe::Quad, Pipe::CompactPath)
+        };
+        assert_eq!(
+            p.runs,
+            [(first, 0, 2), (second, 0, 2), (first, 2, 4), (second, 2, 4)]
+        );
+        assert_eq!((p.quads.len(), p.compact_paths.len()), (4, 4));
+    }
+}
