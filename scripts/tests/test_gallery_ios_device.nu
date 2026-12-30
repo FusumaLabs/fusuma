@@ -1,7 +1,7 @@
 #!/usr/bin/env nu
 use std/assert
 use runner.nu *
-use ../gallery-ios.nu [device-signing-plan device-entitlements device-profile-debug device-profile-platform]
+use ../gallery-ios.nu [device-signing-plan device-entitlements device-profile-debug device-profile-platform device-macho-platform]
 
 const TEAM = 'A1B2C3D4E5'
 const BUNDLE = 'org.example.fusumagallery'
@@ -39,6 +39,31 @@ def 'test iOS device: profile platform requires an exact array element' [] {
     assert error {|| device-profile-platform {exit_code: 1 stdout: '["iOS"]' stderr: 'extract failed'} }
     let source = (open --raw $SCRIPT)
     assert ($source | str contains 'device-profile-platform $platforms')
+}
+
+def 'test iOS device: linked image must report one arm64 iOS build version' [] {
+    let arm = {exit_code: 0 stdout: "arm64\n" stderr: ''}
+    let ios = {exit_code: 0 stdout: "image:\nLoad command 1\n cmd LC_BUILD_VERSION\n platform IOS\n minos 15.0\n" stderr: ''}
+    device-macho-platform $arm $ios
+    for stdout in ['arm64 x86_64' 'arm64e' '' 'x86_64'] {
+        assert error {|| device-macho-platform ($arm | upsert stdout $stdout) $ios }
+    }
+    assert error {|| device-macho-platform ($arm | upsert exit_code 1) $ios }
+    assert error {|| device-macho-platform $arm ($ios | upsert exit_code 1) }
+    for stdout in [
+        "cmd LC_BUILD_VERSION\n platform IOSSIMULATOR"
+        "cmd LC_BUILD_VERSION\n platform MACOS"
+        'cmd LC_VERSION_MIN_IPHONEOS'
+        "cmd LC_BUILD_VERSION\n platform IOS\n cmd LC_BUILD_VERSION\n platform IOSSIMULATOR"
+        "cmd LC_BUILD_VERSION\n platform IOS\n platform IOS"
+        'platform IOS'
+        ''
+    ] {
+        assert error {|| device-macho-platform $arm ($ios | upsert stdout $stdout) }
+    }
+    let source = (open --raw $SCRIPT)
+    assert ($source | str contains 'device-macho-platform (do { ^xcrun lipo -archs $executable }')
+    assert ($source | str contains '^xcrun vtool -show-build $executable')
 }
 
 def 'test iOS device: profile entitlement extraction fails closed' [] {

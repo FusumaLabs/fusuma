@@ -57,6 +57,21 @@ export def device-profile-platform [result: record] {
     if 'iOS' not-in $platforms { error make {msg: 'provisioning profile does not declare iOS'} }
 }
 
+# Inspect the actual linked image with Apple tools. Reject multiple/legacy build
+# commands rather than guessing which platform applies. This is not a signature check.
+export def device-macho-platform [arch: record, build: record] {
+    if $arch.exit_code != 0 or ($arch.stdout | str trim) != 'arm64' {
+        error make {msg: 'device image must have exactly the arm64 architecture'}
+    }
+    if $build.exit_code != 0 { error make {msg: 'device image build-version inspection failed'} }
+    let lines = ($build.stdout | lines | each {|line| $line | str trim })
+    let commands = ($lines | where {|line| $line =~ '^cmd\s+' })
+    let platforms = ($lines | where {|line| $line =~ '^platform\s+' })
+    if $commands != ['cmd LC_BUILD_VERSION'] or $platforms != ['platform IOS'] {
+        error make {msg: 'device image must have one iOS LC_BUILD_VERSION command'}
+    }
+}
+
 # A missing debug entitlement means false; a failed extract, invalid JSON or wrong type is not absence.
 # This only inspects decoded claims and cannot authenticate the profile or its signing authority.
 export def device-profile-debug [result: record] {
@@ -120,6 +135,8 @@ def "main build-device" [--identity: string, --profile: path, --bundle-id: strin
         mkdir $app
         let library = ($target | path join aarch64-apple-ios release libfusuma_gallery_ios.a)
         checked (^xcrun --sdk iphoneos clang -arch arm64 -isysroot $sdk -miphoneos-version-min=15.0 -fobjc-arc -framework UIKit -framework QuartzCore -framework CoreGraphics -framework Foundation examples/gallery-ios/ios/main.m $library -o ($app | path join FusumaGallery) | complete) 'clang'
+        let executable = ($app | path join FusumaGallery)
+        device-macho-platform (do { ^xcrun lipo -archs $executable } | complete) (do { ^xcrun vtool -show-build $executable } | complete)
         cp examples/gallery-ios/ios/Info.plist ($app | path join Info.plist)
         checked (^plutil -replace CFBundleIdentifier -string $bundle_id ($app | path join Info.plist) | complete) 'bundle identifier'
         cp $profile ($app | path join embedded.mobileprovision)
