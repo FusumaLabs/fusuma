@@ -1,5 +1,6 @@
 #!/usr/bin/env nu
 # Hosted, opt-in mobile compilation. This never installs to a device or publishes.
+use ../linux-mobile.nu [native-linux-target]
 
 export def trusted-ref [ref: string, actual: string, expected: string] {
     if $ref not-in ['refs/heads/main' 'refs/heads/mobile-native-integration'] {
@@ -58,9 +59,20 @@ def 'main android' [] {
 def 'main linux-arm64' [] {
     let arch = (do { ^uname -m } | complete)
     if $nu.os-info.name != 'linux' or $arch.exit_code != 0 or ($arch.stdout | str trim) != 'aarch64' { error make {msg: 'native Linux arm64 runner required'} }
+    # The binary uploaded below must be from this invocation, not an old file
+    # or a different inherited Cargo target directory. Do not remove prior data.
+    let target_dir = (pwd | path join target mobile-qualification-linux-arm64)
+    if ($target_dir | path exists -n) { error make {msg: 'Linux ARM64 qualification target directory must be fresh'} }
+    let compiler = ($env.RUSTC? | default 'rustc')
+    let result = (do { ^$compiler -vV } | complete)
+    if (native-linux-target $result) != 'aarch64-unknown-linux-gnu' {
+        error make {msg: 'Linux ARM64 qualification needs the aarch64-unknown-linux-gnu compiler host'}
+    }
     checked cargo fetch '--locked'
-    checked nu '--no-config-file' scripts/linux-mobile.nu build
-    required-file target/aarch64-unknown-linux-gnu/release/fusuma-showcase-mobile
+    with-env {CARGO_TARGET_DIR: $target_dir} {
+        checked nu '--no-config-file' scripts/linux-mobile.nu build
+    }
+    required-file ($target_dir | path join aarch64-unknown-linux-gnu release fusuma-showcase-mobile)
 }
 
 def 'main ios' [] {

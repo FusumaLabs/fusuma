@@ -59,8 +59,14 @@ are deliberately independent of the physical-device inventory:
   application, launch a simulator or prove runtime behavior. The exported
   simulator archive and static library are compile artifacts, not device packages.
 - Linux: builds the common showcase **natively on Linux ARM64** with accessibility
-  support and uploads its executable. This does not package or execute it under
-  Phosh, Plasma Mobile, Sxmo or Lomiri and proves no distro compatibility.
+  support and uploads its executable. The lane requires the compiler-reported
+  `aarch64-unknown-linux-gnu` host, rejects an existing dedicated
+  `target/mobile-qualification-linux-arm64` directory, and sets that directory
+  explicitly for the build and uploaded artifact. Synthetic fake-tool controls
+  cover inherited target overrides and stale artifacts; the compiler and Cargo
+  configuration are still trusted, and this is not an executable ABI inspection.
+  This does not package or execute it under Phosh, Plasma Mobile, Sxmo or Lomiri
+  and proves no distro compatibility.
   The Doctor's `librem5-phosh-session` check additionally requires an aarch64
   Doctor executable alongside its host-reported OS, model and session facts.
   That process ABI is not evidence of kernel/hardware architecture or the
