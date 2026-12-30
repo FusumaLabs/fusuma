@@ -2597,19 +2597,59 @@ pub fn grid_explicit_cell_with_auto(
     (width, offset)
 }
 
-enum GridWalk<'a, Id> {
-    Compact(Cursor<Id>),
-    Wide(WideCursor<'a, Id>),
+type AheadStorage<'a, Id> = Option<(&'a mut [WideSpanSlot<Id>], &'a mut [Option<(Id, u32)>])>;
+
+// Keep the compact and lent-wide walkers monomorphized separately: an enum
+// holds the larger variant even when an ordinary layout never uses it.
+trait GridWalk<Id: Copy> {
+    fn cursor(&self) -> &Cursor<Id>;
+    fn next<K: Cells<Id = Id>>(
+        &mut self,
+        wrap: &Wrap,
+        kids: &K,
+        avail: u32,
+        view: GridView<'_>,
+    ) -> Option<crate::wrap::Slot<Id>>;
+    fn take_ended(&mut self) -> Option<(Id, u32)>;
+    fn tracked(&self) -> bool;
+    fn stretch_bottom<K: Cells<Id = Id>>(
+        &self,
+        wrap: &Wrap,
+        kids: &K,
+        avail: u32,
+        view: GridView<'_>,
+        id: Id,
+        storage: &mut AheadStorage<'_, Id>,
+    ) -> Option<u32>
+    where
+        Id: PartialEq;
 }
 
-impl<Id: Copy> GridWalk<'_, Id> {
-    fn cursor(&self) -> &Cursor<Id> {
-        match self {
-            Self::Compact(c) => c,
-            Self::Wide(c) => &c.cursor,
+fn find_span_bottom<Id: Copy + PartialEq, K: Cells<Id = Id>, W: GridWalk<Id>>(
+    mut walk: W,
+    wrap: &Wrap,
+    kids: &K,
+    avail: u32,
+    view: GridView<'_>,
+    id: Id,
+) -> Option<u32> {
+    loop {
+        let more = walk.next(wrap, kids, avail, view).is_some();
+        while let Some((kid, bottom)) = walk.take_ended() {
+            if kid == id {
+                return Some(bottom);
+            }
+        }
+        if !more {
+            return None;
         }
     }
+}
 
+impl<Id: Copy> GridWalk<Id> for Cursor<Id> {
+    fn cursor(&self) -> &Cursor<Id> {
+        self
+    }
     fn next<K: Cells<Id = Id>>(
         &mut self,
         wrap: &Wrap,
@@ -2617,24 +2657,66 @@ impl<Id: Copy> GridWalk<'_, Id> {
         avail: u32,
         view: GridView<'_>,
     ) -> Option<crate::wrap::Slot<Id>> {
-        match self {
-            Self::Compact(c) => wrap.next_in(kids, avail, view, c),
-            Self::Wide(c) => c.next(wrap, kids, avail, view),
-        }
+        wrap.next_in(kids, avail, view, self)
     }
-
     fn take_ended(&mut self) -> Option<(Id, u32)> {
-        match self {
-            Self::Compact(c) => c.take_ended(),
-            Self::Wide(c) => c.take_ended(),
-        }
+        Cursor::take_ended(self)
     }
-
     fn tracked(&self) -> bool {
-        match self {
-            Self::Compact(c) => c.tracked_grid_span(),
-            Self::Wide(_) => true,
-        }
+        self.tracked_grid_span()
+    }
+    fn stretch_bottom<K: Cells<Id = Id>>(
+        &self,
+        wrap: &Wrap,
+        kids: &K,
+        avail: u32,
+        view: GridView<'_>,
+        id: Id,
+        _storage: &mut AheadStorage<'_, Id>,
+    ) -> Option<u32>
+    where
+        Id: PartialEq,
+    {
+        find_span_bottom(*self, wrap, kids, avail, view, id)
+    }
+}
+
+impl<Id: Copy> GridWalk<Id> for WideCursor<'_, Id> {
+    fn cursor(&self) -> &Cursor<Id> {
+        &self.cursor
+    }
+    fn next<K: Cells<Id = Id>>(
+        &mut self,
+        wrap: &Wrap,
+        kids: &K,
+        avail: u32,
+        view: GridView<'_>,
+    ) -> Option<crate::wrap::Slot<Id>> {
+        WideCursor::next(self, wrap, kids, avail, view)
+    }
+    fn take_ended(&mut self) -> Option<(Id, u32)> {
+        WideCursor::take_ended(self)
+    }
+    fn tracked(&self) -> bool {
+        true
+    }
+    fn stretch_bottom<K: Cells<Id = Id>>(
+        &self,
+        wrap: &Wrap,
+        kids: &K,
+        avail: u32,
+        view: GridView<'_>,
+        id: Id,
+        storage: &mut AheadStorage<'_, Id>,
+    ) -> Option<u32>
+    where
+        Id: PartialEq,
+    {
+        let (columns, ended) = storage.as_mut().expect("wide look-ahead storage");
+        let ahead = self
+            .copy_into(columns, ended)
+            .expect("preflighted wide storage");
+        find_span_bottom(ahead, wrap, kids, avail, view, id)
     }
 }
 
@@ -2651,6 +2733,26 @@ fn place_wrapped_resolved<T: Nodes>(
     inner: Rect,
     resolved: Option<ResolvedRoot<'_>>,
     wide: Option<&mut WideWorkspace<'_, T::Id>>,
+) {
+    match wide {
+        Some(wide) => {
+            let cur = WideCursor::new(st.cols, wide.columns, wide.ended)
+                .expect("preflighted wide storage");
+            let ahead = Some((&mut *wide.ahead_columns, &mut *wide.ahead_ended));
+            place_wrapped_walk(tree, id, st, inner, resolved, cur, ahead);
+        }
+        None => place_wrapped_walk(tree, id, st, inner, resolved, Cursor::new(), None),
+    }
+}
+
+fn place_wrapped_walk<T: Nodes, W: GridWalk<T::Id>>(
+    tree: &mut T,
+    id: T::Id,
+    st: &Style,
+    inner: Rect,
+    resolved: Option<ResolvedRoot<'_>>,
+    mut cur: W,
+    mut ahead_storage: AheadStorage<'_, T::Id>,
 ) {
     let dense = packed(&*tree, id, st);
     let batch = Batch::new();
@@ -2680,16 +2782,6 @@ fn place_wrapped_resolved<T: Nodes>(
             .expect("preflighted columns")
             .with_rows(r.rows),
         None => GridView::compact(&grid),
-    };
-    let (mut cur, mut ahead_storage) = match wide {
-        Some(wide) => (
-            GridWalk::Wide(
-                WideCursor::new(st.cols, wide.columns, wide.ended)
-                    .expect("preflighted wide storage"),
-            ),
-            Some((&mut *wide.ahead_columns, &mut *wide.ahead_ended)),
-        ),
-        None => (GridWalk::Compact(Cursor::new()), None),
     };
     let mut flow = None;
     let mut flow_row = 0;
@@ -2838,29 +2930,10 @@ fn place_wrapped_resolved<T: Nodes>(
             && !span_auto
             && align == CrossAlign::Stretch
             && cs.height == Length::Content
+            && let Some(bottom) =
+                cur.stretch_bottom(&wrap, &kids, inner.w, view, slot.id, &mut ahead_storage)
         {
-            let mut ahead = match &cur {
-                GridWalk::Compact(c) => GridWalk::Compact(*c),
-                GridWalk::Wide(c) => {
-                    let (columns, ended) = ahead_storage.as_mut().expect("wide look-ahead storage");
-                    GridWalk::Wide(
-                        c.copy_into(columns, ended)
-                            .expect("preflighted wide storage"),
-                    )
-                }
-            };
-            'ahead: loop {
-                let more = ahead.next(&wrap, &kids, inner.w, view).is_some();
-                while let Some((kid, bottom)) = ahead.take_ended() {
-                    if kid == slot.id {
-                        h = h.max(bottom.saturating_sub(slot.y).saturating_sub(m2h));
-                        break 'ahead;
-                    }
-                }
-                if !more {
-                    break;
-                }
-            }
+            h = h.max(bottom.saturating_sub(slot.y).saturating_sub(m2h));
         }
         let y = slot
             .y
@@ -4379,6 +4452,31 @@ mod extended_tree_tests {
             while cur.take_ended().is_some() {}
             if slot.id == 16 {
                 crossing = Some((slot.x, slot.y, slot.w));
+                let mut storage = Some((&mut ahead_columns[..], &mut ahead_ended[..]));
+                assert_eq!(
+                    super::GridWalk::stretch_bottom(
+                        &cur,
+                        &wrap,
+                        &kids,
+                        200,
+                        view,
+                        16,
+                        &mut storage
+                    ),
+                    Some(20)
+                );
+                assert_eq!(
+                    super::GridWalk::stretch_bottom(
+                        &cur,
+                        &wrap,
+                        &kids,
+                        200,
+                        view,
+                        99,
+                        &mut storage
+                    ),
+                    None
+                );
                 let mut ahead = cur.copy_into(&mut ahead_columns, &mut ahead_ended).unwrap();
                 let mut bottom = None;
                 while ahead.next(&wrap, &kids, 200, view).is_some() {
@@ -4401,6 +4499,42 @@ mod extended_tree_tests {
         }
         assert_eq!(crossing, Some((150, 0, 20)));
         assert_eq!(follower, Some((170, 10, 10)));
+    }
+
+    #[test]
+    fn compact_span_lookahead_finds_only_the_requested_child() {
+        use crate::wrap::{Cursor, GridView};
+        let mut tree = wide_long_crossing_span();
+        tree.styles[0].cols = 16;
+        tree.styles[16].span = 1;
+        let batch = super::Batch::new();
+        let kids = super::Kids {
+            tree: &tree,
+            parent: 0,
+            dense: false,
+            batch: &batch,
+        };
+        let wrap = tree.styles[0].wrapping(false);
+        let grid = wrap.cols(&kids, 160, false, Some(30));
+        let widths = [10; 16];
+        let rows = [10; 3];
+        let view = GridView::borrowed(&grid, &widths).unwrap().with_rows(&rows);
+        let mut cur = Cursor::new();
+        while let Some(slot) = wrap.next_in(&kids, 160, view, &mut cur) {
+            while cur.take_ended().is_some() {}
+            if slot.id == 16 {
+                assert_eq!(
+                    super::GridWalk::stretch_bottom(&cur, &wrap, &kids, 160, view, 16, &mut None),
+                    Some(20)
+                );
+                assert_eq!(
+                    super::GridWalk::stretch_bottom(&cur, &wrap, &kids, 160, view, 99, &mut None),
+                    None
+                );
+                return;
+            }
+        }
+        panic!("spanning child was not visited");
     }
 
     #[test]
