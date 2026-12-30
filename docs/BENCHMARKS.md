@@ -37,6 +37,24 @@ Both engines reused existing trees and alternated between two widths for 2,000 l
 
 **Dense grids trade memory for speed.** For the same 6,400 children with holes and row spans, the standalone walk took **1.58–1.67 ms with an index** and **33.35–35.08 ms without it**. The caller supplies 150 KiB for the index on this host. Already ordered dense cells needed 0.27–0.28 ms in a simpler fixture. These are not measurements of Fusuma’s widget grid. Taffy supports broader CSS grid and positioning rules; there’s no Taffy timing for these grid fixtures.
 
+## Fourth audit: diagnostic queue
+
+An external audit measured `53c91405` and separately checked test-only `b2a2f617` on an Apple M4 Pro / Metal. The timed loop ran on AC with one-minute load **6.29 → 4.35**, above the project's ≤2.0 quiet-host limit. Treat the results below as hypotheses to reproduce, not qualified speedups, hardware-independent rankings, or a reason to enable trials. Original local artifacts are `docs/plans/engine-audit-53c91405/{README.md,observations.txt,vectors.txt,retained.json}` in the audit checkout; they are not included in this commit. Earlier Vello 0.4.0 Hybrid gallery timings above are a different workload and must not be combined with compute Vello 0.12.1 figures.
+
+| Diagnostic workload | Audit observation | Boundary / next control |
+|---|---|---|
+| 6,400 alternating dense placements | Tall 26.96–30.76 ms → 51.4–52.0 µs, wide 23.56–23.88 ms → 38.4–38.9 µs in an unmerged two-hint prototype | Isolated packing, not full layout; test 1–16 columns, three or more footprints, first-fit/backfill, scratch failures and MCU memory before paired timing. |
+| 32 paths × 32 animation phases | Admission off median/p95 214/354 µs, on 252/405 µs; profiling hits 8,192 → 3,528 of 8,192 | Separate profiling processes and runtime-opt-in trial; check set collision/eviction and multiple periods, with pixels and uploads matched. |
+| 512 changing paths | Off / admission+compact median 1,546 / 1,304 µs; compute Vello 672 µs | External-copy completion, not display latency; trial-capable builds, zero measured stream hits. Largest sampled channel error against compute was 6/255, not bit parity. |
+| Compact instances, same stream | Path-instance bytes 91,444,224 → 57,152,640 (37.5%); ordered runs 322 → 482 | Bandwidth reduction is not established frame-time or power savings; test mixed geometry and bandwidth-limited devices. |
+| 12 equal shadows | Off/on median 360/252 µs; 1,920 cache hits, still 40,320 bytes/frame uploaded | CPU coverage reuse, not GPU-resident; mixed/asymmetric/elevation fixtures had no demonstrated hits. |
+| 1024×600 filter layer | Full/tight CPU 11.572/0.907 ms; GPU 3.249/0.983 ms, final images equal in this fixture | Caller-supplied bounds, not evidence that production widgets allocate a full-surface layer. |
+| Parsed TextShader ramp | Parsed GPU-path completion 8,827 µs versus native WGSL 295 µs | Parsed shader fell back to CPU; native example is not a semantics-preserving compiler. |
+
+The grid oracle reported **167,485 exact**, **76,517 other within one pixel**, **55,998 overflow-policy classifications**, and **zero outside-tolerance failures** over three 100,000-case seeds. These classifications are not 300,000 exact matches or universal CSS conformance. The audit did not run browser or Kani qualification.
+
+For adoption, use independent pixel/geometry controls and exclusive matched ABBA or paired processes with raw samples, medians and tails; record power and thermal state, stable load ≤2.0, exact source and binary provenance. Keep instrumented host stages, GPU execution, completion waits and physical display separate. Admission, compact instances and shadow reuse remain feature- and runtime-off by default. Acceptance steps and queued exact-SHA gates are in the [roadmap](ROADMAP.md#fourth-engine-audit-priority-and-acceptance-2026-12-30).
+
 ## Reproduce the results
 
 Measured at `68512b1`, Apple M4 Pro, macOS 26.7.3 arm64, rustc 1.100.0, release LTO. Run from repository root serially, once per round. Remove `--offline` if dependencies aren’t cached.
