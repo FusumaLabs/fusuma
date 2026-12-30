@@ -4159,6 +4159,178 @@ mod tests {
         );
     }
 
+    // The toolkit has no wide cursor workspace. This explicitly compares its
+    // documented compact boundary with the separate caller-owned wide walk.
+    #[cfg(feature = "box-model")]
+    #[test]
+    fn nested_wide_root_toolkit_boundary_matches_or_caps_row_span() {
+        use tsubo::extended_grid::{Scratch, Track as ExtendedTrack};
+        use tsubo::tree::{ExtendedTracks, ExtendedWorkspace, Nodes, WideWorkspace};
+        use tsubo::wrap::WideSpanSlot;
+
+        struct Peer {
+            styles: [tsubo::tree::Style; 42],
+            sizes: [Size; 42],
+            rects: [Rect; 42],
+        }
+        impl Nodes for Peer {
+            type Id = usize;
+            fn style(&self, id: usize) -> tsubo::tree::Style {
+                self.styles[id]
+            }
+            fn parent(&self, id: usize) -> Option<usize> {
+                match id {
+                    0 => None,
+                    1..=37 => Some(0),
+                    _ => Some(16),
+                }
+            }
+            fn first_child(&self, id: usize) -> Option<usize> {
+                match id {
+                    0 => Some(1),
+                    16 => Some(38),
+                    _ => None,
+                }
+            }
+            fn next_sibling(&self, id: usize) -> Option<usize> {
+                match id {
+                    1..=36 | 38..=40 => Some(id + 1),
+                    _ => None,
+                }
+            }
+            fn measured(&self, id: usize) -> Size {
+                self.sizes[id]
+            }
+            fn set_measured(&mut self, id: usize, size: Size) {
+                self.sizes[id] = size;
+            }
+            fn rect(&self, id: usize) -> Rect {
+                self.rects[id]
+            }
+            fn set_rect(&mut self, id: usize, rect: Rect) {
+                self.rects[id] = rect;
+            }
+        }
+        let nested_style = |span| {
+            Style::new()
+                .span(2)
+                .row_span(span)
+                .rows(Track::fixed(10))
+                .align(CrossAlign::Stretch)
+        };
+        let mut ui = Tree::<64>::new();
+        let root = ui
+            .grid(
+                None,
+                20,
+                fixed(200, 30)
+                    .rows(Track::fixed(10))
+                    .align(CrossAlign::Stretch),
+            )
+            .unwrap();
+        let mut children = Vec::new();
+        let mut nested = None;
+        let mut leaves = Vec::new();
+        for i in 0..37 {
+            if i == 15 {
+                let g = ui.grid(Some(root), 2, nested_style(2)).unwrap();
+                nested = Some(g);
+                children.push(g);
+                for j in 0..4 {
+                    leaves.push(
+                        ui.spacer(Some(g), Style::new().row_span(if j == 0 { 2 } else { 1 }))
+                            .unwrap(),
+                    );
+                }
+            } else {
+                children.push(ui.spacer(Some(root), Style::new()).unwrap());
+            }
+        }
+        let nested = nested.unwrap();
+        let mut peer = Peer {
+            styles: [tsubo::tree::Style::DEFAULT; 42],
+            sizes: [Size::new(0, 0); 42],
+            rects: [Rect::new(0, 0, 0, 0); 42],
+        };
+        peer.styles[0] = tsubo::tree::Style {
+            width: Length::Fixed(200),
+            height: Length::Fixed(30),
+            cols: 20,
+            align: CrossAlign::Stretch,
+            ..tsubo::tree::Style::DEFAULT
+        };
+        peer.styles[16] = tsubo::tree::Style {
+            cols: 2,
+            span: 2,
+            row_span: 2,
+            rows: Track::fixed(10),
+            align: CrossAlign::Stretch,
+            ..tsubo::tree::Style::DEFAULT
+        };
+        peer.styles[38].row_span = 2;
+        let columns = [ExtendedTrack::Fixed(10); 20];
+        let rows = [ExtendedTrack::Fixed(10); 3];
+        let mut output = [0; 23];
+        let mut scratch = [Scratch::default(); 23];
+        let mut slots = [WideSpanSlot::EMPTY; 20];
+        let mut ended = [None; 20];
+        let mut ahead = [WideSpanSlot::EMPTY; 20];
+        let mut ahead_ended = [None; 20];
+        for span in [2, 1, 2] {
+            ui.set_style(nested, nested_style(span));
+            ui.update(&screen(), &THEME, Rect::new(11, 13, 200, 30));
+            peer.styles[16].row_span = span;
+            tsubo::tree::layout_extended_wide(
+                &mut peer,
+                0,
+                Rect::new(11, 13, 200, 30),
+                ExtendedTracks {
+                    columns: &columns,
+                    rows: &rows,
+                },
+                ExtendedWorkspace {
+                    output: &mut output,
+                    scratch: &mut scratch,
+                },
+                WideWorkspace {
+                    columns: &mut slots,
+                    ended: &mut ended,
+                    ahead_columns: &mut ahead,
+                    ahead_ended: &mut ahead_ended,
+                },
+            )
+            .unwrap();
+            assert_eq!(rect(&ui, root), peer.rects[0]);
+            if span == 1 {
+                // Independent coordinates keep a shared cursor defect in both
+                // walks from being mistaken for agreement.
+                assert_eq!(peer.rects[16], Rect::new(161, 13, 20, 10));
+                assert_eq!(
+                    &peer.rects[38..42],
+                    &[
+                        Rect::new(161, 13, 10, 20),
+                        Rect::new(171, 13, 10, 10),
+                        Rect::new(171, 23, 10, 10),
+                        Rect::new(161, 33, 10, 10),
+                    ]
+                );
+                for (i, id) in children.iter().enumerate() {
+                    assert_eq!(rect(&ui, *id), peer.rects[i + 1], "child {i}");
+                }
+                for (i, id) in leaves.iter().enumerate() {
+                    assert_eq!(rect(&ui, *id), peer.rects[i + 38], "nested {i}");
+                }
+            } else {
+                // The wide cursor tracks column 16; the toolkit compact cursor
+                // intentionally treats this crossing as a single-row placement.
+                assert_eq!(peer.rects[16], Rect::new(161, 13, 20, 20));
+                assert_eq!(rect(&ui, nested), Rect::new(161, 13, 20, 10));
+                assert_eq!(peer.rects[35], Rect::new(181, 23, 10, 10));
+                assert_eq!(rect(&ui, children[34]), Rect::new(161, 23, 10, 10));
+            }
+        }
+    }
+
     #[cfg(feature = "box-model")]
     #[test]
     fn regression_wide_grid_row_span_boundary_in_toolkit_walk() {
