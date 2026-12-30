@@ -56,7 +56,11 @@ export def verify [receipt_bytes: binary, expected_commit: string, expected_prof
     for s in $scenarios {
         if ($s | get -o result) != 'pass' { error make {msg: $'scenario not passed: ($s.name)'} }
         text ($s | get -o observation) 'scenario observation'
-        artifact ($s | get -o evidence)
+        let evidence = ($s | get -o evidence)
+        artifact $evidence
+        if $evidence.sha256 in [$r.binary.sha256 $r.lockfile.sha256] {
+            error make {msg: 'scenario evidence must not be identical to the binary or lockfile'}
+        }
     }
     {outcome: 'complete-self-reported-inventory-unverified', profile: $expected_profile, commit: $expected_commit, scenarios: ($REQUIRED | length), limitation: 'not proof of physical execution, correct pixels, accessibility, or release acceptance'}
 }

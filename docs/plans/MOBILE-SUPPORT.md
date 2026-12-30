@@ -168,8 +168,11 @@ scenarios are completed or the owner explicitly approves a tracked deferral.
 and the SHA-256 of local files. It does not drive, install, record, sign, or
 modify anything. It rejects duplicate JSON keys, a nonphysical device, an
 unexpected profile/commit or Linux shell, missing/extra/duplicate cases, any
-result other than `pass`, empty observation/evidence, and invalid or changed file
-hashes. It intentionally returns `complete-self-reported-inventory-unverified`,
+result other than `pass`, empty observation/evidence, invalid or changed file
+hashes, and a scenario evidence file whose bytes match the listed binary or
+lockfile, even if supplied under a different name. A single capture may cover
+multiple scenarios. This check does not verify the capture's contents, origin,
+or relation to the claimed session. It intentionally returns `complete-self-reported-inventory-unverified`,
 never `pass` or `accepted`. Each target profile, distribution and device still
 needs independent operator review and actual hardware evidence. Hashes alone do
 not establish executable provenance or that a screenshot depicts this process.

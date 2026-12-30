@@ -13,7 +13,10 @@ def fixture [] {
     'synthetic-only' | save $file
     let hash = (open --raw $file | hash sha256)
     let artifact = {path: $file, sha256: $hash}
-    let cases = ($REQUIRED | each {|name| {name: $name, result: pass, observation: synthetic, evidence: $artifact} })
+    let capture = ($dir | path join capture.txt)
+    'synthetic-capture' | save $capture
+    let evidence = {path: $capture, sha256: (open --raw $capture | hash sha256)}
+    let cases = ($REQUIRED | each {|name| {name: $name, result: pass, observation: synthetic, evidence: $evidence} })
     let entries = ($TARGETS | each {|target|
         let model = if $target.id == 'pureos-librem5-phosh' { 'Librem 5' } else { $'synthetic-($target.id)' }
         let path = ($dir | path join $'($target.id).json')
@@ -57,6 +60,7 @@ def 'test Linux matrix: wrong distribution shell or incomplete scenario fail' []
         ($original | update shell sway)
         ($original | update device.kind simulator)
         ($original | update scenarios.0.result skipped)
+        ($original | update scenarios.0.evidence $original.binary)
         ($original | update lockfile.sha256 'bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb')
     ] {
         $doc | to json --raw | save --force $path

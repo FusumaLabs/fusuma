@@ -10,9 +10,15 @@ def fixture [profile: string] {
     let file = ($dir | path join evidence.txt)
     'synthetic-only' | save $file
     let entry = {path: $file, sha256: (open --raw $file | hash sha256)}
+    let lock = ($dir | path join Cargo.lock)
+    'synthetic-lockfile' | save $lock
+    let lockfile = {path: $lock, sha256: (open --raw $lock | hash sha256)}
+    let capture = ($dir | path join capture.txt)
+    'synthetic-capture' | save $capture
+    let evidence = {path: $capture, sha256: (open --raw $capture | hash sha256)}
     let shell = if ($profile | str starts-with 'linux-') { $profile | str substring 6.. } else { 'native' }
-    let cases = ($REQUIRED | each {|name| {name: $name, result: pass, observation: synthetic, evidence: $entry} })
-    {dir: $dir, doc: {schema: 1, commit: $COMMIT, profile: $profile, device: {kind: physical}, model: synthetic, architecture: arm64, os_version: synthetic, shell: $shell, compositor: synthetic, operator: synthetic, executed_at: synthetic, build_command: synthetic, rustc: synthetic, target: synthetic, renderer: synthetic, distribution: synthetic, binary: $entry, lockfile: $entry, scenarios: $cases}}
+    let cases = ($REQUIRED | each {|name| {name: $name, result: pass, observation: synthetic, evidence: $evidence} })
+    {dir: $dir, doc: {schema: 1, commit: $COMMIT, profile: $profile, device: {kind: physical}, model: synthetic, architecture: arm64, os_version: synthetic, shell: $shell, compositor: synthetic, operator: synthetic, executed_at: synthetic, build_command: synthetic, rustc: synthetic, target: synthetic, renderer: synthetic, distribution: synthetic, binary: $entry, lockfile: $lockfile, scenarios: $cases}}
 }
 def check [f: record] { verify ($f.doc | to json --raw | into binary) $COMMIT $f.doc.profile }
 def 'test mobile: each profile yields only self-reported inventory' [] {
@@ -32,6 +38,17 @@ def 'test mobile: skipped missing duplicate simulator or wrong identity fails' [
     assert (rejected {|| verify ($f.doc | to json --raw | into binary) $COMMIT linux-plasma })
     rm -r $f.dir
 }
+def 'test mobile: source artifacts cannot masquerade as scenario capture' [] {
+    let f = (fixture android)
+    assert equal (check $f).outcome 'complete-self-reported-inventory-unverified'
+    assert (rejected {|| check ($f | update doc.scenarios.0.evidence $f.doc.binary) })
+    let duplicate = ($f.dir | path join duplicate.txt)
+    open --raw $f.doc.lockfile.path | save --raw $duplicate
+    let copied = {path: $duplicate, sha256: $f.doc.lockfile.sha256}
+    assert (rejected {|| check ($f | update doc.scenarios.0.evidence $copied) })
+    rm -r $f.dir
+}
+
 def 'test mobile: altered missing empty and linked artifacts fail' [] {
     let f = (fixture android)
     let p = $f.doc.binary.path
