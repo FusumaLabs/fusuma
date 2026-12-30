@@ -47,6 +47,18 @@ export def device-signing-plan [identity: string, bundle: string, team: string, 
     {identity: $identity, bundle: $bundle, team: $team, app_id: $app_id, get_task_allow: $get_task_allow}
 }
 
+# A missing debug entitlement means false; a failed extract, invalid JSON or wrong type is not absence.
+# This only inspects decoded claims and cannot authenticate the profile or its signing authority.
+export def device-profile-debug [result: record] {
+    if $result.exit_code != 0 { error make {msg: 'profile entitlements extraction failed'} }
+    let entitlements = (try { $result.stdout | from json } catch { error make {msg: 'invalid profile entitlements JSON'} })
+    if not (($entitlements | describe) | str starts-with 'record') { error make {msg: 'profile entitlements must be a dictionary'} }
+    if 'get-task-allow' not-in ($entitlements | columns) { return false }
+    let debug = ($entitlements | get 'get-task-allow')
+    if ($debug | describe) != 'bool' { error make {msg: 'get-task-allow must be a boolean'} }
+    $debug
+}
+
 # Make only the entitlements required to run this gallery, not every permission in the profile.
 export def device-entitlements [plan: record] {
     let debug = if $plan.get_task_allow { '<true/>' } else { '<false/>' }
@@ -87,10 +99,9 @@ def "main build-device" [--identity: string, --profile: path, --bundle-id: strin
         let app_id = (output-of (do { ^plutil -extract Entitlements.application-identifier raw -o - $decoded } | complete) 'profile application identifier')
         let expiration = (output-of (do { ^plutil -extract ExpirationDate raw -o - $decoded } | complete) 'profile expiration')
         if (($expiration | into datetime) <= (date now)) { error make {msg: 'provisioning profile is expired'} }
-        let debug_result = (do { ^plutil -extract Entitlements.get-task-allow raw -o - $decoded } | complete)
-        let debug_text = if $debug_result.exit_code == 0 { $debug_result.stdout | str trim } else { 'false' }
-        if $debug_text not-in ['true' 'false' '1' '0'] { error make {msg: 'invalid get-task-allow entitlement'} }
-        let plan = (device-signing-plan $identity $bundle_id $team $app_id ($debug_text in ['true' '1']))
+        let entitlement_result = (do { ^plutil -extract Entitlements json -o - $decoded } | complete)
+        let debug = (device-profile-debug $entitlement_result)
+        let plan = (device-signing-plan $identity $bundle_id $team $app_id $debug)
         let entitlements = ($tmp | path join entitlements.plist)
         device-entitlements $plan | save --raw $entitlements
         let target = (target-dir)

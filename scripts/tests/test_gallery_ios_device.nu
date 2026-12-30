@@ -1,7 +1,7 @@
 #!/usr/bin/env nu
 use std/assert
 use runner.nu *
-use ../gallery-ios.nu [device-signing-plan device-entitlements]
+use ../gallery-ios.nu [device-signing-plan device-entitlements device-profile-debug]
 
 const TEAM = 'A1B2C3D4E5'
 const BUNDLE = 'org.example.fusumagallery'
@@ -26,6 +26,16 @@ def 'test iOS device: invalid or mismatched signing claims are refused' [] {
     assert error {|| device-signing-plan 'identity' $BUNDLE 'bad-team' $APP_ID false }
     assert error {|| device-signing-plan 'identity' $BUNDLE $TEAM 'A1B2C3D4E5.*' false }
     assert error {|| device-signing-plan 'identity' $BUNDLE $TEAM 'ZZZZZZZZZZ.org.example.fusumagallery' false }
+}
+
+def 'test iOS device: profile entitlement extraction fails closed' [] {
+    assert equal (device-profile-debug {exit_code: 0 stdout: '{"get-task-allow":true}' stderr: ''}) true
+    assert equal (device-profile-debug {exit_code: 0 stdout: '{"get-task-allow":false}' stderr: ''}) false
+    assert equal (device-profile-debug {exit_code: 0 stdout: '{}' stderr: ''}) false
+    for stdout in ['{"get-task-allow":"false"}' '{"get-task-allow":null}' '{"get-task-allow":0}' '[]' 'invalid'] {
+        assert error {|| device-profile-debug {exit_code: 0 stdout: $stdout stderr: ''} }
+    }
+    assert error {|| device-profile-debug {exit_code: 1 stdout: '{}' stderr: 'extract failed'} }
 }
 
 def 'test iOS device: missing explicit build inputs fail before tools run' [] {

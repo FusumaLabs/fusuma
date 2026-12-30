@@ -80,6 +80,8 @@ and run the debug APK; a deploy modifies the device. On an approved iOS Mac,
 `nu scripts/gallery-ios.nu build` builds the simulator app; launch and interact
 with it only in an authorized simulator. For a physical iPhone use
 `nu scripts/gallery-ios.nu build-device --identity <identity> --profile <path> --bundle-id <id> --output <new.app>`
+checks synthetic entitlement fixtures fail closed on extraction errors or non-boolean `get-task-allow`;
+this is not profile authentication or signed-device qualification.
 with the owner's existing matching signing setup, then install only with explicit
 device authorization. No automated provisioning is performed.
 
