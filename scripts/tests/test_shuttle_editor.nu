@@ -1,7 +1,7 @@
 #!/usr/bin/env nu
 use std/assert
 use runner.nu *
-use ../ci/shuttle_editor.nu [guard require-tests require-work-tests]
+use ../ci/shuttle_editor.nu [guard require-tests require-work-tests require-replacement-test]
 const ROOT = (path self | path dirname | path join '..' '..')
 
 def 'test shuttle: exact clean source required' [] {
@@ -16,6 +16,12 @@ def 'test shuttle: all schedules tests must actually run' [] {
     assert error {|| require-tests {exit_code: 0, stdout: 'test result: ok. 0 passed; 0 failed;'} 4 'model' }
     assert error {|| require-tests {exit_code: 1, stdout: 'test result: ok. 4 passed; 0 failed; 0 ignored;'} 4 'model' }
     assert error {|| require-tests {exit_code: 0, stdout: 'test result: ok. 3 passed; 0 failed; 1 ignored;'} 4 'model' }
+}
+def 'test shuttle: replacement schedule cannot be omitted' [] {
+    let good = 'test tests::old_cancel_races_replacement_session_start ... ok'
+    require-replacement-test $good
+    assert error {|| require-replacement-test '' }
+    assert error {|| require-replacement-test ($good | str replace ' ... ok' ' ... ignored') }
 }
 def 'test shuttle: production work schedules cannot be omitted' [] {
     let good = [
@@ -40,6 +46,6 @@ def 'test shuttle: hosted only and real source included' [] {
     assert ($h | str contains 'crates/fusuma/src/reactive/work.rs')
     assert ($h | str contains 'shuttle::check_random')
     let helper = (open --raw ($ROOT | path join 'scripts' 'ci' 'shuttle_editor.nu'))
-    assert ($helper | str contains "require-tests $modeled 9 'Shuttle admission and production async work'")
+    assert ($helper | str contains "require-tests $modeled 10 'Shuttle admission and production async work'")
 }
 def main [] { run-tests }

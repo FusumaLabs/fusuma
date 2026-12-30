@@ -129,6 +129,44 @@ mod tests {
     }
 
     #[test]
+    fn old_cancel_races_replacement_session_start() {
+        shuttle::check_random_with_seed(
+            || {
+                // The old request was queued when its session closed. The new
+                // request has a distinct state, as a fresh Envelope does.
+                let old_session = Arc::new(AtomicU8::new(state::SESSION_IDLE));
+                let old_request = Arc::new(AtomicU8::new(state::QUEUED));
+                assert!(state::queue(&*old_session));
+                state::close(&*old_session);
+                assert!(state::settled(&*old_session));
+                assert!(!state::start(&*old_session));
+
+                let new_session = Arc::new(AtomicU8::new(state::SESSION_IDLE));
+                let new_request = Arc::new(AtomicU8::new(state::QUEUED));
+                assert!(state::queue(&*new_session));
+                let worker_session = new_session.clone();
+                let worker_request = new_request.clone();
+                let worker = thread::spawn(move || {
+                    assert!(state::start(&*worker_session));
+                    let started = state::start_request(&*worker_request);
+                    state::finish(&*worker_session);
+                    started
+                });
+                assert!(state::cancel_request(&*old_request));
+                assert!(worker.join().unwrap());
+                assert!(!state::start_request(&*old_request));
+                assert!(!state::cancel_request(&*new_request));
+                assert!(state::is_open(&*new_session));
+                assert!(state::queue(&*new_session));
+                state::unqueue(&*new_session);
+                assert!(state::settled(&*old_session));
+            },
+            7,
+            1000,
+        );
+    }
+
+    #[test]
     fn close_races_failed_enqueue_rollback() {
         shuttle::check_random(
             || {

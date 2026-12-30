@@ -17,6 +17,12 @@ export def require-tests [result: record, count: int, name: string] {
     }
 }
 
+export def require-replacement-test [stdout: string] {
+    if not ($stdout | str contains 'test tests::old_cancel_races_replacement_session_start ... ok') {
+        error make {msg: 'TEST FAILURE: missing old cancellation versus replacement admission schedule'}
+    }
+}
+
 export def require-work-tests [stdout: string] {
     for test in [
         'cancelled_real_job_ignores_late_wake_and_never_delivers'
@@ -41,7 +47,8 @@ def main [expected: string] {
     let modeled = (do { ^cargo test --locked --offline --manifest-path scripts/concurrency/shuttle-editor/Cargo.toml -- --nocapture --test-threads 1 } | complete)
     print --no-newline $modeled.stdout
     print --stderr --no-newline $modeled.stderr
-    require-tests $modeled 9 'Shuttle admission and production async work'
+    require-tests $modeled 10 'Shuttle admission and production async work'
+    require-replacement-test $modeled.stdout
     require-work-tests $modeled.stdout
     # The native bridge regressions exercise actual mpsc replies and app ownership;
     # they are not modeled schedules or evidence for Android ArcSwap internals.
