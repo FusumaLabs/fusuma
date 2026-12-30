@@ -255,6 +255,47 @@ mod tests {
         assert!(inspect(archive(&[ok.clone(), duplicate]).as_slice(), &b"abc"[..]).is_err());
         assert!(inspect(archive(&[ok]).as_slice(), &b"abd"[..]).is_err());
     }
+    // Model an independently matching payload for each member. The EOF between
+    // copies satisfies each member's length check; removing `found` must not
+    // make an otherwise valid second member acceptable.
+    struct RepeatedPayload {
+        position: usize,
+    }
+    impl Read for RepeatedPayload {
+        fn read(&mut self, buf: &mut [u8]) -> io::Result<usize> {
+            if self.position == 3 {
+                self.position = 0;
+                return Ok(0);
+            }
+            let count = buf.len().min(3 - self.position);
+            buf[..count].copy_from_slice(&b"abc"[self.position..self.position + count]);
+            self.position += count;
+            Ok(count)
+        }
+    }
+    #[test]
+    fn nonempty_duplicate_is_rejected_even_when_both_members_match() {
+        let first = member(b"./usr/bin/fusuma-showcase-mobile", b"abc", b'0');
+        let second = member(EXPECTED, b"abc", b'0');
+        for parts in [
+            [first.clone(), second.clone()],
+            [second.clone(), first.clone()],
+        ] {
+            let error =
+                inspect(archive(&parts).as_slice(), RepeatedPayload { position: 0 }).unwrap_err();
+            assert_eq!(error.to_string(), "invalid or duplicate expected member");
+        }
+    }
+    #[test]
+    fn member_limit_accepts_boundary_and_rejects_one_more() {
+        let other = member(b"usr/share/control", b"", b'0');
+        let mut parts = vec![other; MAX_MEMBERS - 1];
+        parts.push(member(EXPECTED, b"abc", b'0'));
+        assert!(inspect(archive(&parts).as_slice(), &b"abc"[..]).is_ok());
+        parts.push(member(b"usr/share/extra", b"", b'0'));
+        let error = inspect(archive(&parts).as_slice(), &b"abc"[..]).unwrap_err();
+        assert_eq!(error.to_string(), "too many members");
+    }
     #[test]
     fn rejects_aliases_extensions_bad_headers_and_truncation() {
         for path in [
@@ -270,7 +311,7 @@ mod tests {
                 .is_err()
             );
         }
-        for kind in [b'2', b'1', b'x', b'L'] {
+        for kind in *b"21xL" {
             assert!(
                 inspect(
                     archive(&[member(EXPECTED, b"abc", kind)]).as_slice(),
