@@ -35,9 +35,28 @@ export def manifest [commit: string, epoch: int, lockfile: string, archive: stri
     }
 }
 
-def main [--commit: string, --epoch: int, --lockfile: string, --archive: string, --package: string] {
+# Inspects declared control fields only. Inputs and the installed dpkg-deb are trusted and must remain stable;
+# the second digest check catches ordinary accidental changes, not a hostile swap-and-restore race.
+export def validate_deb [inventory: record, package: string] {
+    if $inventory.schema != 'fusuma-librem5-package-inventory-v1' or $inventory.target_intent != 'pureos-librem5-phosh-aarch64' {
+        error make {msg: 'unexpected inventory schema or target'}
+    }
+    let before = (artifact $package)
+    if $before != $inventory.deb_package { error make {msg: 'package does not match inventory'} }
+    if (which dpkg-deb | is-empty) { error make {msg: 'dpkg-deb is required to inspect Debian control metadata'} }
+    let result = (do { ^dpkg-deb --field ($package | path expand) Package Architecture } | complete)
+    if $result.exit_code != 0 { error make {msg: 'dpkg-deb could not read package control metadata'} }
+    if ($result.stdout | lines) != ['Package: fusuma-showcase-mobile' 'Architecture: arm64'] {
+        error make {msg: 'package must declare fusuma-showcase-mobile and arm64'}
+    }
+    if (artifact $package) != $before { error make {msg: 'package changed while inspecting metadata'} }
+    $inventory | insert deb_declared_metadata {package: 'fusuma-showcase-mobile' architecture: 'arm64' reader: 'dpkg-deb' scope: 'declared-control-fields-only'}
+}
+
+def main [--commit: string, --epoch: int, --lockfile: string, --archive: string, --package: string, --validate-deb] {
     if $commit == null or $epoch == null or $lockfile == null or $archive == null or $package == null {
         error make {msg: 'supply --commit --epoch --lockfile --archive --package'}
     }
-    manifest $commit $epoch $lockfile $archive $package | to json --indent 2
+    let inventory = (manifest $commit $epoch $lockfile $archive $package)
+    (if $validate_deb { validate_deb $inventory $package } else { $inventory }) | to json --indent 2
 }
