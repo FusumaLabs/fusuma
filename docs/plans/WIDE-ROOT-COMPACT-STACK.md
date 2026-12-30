@@ -21,14 +21,23 @@ were used for each source. The raw emitted assembly is retained at
 | `5f66d1249f305effa35a7deba12a405028f4365b` main | 100 B | 20 B | 3332 B |
 | `f5ccb846f58fa49ce5c9dc0489f06c478a9a8e17` wide trial | 116 B | 68 B | 3380 B |
 | private cursor-monomorphization seam in this change | 116 B | 68 B | 3332 B |
+| separate template and output slice parameters | 100 B | 20 B | 3332 B |
 
 Each named Thumb function also saves `{r4, r5, r6, r7, lr}` (20 B); the table
 records `.pad` only. In this build the entry calls the walk, which calls the
 children function; wrapped placement is inlined into the latter. The seam
 removes the 48-byte increase from that emitted frame, but the 16-byte entry and
-48-byte walk increases remain. Other frames and call paths were not exhaustively
-accounted for. `.pad` values are compiler/fixture dependent, not a universal
-stack guarantee. The caller-owned wide storage is not included in these frames.
+48-byte walk increases remained before the separate-slice control. That control
+restores both frames to their baseline sizes in this fixture. It changes only
+private argument plumbing: `templates` and `output` are passed as separate
+slices through layout and placement, instead of as a tuple. The explicit local
+Clippy allowances preserve this observed code-generation control. A prior
+private provider-type trial with the tuple kept was discarded because it did
+not change those frames. This is an observed compiler effect, not proof of its
+internal optimization decisions. Other frames and call paths were not
+exhaustively accounted for. `.pad` values are compiler/fixture dependent, not a
+universal stack guarantee. The caller-owned wide storage is not included in
+these frames.
 
 Assembly SHA-256: baseline
 `5df8adbfb4aa38b4fcff6ebd1583c2a78da3df627644035b7809ad992fa51f62`, wide
@@ -37,6 +46,11 @@ Assembly SHA-256: baseline
 A const-parameter-only dispatch trial was discarded because these frame sizes
 were unchanged. Separating the cursor implementations removed the variant's
 placement-frame increase without changing the existing cursor or node layouts.
+The later separate-slice assembly SHA-256 is
+`410c7a39e33dd8894f92ddc8bf6731f0c8cf1b19d59bdd2756bb936a9dda5c64`, and its
+fresh matched baseline retained the hash above. Full assembly and frame
+extraction are in `/tmp/sumie/wide-frame-isolation/{baseline,final}/fixture.s`
+and `frames.txt`. This does not measure runtime or the transitive maximum.
 
 To reproduce, use the same Rust toolchain, target, fixture, and source for each
 comparison; `SRC` is the candidate worktree and `OUT` is a fresh external
@@ -64,5 +78,9 @@ commit `7e6948bc59c41106eff843d1d1c2baf9283f77dd`, locked offline Cargo ran
 successfully. Logs and source/binary hashes are under
 `/tmp/sumie/wide-stack-comparison/`. No hosted CI, Node-size test, browser oracle,
 cross-walk parity, Kani, timing, or real-device check was run for this seam.
-Keep the wide trial unmerged until its remaining compact-stack, runtime and
-correctness gates are addressed.
+After the separate-slice control, standalone `rustc --test -D warnings` again
+passed 240/240 on each of Rust 1.100 and 1.90. Standalone strict Clippy for the
+library and tests, and `rustfmt --check` passed; the Node definition and public
+wide-root API are unchanged by this control. No Node-size test or Cargo check
+was run for this follow-up. Keep the wide trial unmerged until its remaining
+stack, runtime and correctness gates are addressed.

@@ -1269,7 +1269,8 @@ fn layout_extended_impl<T: Nodes>(
         root,
         bounds,
         Some(ResolvedRoot { columns, rows }),
-        (&[], &[]),
+        &[],
+        &[],
         None,
         wide.as_mut(),
     );
@@ -1652,7 +1653,7 @@ fn layout_with_resolved<T: Nodes>(
     bounds: Rect,
     resolved: Option<ResolvedRoot<'_>>,
 ) {
-    layout_with_resolved_inner(tree, root, bounds, resolved, (&[], &[]), None, None);
+    layout_with_resolved_inner(tree, root, bounds, resolved, &[], &[], None, None);
 }
 
 fn layout_with_resolved_many<T: Nodes>(
@@ -1663,15 +1664,17 @@ fn layout_with_resolved_many<T: Nodes>(
     output: &[u32],
     index: Option<ExtendedIndex<'_, T::Id>>,
 ) {
-    layout_with_resolved_inner(tree, root, bounds, None, (templates, output), index, None);
+    layout_with_resolved_inner(tree, root, bounds, None, templates, output, index, None);
 }
 
+#[allow(clippy::too_many_arguments)] // Separate slices let compact monomorphizations drop unused inputs.
 fn layout_with_resolved_inner<T: Nodes>(
     tree: &mut T,
     root: T::Id,
     bounds: Rect,
     resolved: Option<ResolvedRoot<'_>>,
-    batch: (&[ExtendedTemplate<'_, T::Id>], &[u32]),
+    templates: &[ExtendedTemplate<'_, T::Id>],
+    output: &[u32],
     index: Option<ExtendedIndex<'_, T::Id>>,
     mut wide: Option<&mut WideWorkspace<'_, T::Id>>,
 ) {
@@ -1703,7 +1706,8 @@ fn layout_with_resolved_inner<T: Nodes>(
         root,
         !met.soft,
         resolved,
-        batch,
+        templates,
+        output,
         index,
         wide.as_deref_mut(),
     );
@@ -1726,7 +1730,8 @@ fn layout_with_resolved_inner<T: Nodes>(
             root,
             false,
             resolved,
-            batch,
+            templates,
+            output,
             index,
             wide.as_deref_mut(),
         );
@@ -2186,7 +2191,7 @@ pub fn place<T: Nodes>(tree: &mut T, id: T::Id, rect: Rect) {
 /// Places the children of every box under `top` (which has its rectangle) that is marked for it, parents before children.
 /// `last` clears the marks on the way.
 fn place_walk<T: Nodes>(tree: &mut T, top: T::Id, last: bool) {
-    place_walk_resolved(tree, top, last, None, (&[], &[]), None, None);
+    place_walk_resolved(tree, top, last, None, &[], &[], None, None);
 }
 
 // A changed ancestor can alter percentage definiteness even when its rectangle
@@ -2212,16 +2217,17 @@ fn invalidate_percent_height_descendants<T: Nodes>(tree: &mut T, top: T::Id) {
     }
 }
 
+#[allow(clippy::too_many_arguments)] // See layout_with_resolved_inner.
 fn place_walk_resolved<T: Nodes>(
     tree: &mut T,
     top: T::Id,
     last: bool,
     resolved: Option<ResolvedRoot<'_>>,
-    batch: (&[ExtendedTemplate<'_, T::Id>], &[u32]),
+    templates: &[ExtendedTemplate<'_, T::Id>],
+    output: &[u32],
     index: Option<ExtendedIndex<'_, T::Id>>,
     mut wide: Option<&mut WideWorkspace<'_, T::Id>>,
 ) {
-    let (templates, output) = batch;
     let mut cur = Some(top);
     while let Some(id) = cur {
         let d = tree.dirty(id);
