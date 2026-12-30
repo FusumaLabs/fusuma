@@ -3,7 +3,8 @@
 
 use std/assert
 use runner.nu *
-use ../ci/gpu.nu [commands]
+use ../ci/gpu.nu [commands require-trial-result]
+const ROOT = (path self | path dirname | path join '..' '..')
 
 def "test gpu: the engine tests run one at a time, then the gallery" [] {
     let c = commands
@@ -18,9 +19,28 @@ def "test gpu: the engine tests run one at a time, then the gallery" [] {
     assert equal $c.6 [cargo test --release -p vello-oracle --features gpu --test gpu_pages -- --test-threads "1"]
     assert equal $c.7 [cargo test --release -p vello-oracle --test gallery_pages sumie_draws_every_page_as_vello -- --ignored --exact --nocapture]
     let trial_features = "gpu-profile,gpu-admission-trial,gpu-compact-path-trial,gpu-shadow-cache-trial"
-    assert equal $c.8 [cargo test --release --locked -p sumie --features $trial_features --test gpu -- --test-threads "1"]
+    assert equal $c.8 [cargo test --release --locked -p sumie --features $trial_features --test gpu --test compact_mixed_runs -- --test-threads "1"]
     assert equal $c.9 [cargo test --release --locked -p sumie --features $trial_features --lib]
     assert ($c | all {|l| ($l | first 2) == [cargo test] and ("--release" in $l) })
+}
+
+def "test gpu: github and gitea use the shared gate" [] {
+    for workflow in [.github .gitea] {
+        let ci = (open ($ROOT | path join $workflow workflows ci.yml))
+        let calls = ($ci.jobs.gpu.steps | where {|step| ($step | get -o run) == 'nu scripts/ci/gpu.nu' })
+        assert equal ($calls | length) 1
+    }
+}
+
+def "test gpu: trial gate requires both exact successful named tests" [] {
+    let good = {exit_code: 0, stdout: "running 1 test\ntest regression_planned_filter_bounds_match_full_gpu_pixels ... ok\nrunning 1 test\ntest mixed_path_and_full_quads_count_ordered_runs_and_actual_uploads ... ok\n"}
+    require-trial-result $good
+    assert error {|| require-trial-result ($good | upsert exit_code 1) }
+    assert error {|| require-trial-result ($good | update stdout { str replace 'test regression_planned_filter_bounds_match_full_gpu_pixels ... ok' 'running 0 tests' }) }
+    assert error {|| require-trial-result ($good | update stdout { str replace 'test mixed_path_and_full_quads_count_ordered_runs_and_actual_uploads ... ok' 'running 0 tests' }) }
+    assert error {|| require-trial-result ($good | update stdout { str replace '... ok' '... ignored' }) }
+    assert error {|| require-trial-result ($good | update stdout { $in + "test regression_planned_filter_bounds_match_full_gpu_pixels ... ok\n" }) }
+    assert error {|| require-trial-result ($good | update stdout { str replace 'test regression_planned_filter_bounds_match_full_gpu_pixels ... ok' 'test unrelated_regression_planned_filter_bounds_match_full_gpu_pixels ... ok' }) }
 }
 
 def main [] { run-tests }
