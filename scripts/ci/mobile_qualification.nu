@@ -60,7 +60,7 @@ def 'main linux-arm64' [] {
     if $nu.os-info.name != 'linux' or $arch.exit_code != 0 or ($arch.stdout | str trim) != 'aarch64' { error make {msg: 'native Linux arm64 runner required'} }
     checked cargo fetch '--locked'
     checked nu '--no-config-file' scripts/linux-mobile.nu build
-    required-file target/release/fusuma-showcase-mobile
+    required-file target/aarch64-unknown-linux-gnu/release/fusuma-showcase-mobile
 }
 
 def 'main ios' [] {

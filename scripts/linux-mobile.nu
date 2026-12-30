@@ -39,12 +39,34 @@ export def install-showcase [binary: string, prefix: string] {
     print $'installed ($p.binary) and ($p.desktop)'
 }
 
+# Cargo's environment and config can otherwise silently select a cross target.
+# This only reads a compiler-reported target, not the kernel or an artifact's ABI.
+export def native-linux-target [result: record] {
+    if $result.exit_code != 0 { error make {msg: 'rustc host query failed'} }
+    let hosts = ($result.stdout | lines | where {|line| $line =~ '^host[[:space:]]*:' })
+    if ($hosts | length) != 1 or not ($hosts.0 =~ '^host: [A-Za-z0-9_]+(-[A-Za-z0-9_]+)+$') {
+        error make {msg: 'rustc must report exactly one well-formed host target'}
+    }
+    let target = ($hosts.0 | str substring 6..)
+    if not ($target | str contains '-linux-') { error make {msg: 'rustc host target must be Linux'} }
+    $target
+}
+
+export def native-build-args [target: string] {
+    [build --locked --offline --release -j 2 -p fusuma-showcase-mobile --bin fusuma-showcase-mobile --features fusuma-platform-desktop/accessibility --target $target]
+}
+
 # An explicit operator action, on native Linux, using the existing offline cache.
 def 'main build' [] {
     if $nu.os-info.name != 'linux' { error make {msg: 'native Linux build required'} }
     cd $ROOT
-    ^cargo build --locked --offline --release -j 2 -p fusuma-showcase-mobile --bin fusuma-showcase-mobile --features fusuma-platform-desktop/accessibility
+    let compiler = ($env.RUSTC? | default 'rustc')
+    let result = (do { ^$compiler -vV } | complete)
+    let target = (native-linux-target $result)
+    let args = (native-build-args $target)
+    ^cargo ...$args
     if $env.LAST_EXIT_CODE != 0 { error make {msg: 'showcase build failed'} }
+    print $'built for compiler-reported host ($target); executable is under <target-dir>/($target)/release/($BIN)'
 }
 
 def 'main install' [binary: string, --prefix: string = ($nu.home-dir | path join '.local')] {

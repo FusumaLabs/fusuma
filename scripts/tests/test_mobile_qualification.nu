@@ -47,6 +47,9 @@ def 'test mobile workflow: qualified hosts and explicit artifacts' [] {
     assert ($lane | str contains 'required-file target/android/fusuma-editor.apk')
     assert equal $gh.jobs.ios.runs-on macos-latest
     assert equal ($gh.jobs | get linux-arm64.runs-on) ubuntu-24.04-arm
+    assert ($lane | str contains 'required-file target/aarch64-unknown-linux-gnu/release/fusuma-showcase-mobile')
+    let arm_upload = (($gh.jobs | get linux-arm64).steps | where {|step| ($step.uses? | default '') | str starts-with 'actions/upload-artifact@' } | first)
+    assert equal $arm_upload.with.path 'target/aarch64-unknown-linux-gnu/release/fusuma-showcase-mobile'
     for name in [android ios linux-arm64] {
         let job = ($gh.jobs | get $name)
         assert equal $job.needs guard

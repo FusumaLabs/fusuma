@@ -10,8 +10,9 @@ Cargo invocation in this command.
 
 ```nu
 nu scripts/linux-mobile.nu build
+# Example target path on x86_64 GNU/Linux; use the host printed by build.
 nu scripts/mobile/linux_wayland.nu run \
-  --binary target/release/fusuma-showcase-mobile \
+  --binary target/x86_64-unknown-linux-gnu/release/fusuma-showcase-mobile \
   --output target/wayland-mobile-smoke --key-probe
 ```
 

@@ -116,12 +116,12 @@ jobs:
       - run: cargo fetch --locked
       - run: nu scripts/linux-mobile.nu build
       - name: Run actual showcase on private headless Sway
-        run: nu scripts/mobile/linux_wayland.nu run --binary target/release/fusuma-showcase-mobile --output target/mobile-headless/linux
+        run: nu scripts/mobile/linux_wayland.nu run --binary target/x86_64-unknown-linux-gnu/release/fusuma-showcase-mobile --output target/mobile-headless/linux
       - name: Record exact checkout and binary hash
         env:
           MOBILE_SHA: ${{ github.sha }}
         run: >-
-          nu -c '{sha: $env.MOBILE_SHA, scope: "headless-sway-window-geometry-only", binary_sha256: (open --raw target/release/fusuma-showcase-mobile | hash sha256)} | to json | save target/mobile-headless/linux/ci-provenance.json'
+          nu -c '{sha: $env.MOBILE_SHA, scope: "headless-sway-window-geometry-only", binary_sha256: (open --raw target/x86_64-unknown-linux-gnu/release/fusuma-showcase-mobile | hash sha256)} | to json | save target/mobile-headless/linux/ci-provenance.json'
       - uses: actions/upload-artifact@v7
         with:
           name: mobile-headless-linux-${{ github.sha }}

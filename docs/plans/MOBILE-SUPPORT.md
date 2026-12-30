@@ -87,7 +87,10 @@ device authorization. No automated provisioning is performed.
 
 On an approved ARM64 Linux phone build, install and launch using
 `nu scripts/linux-mobile.nu build`, `install` and `run` as documented in the
-showcase README. Test actual postmarketOS/Phosh, PureOS/Librem 5, Plasma Mobile,
+showcase README. The build selects the compiler-reported Linux host explicitly,
+so a Cargo cross-target setting cannot silently select a different output target;
+the compiler, wrappers and artifact remain unverified. Synthetic argument and
+host-output controls do not establish device or shell readiness. Test actual postmarketOS/Phosh, PureOS/Librem 5, Plasma Mobile,
 and Sxmo sessions separately; the same binary is not proof of equivalent
 compositor, OSK or accessibility protocols. Ubuntu Touch requires a validated
 confined Click package and verified display/IME interface: `scripts/ubuntu_touch.nu`

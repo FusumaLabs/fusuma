@@ -53,6 +53,9 @@ def 'test headless workflow: actual lane entrypoints and evidence remain indepen
     assert equal $linux.runs-on ubuntu-latest
     assert ($linux.steps | any {|s| ($s.run? | default '') | str contains 'scripts/mobile/linux_wayland.nu run' })
     assert ($linux.steps | any {|s| ($s.run? | default '') | str contains 'scripts/linux-mobile.nu build' })
+    let run_steps = ($linux.steps | get -o run | compact | str join "\n")
+    assert equal ($run_steps | split row 'target/x86_64-unknown-linux-gnu/release/fusuma-showcase-mobile' | length) 3
+    assert (not ($run_steps | str contains 'target/release/fusuma-showcase-mobile'))
     assert ($linux.steps | any {|s| ($s.run? | default '') | str contains 'sway grim' })
 }
 
