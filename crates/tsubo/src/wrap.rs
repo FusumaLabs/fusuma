@@ -3,7 +3,8 @@
 //!
 //! The walk is over any list of children ([`Cells`]): a [`Wrap`] says how the container is set out, [`Wrap::cols`] works out how
 //! wide the columns of a grid are, and a [`Cursor`] hands out the children one by one with their place ([`Wrap::next`]). Nothing is
-//! allocated: a cursor tracks row spans only in the first 16 columns. A child extending past those columns spans one row.
+//! allocated: the compact cursor tracks row spans only in the first 16 columns. A child extending past those columns spans one
+//! row in the compact walk; [`crate::tree::layout_extended_wide`] lends separate wider cursor state.
 //!
 //! A grid follows CSS grid with automatic placement in rows: equal columns, or up to eight tracks (fixed, fixed/fixed minmax in
 //! definite-width grids, as wide as the widest cell, or a share of what is left), children over several columns and rows, rows
@@ -38,7 +39,8 @@ pub struct Cell {
     pub margin: [u32; 4],
     /// How many columns of a grid it covers (at least one).
     pub span: u32,
-    /// How many rows of a grid it covers (at least one). A cell extending past column 15 spans one row.
+    /// How many rows of a grid it covers (at least one). In the compact walk a
+    /// cell extending past column 15 spans one row.
     pub rows: u32,
 }
 
@@ -709,8 +711,9 @@ fn free_run(col: u32, span: u32, cols: u32, occ: u16) -> Option<u32> {
 ///
 /// This is an occupancy primitive, **not** an extended-tree layout API: it does
 /// not compute row heights, retain child identities, stretch ended children, or
-/// replace the existing layout preflight. Existing tree walks continue to reject
-/// unsupported wide row spans. Supply one `u16` per column, initialize before a
+/// replace the existing layout preflight. The ordinary tree entry points continue
+/// to reject unsupported wide row spans; the separate opt-in wide root walk
+/// needs additional identity and row-height state. Supply one `u16` per column, initialize before a
 /// walk, and call [`begin_row`](Self::begin_row) exactly once between rows.
 /// Reservations include the current row. A failed operation does not alter storage.
 #[derive(Debug)]
@@ -876,6 +879,101 @@ impl<Id: Copy> Spans<Id> {
     }
 }
 
+/// One caller-owned column of row-span state for an extended grid walk.
+///
+/// Its contents are initialized by the walk and must not be shared by two
+/// concurrent walks. It includes the spanning child's identity and height,
+/// not only the occupancy bit.
+#[derive(Clone, Copy, Debug)]
+pub struct WideSpanSlot<Id> {
+    over: Over<Id>,
+    occupied: bool,
+}
+
+impl<Id: Copy> WideSpanSlot<Id> {
+    /// A slot that may be supplied as scratch to a wide cursor.
+    pub const EMPTY: Self = Self {
+        over: Over {
+            left: 0,
+            lead: false,
+            kid: None,
+            y: 0,
+            need: 0,
+        },
+        occupied: false,
+    };
+}
+
+/// The row-span state used by an extended grid walk. Storage is lent by the
+/// caller and can be copied into a second cursor for a look-ahead walk.
+struct WideSpans<'a, Id> {
+    columns: &'a mut [WideSpanSlot<Id>],
+    ended: &'a mut [Option<(Id, u32)>],
+    ended_n: usize,
+    floor: u32,
+}
+
+impl<Id: Copy> WideSpans<'_, Id> {
+    fn pending(&self) -> bool {
+        self.columns.iter().any(|slot| slot.over.left > 0)
+    }
+
+    fn begin_row(&mut self) {
+        self.floor = 0;
+        for slot in &mut *self.columns {
+            let o = &mut slot.over;
+            slot.occupied = o.left > 0;
+            if !slot.occupied {
+                continue;
+            }
+            if o.left == 1 {
+                self.floor = self.floor.max(o.y.saturating_add(o.need));
+                if o.lead
+                    && self.ended_n < self.ended.len()
+                    && let Some(kid) = o.kid
+                {
+                    self.ended[self.ended_n] = Some((kid, 0));
+                    self.ended_n += 1;
+                }
+            }
+            o.left -= 1;
+        }
+    }
+
+    fn first_fit(&self, col: u32, span: u32, cols: u32) -> Option<u32> {
+        free_run_by(col, span, cols, |k| self.columns[k as usize].occupied)
+    }
+
+    fn end_row(&mut self, bottom: u32) {
+        for (_, end) in self.ended[..self.ended_n].iter_mut().flatten() {
+            if *end == 0 {
+                *end = bottom;
+            }
+        }
+    }
+
+    fn lie_over(&mut self, col: u32, span: u32, rows: u32, kid: Id, y: u32, need: u32) {
+        let left = rows.saturating_sub(1).min(255) as u8;
+        if left == 0 {
+            return;
+        }
+        for k in col..col + span {
+            self.columns[k as usize].over = Over {
+                left,
+                lead: k == col,
+                kid: Some(kid),
+                y,
+                need,
+            };
+        }
+    }
+
+    fn take_ended(&mut self) -> Option<(Id, u32)> {
+        self.ended_n = self.ended_n.checked_sub(1)?;
+        self.ended[self.ended_n].take()
+    }
+}
+
 /// Where a walk over the lines of a flow or a grid is.
 #[derive(Clone, Copy, Debug)]
 pub struct Cursor<Id> {
@@ -984,6 +1082,77 @@ impl<Id: Copy> Cursor<Id> {
                 return Some((kid, bottom));
             }
         }
+    }
+}
+
+/// A cursor backed by caller-owned row-span and ended-child slots.
+/// Both slices must have at least one entry per column. A separate pair is
+/// required for look-ahead: copying only the compact cursor loses occupancy.
+pub(crate) struct WideCursor<'a, Id> {
+    pub(crate) cursor: Cursor<Id>,
+    spans: WideSpans<'a, Id>,
+}
+
+impl<'a, Id: Copy> WideCursor<'a, Id> {
+    pub(crate) fn new(
+        cols: u8,
+        columns: &'a mut [WideSpanSlot<Id>],
+        ended: &'a mut [Option<(Id, u32)>],
+    ) -> Option<Self> {
+        let n = usize::from(cols);
+        if n == 0 || columns.len() < n || ended.len() < n {
+            return None;
+        }
+        let columns = &mut columns[..n];
+        let ended = &mut ended[..n];
+        columns.fill(WideSpanSlot::EMPTY);
+        ended.fill(None);
+        Some(Self {
+            cursor: Cursor::new(),
+            spans: WideSpans {
+                columns,
+                ended,
+                ended_n: 0,
+                floor: 0,
+            },
+        })
+    }
+
+    pub(crate) fn next<K: Cells<Id = Id>>(
+        &mut self,
+        wrap: &Wrap,
+        kids: &K,
+        avail: u32,
+        view: GridView<'_>,
+    ) -> Option<Slot<Id>> {
+        debug_assert_eq!(usize::from(view.cols.n), self.spans.columns.len());
+        wrap.next_shared(kids, avail, view, &mut self.cursor, Some(&mut self.spans))
+    }
+
+    pub(crate) fn take_ended(&mut self) -> Option<(Id, u32)> {
+        self.spans.take_ended()
+    }
+
+    pub(crate) fn copy_into<'b>(
+        &self,
+        columns: &'b mut [WideSpanSlot<Id>],
+        ended: &'b mut [Option<(Id, u32)>],
+    ) -> Option<WideCursor<'b, Id>> {
+        let n = self.spans.columns.len();
+        if columns.len() < n || ended.len() < n {
+            return None;
+        }
+        columns[..n].copy_from_slice(self.spans.columns);
+        ended[..n].copy_from_slice(self.spans.ended);
+        Some(WideCursor {
+            cursor: self.cursor,
+            spans: WideSpans {
+                columns: &mut columns[..n],
+                ended: &mut ended[..n],
+                ended_n: self.spans.ended_n,
+                floor: self.spans.floor,
+            },
+        })
     }
 }
 
@@ -1622,6 +1791,7 @@ impl Wrap {
         avail: u32,
         view: GridView<'_>,
         cur: &mut Cursor<K::Id>,
+        mut wide: Option<&mut WideSpans<'_, K::Id>>,
     ) -> bool {
         let grid = view.cols;
         let gap = self.gap;
@@ -1629,7 +1799,11 @@ impl Wrap {
         let dense = self.dense;
         loop {
             let at = if cur.started { cur.after } else { kids.first() };
-            if at.is_none() && !cur.spans.pending() {
+            if at.is_none()
+                && !wide
+                    .as_ref()
+                    .map_or_else(|| cur.spans.pending(), |s| s.pending())
+            {
                 return false;
             }
             if cols == 0 && self.max_lines > 0 && cur.row >= u32::from(self.max_lines) {
@@ -1644,7 +1818,11 @@ impl Wrap {
             cur.started = true;
             cur.flow = cols == 0;
             if cols > 0 {
-                cur.spans.begin_row();
+                if let Some(s) = wide.as_deref_mut() {
+                    s.begin_row();
+                } else {
+                    cur.spans.begin_row();
+                }
             }
             let (mut width, mut height, mut count, mut end) = (0u32, 0u32, 0u32, 0u32);
             // Preserve an oversized first child's full width for the next comparison.
@@ -1663,13 +1841,16 @@ impl Wrap {
                             .filter(|&(row, _)| row == cur.row)
                             .map(|(_, col)| col)
                     } else {
-                        free_run(end, span, cols, cur.spans.occ)
+                        wide.as_ref().map_or_else(
+                            || free_run(end, span, cols, cur.spans.occ),
+                            |s| s.first_fit(end, span, cols),
+                        )
                     };
                     let Some(at) = place else {
                         break;
                     };
                     end = end.max(at.saturating_add(span));
-                    if at.saturating_add(span) > u32::from(Self::MAX_COLS) {
+                    if wide.is_none() && at.saturating_add(span) > u32::from(Self::MAX_COLS) {
                         row_span = 1;
                     }
                 } else {
@@ -1769,7 +1950,8 @@ impl Wrap {
                 width = view.widths.span(0, end, gap);
             }
             // The row reaches down to the bottom of any child that ends in it.
-            height = height.max(cur.spans.floor.saturating_sub(cur.y));
+            let floor = wide.as_ref().map_or(cur.spans.floor, |s| s.floor);
+            height = height.max(floor.saturating_sub(cur.y));
             cur.left = count;
             // A first row of its own is what it says; the rows after it count from there.
             let k = cur.row.saturating_sub(u32::from(grid.head.is_some()));
@@ -1789,7 +1971,12 @@ impl Wrap {
             };
             cur.row += 1;
             if cols > 0 {
-                cur.spans.end_row(cur.y.saturating_add(cur.line_h));
+                let bottom = cur.y.saturating_add(cur.line_h);
+                if let Some(s) = wide.as_deref_mut() {
+                    s.end_row(bottom);
+                } else {
+                    cur.spans.end_row(bottom);
+                }
             }
             cur.x = 0;
             // Flows hold flex in bit 0, fractional mode in bit 1, the last
@@ -1876,7 +2063,7 @@ impl Wrap {
         if view.cols.n > 0 {
             while self.next_in(kids, avail, view, cur).is_some() {}
         } else {
-            while self.line(kids, avail, view, cur) {
+            while self.line(kids, avail, view, cur, None) {
                 cur.left = 0;
             }
         }
@@ -1904,9 +2091,20 @@ impl Wrap {
         view: GridView<'_>,
         cur: &mut Cursor<K::Id>,
     ) -> Option<Slot<K::Id>> {
+        self.next_shared(kids, avail, view, cur, None)
+    }
+
+    fn next_shared<K: Cells>(
+        &self,
+        kids: &K,
+        avail: u32,
+        view: GridView<'_>,
+        cur: &mut Cursor<K::Id>,
+        mut wide: Option<&mut WideSpans<'_, K::Id>>,
+    ) -> Option<Slot<K::Id>> {
         let gap = self.gap;
         let cols = u32::from(view.cols.n);
-        if cur.left == 0 && !self.line(kids, avail, view, cur) {
+        if cur.left == 0 && !self.line(kids, avail, view, cur, wide.as_deref_mut()) {
             return None;
         }
         let ci = cur.next?;
@@ -1917,10 +2115,19 @@ impl Wrap {
             let col = if self.dense {
                 kids.placed(ci).map_or(cur.col, |(_, col)| col)
             } else {
-                free_run(cur.col, span, cols, cur.spans.occ).unwrap_or(cur.col)
+                wide.as_ref()
+                    .map_or_else(
+                        || free_run(cur.col, span, cols, cur.spans.occ),
+                        |s| s.first_fit(cur.col, span, cols),
+                    )
+                    .unwrap_or(cur.col)
             };
-            cur.spans
-                .lie_over(col, span, n.rows, ci, cur.y, n.outer_h());
+            if let Some(s) = wide {
+                s.lie_over(col, span, n.rows, ci, cur.y, n.outer_h());
+            } else {
+                cur.spans
+                    .lie_over(col, span, n.rows, ci, cur.y, n.outer_h());
+            }
             cur.col = col.saturating_add(span);
             (
                 view.widths.start(col, gap),
@@ -2697,6 +2904,73 @@ mod tests {
     }
 
     #[test]
+    fn wide_cursor_matches_compact_and_retains_implicit_row_floor() {
+        let mut cells = [cell(1, 4); 30];
+        cells[3].span = 2;
+        cells[3].rows = 2;
+        cells[3].size.h = 30;
+        cells[8].rows = 3;
+        cells[8].size.h = 21;
+        let kids = Kids(&cells);
+        let wrap = Wrap::grid(12, 0);
+        let grid = wrap.cols(&kids, 120, false, None);
+        let widths = [10; 12];
+        let view = GridView::borrowed(&grid, &widths).unwrap();
+        let mut slots = [super::WideSpanSlot::EMPTY; 12];
+        let mut ended = [None; 12];
+        let mut wide = super::WideCursor::new(12, &mut slots, &mut ended).unwrap();
+        let mut compact = Cursor::new();
+        let mut bottoms = [0; 2];
+        loop {
+            let a = wrap.next_in(&kids, 120, view, &mut compact);
+            let b = wide.next(&wrap, &kids, 120, view);
+            assert_eq!(a, b);
+            loop {
+                let a = compact.take_ended();
+                let b = wide.take_ended();
+                assert_eq!(a, b);
+                match a {
+                    Some((3, y)) => bottoms[0] = y,
+                    Some((8, y)) => bottoms[1] = y,
+                    None => break,
+                    _ => (),
+                }
+            }
+            if a.is_none() {
+                break;
+            }
+        }
+        assert_eq!(bottoms, [30, 34]);
+        assert_eq!(wide.cursor.size(), compact.size());
+    }
+
+    #[test]
+    fn wide_cursor_reports_all_255_simultaneous_endings_after_empty_row() {
+        let mut cells = [cell(1, 1); 255];
+        for cell in &mut cells {
+            cell.rows = 2;
+        }
+        let kids = Kids(&cells);
+        let wrap = Wrap::grid(255, 0);
+        let grid = wrap.cols(&kids, 255, false, None);
+        let widths = [1; 255];
+        let rows = [10, 10];
+        let view = GridView::borrowed(&grid, &widths).unwrap().with_rows(&rows);
+        let mut slots = [super::WideSpanSlot::EMPTY; 255];
+        let mut ended = [None; 255];
+        let mut cur = super::WideCursor::new(255, &mut slots, &mut ended).unwrap();
+        for id in 0..255 {
+            assert_eq!(cur.next(&wrap, &kids, 255, view).unwrap().id, id);
+            assert_eq!(cur.take_ended(), None);
+        }
+        assert_eq!(cur.next(&wrap, &kids, 255, view), None);
+        for id in (0..255).rev() {
+            assert_eq!(cur.take_ended(), Some((id, 20)));
+        }
+        assert_eq!(cur.take_ended(), None);
+    }
+
+    #[test]
     fn borrowed_cursor_uses_twelve_widths_and_preflights_short_slices() {
         let cells = [cell(1, 10); 12];
         let kids = Kids(&cells);
@@ -2815,7 +3089,13 @@ mod tests {
     #[test]
     fn lay05_line_empty() {
         let mut cur = Cursor::new();
-        assert!(!Wrap::flow(0).line(&Kids(&[]), 100, GridView::compact(&Cols::NONE), &mut cur));
+        assert!(!Wrap::flow(0).line(
+            &Kids(&[]),
+            100,
+            GridView::compact(&Cols::NONE),
+            &mut cur,
+            None
+        ));
         assert_eq!(cur.row, 0);
     }
 
@@ -2823,7 +3103,13 @@ mod tests {
     fn lay05_line_pair() {
         let cells = [cell(30, 10), cell(30, 20)];
         let mut cur = Cursor::new();
-        assert!(Wrap::flow(0).line(&Kids(&cells), 100, GridView::compact(&Cols::NONE), &mut cur));
+        assert!(Wrap::flow(0).line(
+            &Kids(&cells),
+            100,
+            GridView::compact(&Cols::NONE),
+            &mut cur,
+            None
+        ));
         assert_eq!(
             (
                 cur.left, cur.next, cur.after, cur.widest, cur.line_h, cur.row
@@ -2836,7 +3122,13 @@ mod tests {
     fn lay05_line_oversize() {
         let cells = [cell(120, 10)];
         let mut cur = Cursor::new();
-        assert!(Wrap::flow(0).line(&Kids(&cells), 100, GridView::compact(&Cols::NONE), &mut cur));
+        assert!(Wrap::flow(0).line(
+            &Kids(&cells),
+            100,
+            GridView::compact(&Cols::NONE),
+            &mut cur,
+            None
+        ));
         assert_eq!((cur.left, cur.next, cur.widest), (1, Some(0), 120));
     }
 
@@ -2847,7 +3139,7 @@ mod tests {
         let grid = wrap.cols(&kids, 100, false, None);
         let mut cur = Cursor::new();
         cur.spans.lie_over(0, 1, 2, 42, 0, 10);
-        assert!(!wrap.line(&kids, 100, GridView::compact(&grid), &mut cur));
+        assert!(!wrap.line(&kids, 100, GridView::compact(&grid), &mut cur, None));
         assert_eq!(
             (cur.row, cur.spans.over[0].left, cur.spans.ended_n),
             (1, 0, 1)
@@ -2862,7 +3154,7 @@ mod tests {
         let grid = wrap.cols(&kids, 100, false, None);
         let mut cur = Cursor::new();
         cur.spans.lie_over(0, 1, 2, 42, 0, 10);
-        assert!(wrap.line(&kids, 100, GridView::compact(&grid), &mut cur));
+        assert!(wrap.line(&kids, 100, GridView::compact(&grid), &mut cur, None));
         assert_eq!(
             (
                 cur.left,
@@ -4060,7 +4352,7 @@ mod tests {
         cur.spans.lie_over(0, 1, 2, 0, 0, 10);
         cur.spans.ended[0] = (Some(0), 0);
         cur.spans.ended_n = 1;
-        assert!(Wrap::flow(0).line(&kids, 100, GridView::compact(&Cols::NONE), &mut cur));
+        assert!(Wrap::flow(0).line(&kids, 100, GridView::compact(&Cols::NONE), &mut cur, None));
         assert_eq!(cur.spans.over[0].left, 1);
         assert_eq!(cur.spans.ended_n, 1);
         assert_eq!(cur.spans.ended[0].1, 0);

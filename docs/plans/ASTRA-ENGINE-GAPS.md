@@ -113,20 +113,22 @@ caller-owned, bounded occupancy primitive for source-order walks across up to
 255 columns, using the same first-fit search as the compact cursor. It is not
 yet wired into extended-tree layout: it does not track child identities, ended
 children, or row heights, so it does not lift the tree preflight restriction.
-The ignored `regression_wide_row_span_needs_state_in_every_walk` bypasses the
-root preflight only in its test, then runs the existing measurement and
-placement walks on a 20-column root. It fails on both a crossing span's
-height (10 instead of 20) and the next row's first slot after the span (x=150
-instead of 170). The corresponding nonignored control checks that the public
-entry point rejects that tree without geometry writes. A prerequisite is a
-caller-backed cursor state that preserves occupancy, row-height floors and
-ended child IDs through both the row prediction and slot production stages,
-and is reset consistently for each preflight, measurement and placement walk.
-The ordinary compact cursor must remain unchanged in footprint and behavior;
-short state must fail before tree writes. This is not yet a tree-placement
-implementation or a toolkit-walk qualification.
-Actual wider row-span tree placement and an exposed toolkit extended-grid walk
-remain open.
+An independent opt-in `layout_extended_wide` accepts a single fixed-size,
+source-order root with all children ending within explicit rows. It lends a
+per-column state slice and ended-child slice for both the active cursor and
+look-ahead. Prediction and slot placement share the same state, including row
+floors and child IDs. The existing 20-column regression now produces a
+20-pixel spanning child and puts its follower at x=170; a legacy API control
+still rejects it without tree writes. Repeated calls with a span removed and
+restored reuse the same storage. A one-short slice is rejected before track
+sizing or any tree write; invalid spans are rejected before tree writes.
+Standalone tests compare compact and wide cursors, including implicit row
+floors, and exercise 255 simultaneous endings. Occupancy, floor and snapshot
+mutants were caught. These are targeted local controls, not browser, toolkit,
+full workspace, or hosted proof qualification. The compact cursor type has
+not grown, but the effect on compact runtime and stack usage has not been
+measured. Nested borrowed templates, wider spans in the existing multi-template
+APIs, and the exposed toolkit extended-grid walk remain open.
 A standalone optimized probe on the M4 Pro (100 samples, late templates) measured
 legacy/indexed median preflight prefix 861/67 µs and whole layout 1,389/357 µs at
 10,000 nodes/128 templates, with output and rectangle parity. At 100 nodes/one

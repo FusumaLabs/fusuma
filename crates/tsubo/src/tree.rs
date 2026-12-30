@@ -40,7 +40,8 @@ use crate::extended_grid::{
 };
 use crate::flex::{Child, Cross, Extent, Item, Line, Stick, Sums, by_ratio};
 use crate::wrap::{
-    AdaptivePair, Cell, Cells, ColumnCells, Cursor, GridView, Wrap, in_cell, in_line,
+    AdaptivePair, Cell, Cells, ColumnCells, Cursor, GridView, WideCursor, WideSpanSlot, Wrap,
+    in_cell, in_line,
 };
 use crate::{Axis, CrossAlign, Justify, Length, Pin, Rect, SelfAlign, Size, Track};
 use core::cell::Cell as Slot;
@@ -114,7 +115,9 @@ pub struct Style {
     pub justify_self: SelfAlign,
     /// How many columns of its parent grid it covers (0 and 1: one).
     pub span: u8,
-    /// How many rows of its parent grid it covers (0 and 1: one). A child extending into column 16 or later spans one row.
+    /// How many rows of its parent grid it covers (0 and 1: one). The compact
+    /// cursor reduces a child extending into column 16 or later to one row;
+    /// the opt-in [`layout_extended_wide`] uses caller-owned wider state.
     pub row_span: u8,
     /// Whether it is a grid whose children each take the first free place from the top left (CSS `grid-auto-flow: row dense`).
     /// It needs 2 to 16 columns and bytes from the tree ([`Nodes::scratch`], [`Nodes::set_cell`]); else it places in order.
@@ -1038,6 +1041,8 @@ pub enum ExtendedLayoutError {
     /// A grid item exceeds the supported columns or rows, or its multi-row
     /// span extends beyond the first sixteen columns.
     InvalidSpan,
+    /// A caller-owned wide cursor or look-ahead slice is too short.
+    WideWorkspace,
 }
 
 /// Borrowed track templates for an opt-in root grid.
@@ -1117,6 +1122,21 @@ pub struct ExtendedWorkspace<'a> {
     pub scratch: &'a mut [Scratch],
 }
 
+/// Caller-owned row-span state for the root and a simultaneous look-ahead.
+/// Each slice needs at least the root's column count entries. Extra entries
+/// are left untouched. Contents of the active entries are scratch.
+#[derive(Debug)]
+pub struct WideWorkspace<'a, Id> {
+    /// State of the active root walk.
+    pub columns: &'a mut [WideSpanSlot<Id>],
+    /// Ended children in the active walk.
+    pub ended: &'a mut [Option<(Id, u32)>],
+    /// State of the look-ahead walk.
+    pub ahead_columns: &'a mut [WideSpanSlot<Id>],
+    /// Ended children in the look-ahead walk.
+    pub ahead_ended: &'a mut [Option<(Id, u32)>],
+}
+
 #[derive(Clone, Copy)]
 struct ResolvedRoot<'a> {
     columns: &'a [u32],
@@ -1152,8 +1172,48 @@ pub fn layout_extended<T: Nodes>(
     tracks: ExtendedTracks<'_>,
     workspace: ExtendedWorkspace<'_>,
 ) -> Result<(), ExtendedLayoutError> {
+    layout_extended_impl(tree, root, bounds, tracks, workspace, None)
+}
+
+/// Lay out one definite source-order root grid with caller-owned row-span
+/// state beyond column 16. All items must end within the explicit rows.
+/// Nested grids continue to use the compact cursor. This does not change the
+/// multi-template or toolkit APIs.
+///
+/// # Errors
+/// Returns before any tree geometry is written when validation fails. A short
+/// wide workspace is rejected before resolving the track workspace.
+pub fn layout_extended_wide<T: Nodes>(
+    tree: &mut T,
+    root: T::Id,
+    bounds: Rect,
+    tracks: ExtendedTracks<'_>,
+    workspace: ExtendedWorkspace<'_>,
+    wide: WideWorkspace<'_, T::Id>,
+) -> Result<(), ExtendedLayoutError> {
+    layout_extended_impl(tree, root, bounds, tracks, workspace, Some(wide))
+}
+
+fn layout_extended_impl<T: Nodes>(
+    tree: &mut T,
+    root: T::Id,
+    bounds: Rect,
+    tracks: ExtendedTracks<'_>,
+    workspace: ExtendedWorkspace<'_>,
+    mut wide: Option<WideWorkspace<'_, T::Id>>,
+) -> Result<(), ExtendedLayoutError> {
     let ExtendedTracks { columns, rows } = tracks;
     let ExtendedWorkspace { output, scratch } = workspace;
+    if let Some(wide) = wide.as_ref() {
+        let count = columns.len();
+        if wide.columns.len() < count
+            || wide.ended.len() < count
+            || wide.ahead_columns.len() < count
+            || wide.ahead_ended.len() < count
+        {
+            return Err(ExtendedLayoutError::WideWorkspace);
+        }
+    }
     let st = tree.style(root);
     let (Length::Fixed(w), Length::Fixed(h)) = (st.width, st.height) else {
         return Err(ExtendedLayoutError::UnsupportedRoot);
@@ -1192,7 +1252,11 @@ pub fn layout_extended<T: Nodes>(
         .map_err(ExtendedLayoutError::Workspace)?;
     let (columns, rest) = output.split_at(columns.len());
     let rows = &rest[..rows.len()];
-    preflight_grid_spans(tree, root, st, inner, columns, rows, false)?;
+    if let Some(wide) = wide.as_mut() {
+        preflight_wide_grid_spans(tree, root, st, inner, columns, rows, wide)?;
+    } else {
+        preflight_grid_spans(tree, root, st, inner, columns, rows, false)?;
+    }
     let mut node = Some(root);
     while let Some(id) = node {
         tree.set_dirty(id, tree.dirty(id).with(Dirty::ALL));
@@ -1200,7 +1264,15 @@ pub fn layout_extended<T: Nodes>(
             .first_child(id)
             .or_else(|| after_subtree(tree, id, root));
     }
-    layout_with_resolved(tree, root, bounds, Some(ResolvedRoot { columns, rows }));
+    layout_with_resolved_inner(
+        tree,
+        root,
+        bounds,
+        Some(ResolvedRoot { columns, rows }),
+        (&[], &[]),
+        None,
+        wide.as_mut(),
+    );
     Ok(())
 }
 
@@ -1536,13 +1608,51 @@ fn preflight_grid_spans<T: Nodes>(
     Ok(())
 }
 
+fn preflight_wide_grid_spans<T: Nodes>(
+    tree: &T,
+    node: T::Id,
+    st: Style,
+    inner: Rect,
+    widths: &[u32],
+    rows: &[u32],
+    wide: &mut WideWorkspace<'_, T::Id>,
+) -> Result<(), ExtendedLayoutError> {
+    let batch = Batch::new();
+    let kids = Kids {
+        tree,
+        parent: node,
+        dense: false,
+        batch: &batch,
+    };
+    let wrap = st.wrapping(false);
+    let grid = wrap.cols(&kids, inner.w, false, Some(inner.h));
+    let view = GridView::borrowed(&grid, widths)
+        .expect("preflighted columns")
+        .with_rows(rows);
+    let mut cursor =
+        WideCursor::new(st.cols, wide.columns, wide.ended).expect("preflighted wide storage");
+    while let Some(slot) = cursor.next(&wrap, &kids, inner.w, view) {
+        while cursor.take_ended().is_some() {}
+        let item = tree.style(slot.id);
+        let first = cursor.cursor.lines().saturating_sub(1);
+        if u32::from(item.span.max(1)) > u32::from(st.cols)
+            || first
+                .checked_add(u32::from(item.row_span.max(1)))
+                .is_none_or(|end| end > rows.len() as u32)
+        {
+            return Err(ExtendedLayoutError::InvalidSpan);
+        }
+    }
+    Ok(())
+}
+
 fn layout_with_resolved<T: Nodes>(
     tree: &mut T,
     root: T::Id,
     bounds: Rect,
     resolved: Option<ResolvedRoot<'_>>,
 ) {
-    layout_with_resolved_inner(tree, root, bounds, resolved, &[], &[], None);
+    layout_with_resolved_inner(tree, root, bounds, resolved, (&[], &[]), None, None);
 }
 
 fn layout_with_resolved_many<T: Nodes>(
@@ -1553,7 +1663,7 @@ fn layout_with_resolved_many<T: Nodes>(
     output: &[u32],
     index: Option<ExtendedIndex<'_, T::Id>>,
 ) {
-    layout_with_resolved_inner(tree, root, bounds, None, templates, output, index);
+    layout_with_resolved_inner(tree, root, bounds, None, (templates, output), index, None);
 }
 
 fn layout_with_resolved_inner<T: Nodes>(
@@ -1561,9 +1671,9 @@ fn layout_with_resolved_inner<T: Nodes>(
     root: T::Id,
     bounds: Rect,
     resolved: Option<ResolvedRoot<'_>>,
-    templates: &[ExtendedTemplate<'_, T::Id>],
-    output: &[u32],
+    batch: (&[ExtendedTemplate<'_, T::Id>], &[u32]),
     index: Option<ExtendedIndex<'_, T::Id>>,
+    mut wide: Option<&mut WideWorkspace<'_, T::Id>>,
 ) {
     // A subtree root resolves percentages and fill against these bounds,
     // independently of its real parent. Revisit that context even when its
@@ -1588,7 +1698,15 @@ fn layout_with_resolved_inner<T: Nodes>(
     let met = measure_walk(tree, root, false, Some(bounds.w), turned);
     put(tree, root, root_rect(tree, root, bounds));
     // With no wrapping row waiting for its width, this is the last walk: it clears the marks as it goes.
-    place_walk_resolved(tree, root, !met.soft, resolved, templates, output, index);
+    place_walk_resolved(
+        tree,
+        root,
+        !met.soft,
+        resolved,
+        batch,
+        index,
+        wide.as_deref_mut(),
+    );
     if !met.soft {
         if subtree_context || (has_parent && tree.rect(root) != original_rect) {
             mark_subtree_context(tree, root);
@@ -1603,7 +1721,15 @@ fn layout_with_resolved_inner<T: Nodes>(
             break;
         }
         put(tree, root, root_rect(tree, root, bounds));
-        place_walk_resolved(tree, root, false, resolved, templates, output, index);
+        place_walk_resolved(
+            tree,
+            root,
+            false,
+            resolved,
+            batch,
+            index,
+            wide.as_deref_mut(),
+        );
     }
     clear(tree, root);
     if subtree_context || (has_parent && tree.rect(root) != original_rect) {
@@ -2060,7 +2186,7 @@ pub fn place<T: Nodes>(tree: &mut T, id: T::Id, rect: Rect) {
 /// Places the children of every box under `top` (which has its rectangle) that is marked for it, parents before children.
 /// `last` clears the marks on the way.
 fn place_walk<T: Nodes>(tree: &mut T, top: T::Id, last: bool) {
-    place_walk_resolved(tree, top, last, None, &[], &[], None);
+    place_walk_resolved(tree, top, last, None, (&[], &[]), None, None);
 }
 
 // A changed ancestor can alter percentage definiteness even when its rectangle
@@ -2091,10 +2217,11 @@ fn place_walk_resolved<T: Nodes>(
     top: T::Id,
     last: bool,
     resolved: Option<ResolvedRoot<'_>>,
-    templates: &[ExtendedTemplate<'_, T::Id>],
-    output: &[u32],
+    batch: (&[ExtendedTemplate<'_, T::Id>], &[u32]),
     index: Option<ExtendedIndex<'_, T::Id>>,
+    mut wide: Option<&mut WideWorkspace<'_, T::Id>>,
 ) {
+    let (templates, output) = batch;
     let mut cur = Some(top);
     while let Some(id) = cur {
         let d = tree.dirty(id);
@@ -2133,7 +2260,13 @@ fn place_walk_resolved<T: Nodes>(
                     offset += n;
                 }
             }
-            place_children_resolved(tree, id, top, selected);
+            place_children_resolved(
+                tree,
+                id,
+                top,
+                selected,
+                if id == top { wide.as_deref_mut() } else { None },
+            );
         }
         if last && d.any(Dirty::WORK) {
             tree.set_dirty(id, d.without(Dirty::WORK));
@@ -2151,6 +2284,7 @@ fn place_children_resolved<T: Nodes>(
     id: T::Id,
     top: T::Id,
     resolved: Option<ResolvedRoot<'_>>,
+    wide: Option<&mut WideWorkspace<'_, T::Id>>,
 ) {
     if tree.first_child(id).is_none() {
         return;
@@ -2161,7 +2295,7 @@ fn place_children_resolved<T: Nodes>(
         if st.wraps_column() {
             place_column_wrap(tree, id, top, &st, inner);
         } else if st.wraps() {
-            place_wrapped_resolved(tree, id, &st, inner, resolved);
+            place_wrapped_resolved(tree, id, &st, inner, resolved, wide);
         } else {
             place_line(tree, first, &st, inner);
         }
@@ -2463,10 +2597,51 @@ pub fn grid_explicit_cell_with_auto(
     (width, offset)
 }
 
+enum GridWalk<'a, Id> {
+    Compact(Cursor<Id>),
+    Wide(WideCursor<'a, Id>),
+}
+
+impl<Id: Copy> GridWalk<'_, Id> {
+    fn cursor(&self) -> &Cursor<Id> {
+        match self {
+            Self::Compact(c) => c,
+            Self::Wide(c) => &c.cursor,
+        }
+    }
+
+    fn next<K: Cells<Id = Id>>(
+        &mut self,
+        wrap: &Wrap,
+        kids: &K,
+        avail: u32,
+        view: GridView<'_>,
+    ) -> Option<crate::wrap::Slot<Id>> {
+        match self {
+            Self::Compact(c) => wrap.next_in(kids, avail, view, c),
+            Self::Wide(c) => c.next(wrap, kids, avail, view),
+        }
+    }
+
+    fn take_ended(&mut self) -> Option<(Id, u32)> {
+        match self {
+            Self::Compact(c) => c.take_ended(),
+            Self::Wide(c) => c.take_ended(),
+        }
+    }
+
+    fn tracked(&self) -> bool {
+        match self {
+            Self::Compact(c) => c.tracked_grid_span(),
+            Self::Wide(_) => true,
+        }
+    }
+}
+
 /// Puts the children of a wrapping row or a grid inside `inner`, line by line.
 #[cfg(test)]
 fn place_wrapped<T: Nodes>(tree: &mut T, id: T::Id, st: &Style, inner: Rect) {
-    place_wrapped_resolved(tree, id, st, inner, None);
+    place_wrapped_resolved(tree, id, st, inner, None, None);
 }
 
 fn place_wrapped_resolved<T: Nodes>(
@@ -2475,6 +2650,7 @@ fn place_wrapped_resolved<T: Nodes>(
     st: &Style,
     inner: Rect,
     resolved: Option<ResolvedRoot<'_>>,
+    wide: Option<&mut WideWorkspace<'_, T::Id>>,
 ) {
     let dense = packed(&*tree, id, st);
     let batch = Batch::new();
@@ -2505,7 +2681,16 @@ fn place_wrapped_resolved<T: Nodes>(
             .with_rows(r.rows),
         None => GridView::compact(&grid),
     };
-    let mut cur = Cursor::new();
+    let (mut cur, mut ahead_storage) = match wide {
+        Some(wide) => (
+            GridWalk::Wide(
+                WideCursor::new(st.cols, wide.columns, wide.ended)
+                    .expect("preflighted wide storage"),
+            ),
+            Some((&mut *wide.ahead_columns, &mut *wide.ahead_ended)),
+        ),
+        None => (GridWalk::Compact(Cursor::new()), None),
+    };
     let mut flow = None;
     let mut flow_row = 0;
     loop {
@@ -2516,7 +2701,7 @@ fn place_wrapped_resolved<T: Nodes>(
                 dense,
                 batch: &batch,
             };
-            wrap.next_in(&kids, inner.w, view, &mut cur)
+            cur.next(&wrap, &kids, inner.w, view)
         };
         while let Some((kid, bottom)) = cur.take_ended() {
             if let Some(shift) = lines.span_end_shift(&grid, bottom, wrap.row_gap) {
@@ -2570,7 +2755,7 @@ fn place_wrapped_resolved<T: Nodes>(
                 (w, i64::from(dx))
             };
             (w, i64::from(slot.x) + i64::from(ml) + dx)
-        } else if st.justify == Justify::Start && !cur.flexible() {
+        } else if st.justify == Justify::Start && !cur.cursor().flexible() {
             (size.w, i64::from(slot.x.saturating_add(start_margin)))
         } else {
             let line = Line {
@@ -2582,20 +2767,21 @@ fn place_wrapped_resolved<T: Nodes>(
                 safe: false,
                 scrolls: false,
             };
-            if cur.lines() != flow_row {
+            if cur.cursor().lines() != flow_row {
                 flow = None;
-                flow_row = cur.lines();
+                flow_row = cur.cursor().lines();
             }
-            let run = flow
-                .get_or_insert_with(|| wrap.flow_run(&kids, slot.id, cur.remaining() + 1, &line));
+            let run = flow.get_or_insert_with(|| {
+                wrap.flow_run(&kids, slot.id, cur.cursor().remaining() + 1, &line)
+            });
             let placed = run.place(&kids.flow_child(slot.id, &kids.cell(slot.id), &line));
             (placed.main, placed.at)
         };
         // A child over several explicit rows sits across all of them: its percentage height and
         // its alignment both use the whole spanned area, not the row it starts in.
-        let explicit_span = if cs.row_span > 1 && grid.count() > 0 && cur.tracked_grid_span() {
+        let explicit_span = if cs.row_span > 1 && grid.count() > 0 && cur.tracked() {
             view.explicit_row_span(
-                cur.lines().saturating_sub(1),
+                cur.cursor().lines().saturating_sub(1),
                 u32::from(cs.row_span),
                 wrap.row_gap,
             )
@@ -2622,11 +2808,11 @@ fn place_wrapped_resolved<T: Nodes>(
         let auto = (cs.auto_margin[1], cs.auto_margin[3]);
         let span_auto = grid.count() > 0
             && cs.row_span > 1
-            && cur.tracked_grid_span()
+            && cur.tracked()
             && (auto.0 || auto.1)
             && lines.span_start_safe(
                 &grid,
-                cur.lines().saturating_sub(1),
+                cur.cursor().lines().saturating_sub(1),
                 u32::from(cs.row_span),
                 wrap.row_gap,
             );
@@ -2648,14 +2834,23 @@ fn place_wrapped_resolved<T: Nodes>(
         // that row is known.
         if cs.row_span > 1
             && grid.count() > 0
-            && cur.tracked_grid_span()
+            && cur.tracked()
             && !span_auto
             && align == CrossAlign::Stretch
             && cs.height == Length::Content
         {
-            let mut ahead = cur;
+            let mut ahead = match &cur {
+                GridWalk::Compact(c) => GridWalk::Compact(*c),
+                GridWalk::Wide(c) => {
+                    let (columns, ended) = ahead_storage.as_mut().expect("wide look-ahead storage");
+                    GridWalk::Wide(
+                        c.copy_into(columns, ended)
+                            .expect("preflighted wide storage"),
+                    )
+                }
+            };
             'ahead: loop {
-                let more = wrap.next_in(&kids, inner.w, view, &mut ahead).is_some();
+                let more = ahead.next(&wrap, &kids, inner.w, view).is_some();
                 while let Some((kid, bottom)) = ahead.take_ended() {
                     if kid == slot.id {
                         h = h.max(bottom.saturating_sub(slot.y).saturating_sub(m2h));
@@ -2669,7 +2864,7 @@ fn place_wrapped_resolved<T: Nodes>(
         }
         let y = slot
             .y
-            .saturating_add(lines.shift(cur.lines().saturating_sub(1)));
+            .saturating_add(lines.shift(cur.cursor().lines().saturating_sub(1)));
         let left = if flip {
             i64::from(inner.x) + i64::from(inner.w) - x - i64::from(w)
         } else {
@@ -2692,7 +2887,7 @@ fn place_wrapped_resolved<T: Nodes>(
         put(tree, slot.id, rect);
     }
     // The lines a clamp cut off have no room: their children are given none.
-    let mut left = cur.left_out();
+    let mut left = cur.cursor().left_out();
     while let Some(k) = left {
         put(tree, k, Rect::new(inner.x, inner.y, 0, 0));
         left = tree.next_sibling(k);
@@ -4157,28 +4352,153 @@ mod extended_tree_tests {
         assert_eq!(tree.dirty, before.dirty);
     }
 
-    /// Run only when implementing a wide cursor: bypassing preflight alone must not qualify this tree.
     #[test]
-    #[ignore = "wide row-span cursor state is not implemented; this is a desired-geometry regression"]
-    fn regression_wide_row_span_needs_state_in_every_walk() {
-        let mut tree = wide_long_crossing_span();
-        let columns = [10; 20];
+    fn wide_cursor_predicts_and_places_the_existing_root_fixture() {
+        use crate::wrap::{GridView, WideCursor, WideSpanSlot};
+        let tree = wide_long_crossing_span();
+        let batch = super::Batch::new();
+        let kids = super::Kids {
+            tree: &tree,
+            parent: 0,
+            dense: false,
+            batch: &batch,
+        };
+        let wrap = tree.styles[0].wrapping(false);
+        let grid = wrap.cols(&kids, 200, false, Some(30));
+        let widths = [10; 20];
         let rows = [10; 3];
-        // Bypass only the rejection, not the production measure or placement walks.
-        super::layout_with_resolved(
-            &mut tree,
-            0,
-            Rect::new(0, 0, 200, 30),
-            Some(super::ResolvedRoot {
-                columns: &columns,
-                rows: &rows,
-            }),
-        );
-        assert_eq!(
-            (tree.rects[16], tree.rects[35]),
-            (Rect::new(150, 0, 20, 20), Rect::new(170, 10, 10, 10)),
-            "crossing span reaches both rows; the next row skips both occupied columns"
-        );
+        let view = GridView::borrowed(&grid, &widths).unwrap().with_rows(&rows);
+        let mut columns = [WideSpanSlot::EMPTY; 20];
+        let mut ended = [None; 20];
+        let mut ahead_columns = [WideSpanSlot::EMPTY; 20];
+        let mut ahead_ended = [None; 20];
+        let mut cur = WideCursor::new(20, &mut columns, &mut ended).unwrap();
+        let mut crossing = None;
+        let mut follower = None;
+        while let Some(slot) = cur.next(&wrap, &kids, 200, view) {
+            while cur.take_ended().is_some() {}
+            if slot.id == 16 {
+                crossing = Some((slot.x, slot.y, slot.w));
+                let mut ahead = cur.copy_into(&mut ahead_columns, &mut ahead_ended).unwrap();
+                let mut bottom = None;
+                while ahead.next(&wrap, &kids, 200, view).is_some() {
+                    while let Some((id, y)) = ahead.take_ended() {
+                        if id == 16 {
+                            bottom = Some(y);
+                        }
+                    }
+                }
+                while let Some((id, y)) = ahead.take_ended() {
+                    if id == 16 {
+                        bottom = Some(y);
+                    }
+                }
+                assert_eq!(bottom, Some(20));
+            }
+            if slot.id == 35 {
+                follower = Some((slot.x, slot.y, slot.w));
+            }
+        }
+        assert_eq!(crossing, Some((150, 0, 20)));
+        assert_eq!(follower, Some((170, 10, 10)));
+    }
+
+    #[test]
+    fn wide_workspace_short_or_rows_exceeded_rejects_before_tree_writes() {
+        use crate::wrap::WideSpanSlot;
+        let columns = [Track::Fixed(10); 20];
+        let rows = [Track::Fixed(10); 3];
+        for short in 0..5 {
+            let mut tree = wide_long_crossing_span();
+            if short == 4 {
+                tree.styles[16].row_span = 4;
+            }
+            let before = tree.clone();
+            let mut output = [77; 23];
+            let mut scratch = [Scratch::default(); 23];
+            let mut spans = [WideSpanSlot::EMPTY; 20];
+            let mut ended = [None; 20];
+            let mut ahead_spans = [WideSpanSlot::EMPTY; 20];
+            let mut ahead_ended = [None; 20];
+            let result = super::layout_extended_wide(
+                &mut tree,
+                0,
+                Rect::new(0, 0, 200, 30),
+                ExtendedTracks {
+                    columns: &columns,
+                    rows: &rows,
+                },
+                ExtendedWorkspace {
+                    output: &mut output,
+                    scratch: &mut scratch,
+                },
+                super::WideWorkspace {
+                    columns: &mut spans[..if short == 0 { 19 } else { 20 }],
+                    ended: &mut ended[..if short == 1 { 19 } else { 20 }],
+                    ahead_columns: &mut ahead_spans[..if short == 2 { 19 } else { 20 }],
+                    ahead_ended: &mut ahead_ended[..if short == 3 { 19 } else { 20 }],
+                },
+            );
+            assert_eq!(
+                result,
+                Err(if short == 4 {
+                    ExtendedLayoutError::InvalidSpan
+                } else {
+                    ExtendedLayoutError::WideWorkspace
+                })
+            );
+            assert_eq!(tree.rects, before.rects);
+            assert_eq!(tree.sizes, before.sizes);
+            assert_eq!(tree.dirty, before.dirty);
+            if short < 4 {
+                assert_eq!(output, [77; 23]);
+            }
+        }
+    }
+
+    #[test]
+    fn regression_wide_row_span_needs_state_in_every_walk() {
+        use crate::wrap::WideSpanSlot;
+        let mut tree = wide_long_crossing_span();
+        let columns = [Track::Fixed(10); 20];
+        let rows = [Track::Fixed(10); 3];
+        let mut output = [0; 23];
+        let mut scratch = [Scratch::default(); 23];
+        let mut spans = [WideSpanSlot::EMPTY; 20];
+        let mut ended = [None; 20];
+        let mut ahead_spans = [WideSpanSlot::EMPTY; 20];
+        let mut ahead_ended = [None; 20];
+        for (row_span, expected_height, follower_x) in [(2, 20, 170), (1, 10, 150), (2, 20, 170)] {
+            tree.styles[16].row_span = row_span;
+            super::layout_extended_wide(
+                &mut tree,
+                0,
+                Rect::new(0, 0, 200, 30),
+                ExtendedTracks {
+                    columns: &columns,
+                    rows: &rows,
+                },
+                ExtendedWorkspace {
+                    output: &mut output,
+                    scratch: &mut scratch,
+                },
+                super::WideWorkspace {
+                    columns: &mut spans,
+                    ended: &mut ended,
+                    ahead_columns: &mut ahead_spans,
+                    ahead_ended: &mut ahead_ended,
+                },
+            )
+            .unwrap();
+            assert_eq!(
+                (tree.rects[16], tree.rects[35]),
+                (
+                    Rect::new(150, 0, 20, expected_height),
+                    Rect::new(follower_x, 10, 10, 10)
+                ),
+                "crossing span and the next row survive state reuse"
+            );
+        }
     }
 
     #[test]
