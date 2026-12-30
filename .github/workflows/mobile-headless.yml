@@ -51,6 +51,7 @@ jobs:
         run: >-
           nu -c 'if $env.MOBILE_TARGET not-in [ios linux] { error make {msg: "unsupported mobile target"} }'
       - run: nu scripts/tests/test_mobile_headless_workflow.nu
+      - run: nu scripts/tests/test_mobile_sway_build.nu
 
   ios:
     name: iOS Simulator (actual gallery)
@@ -114,14 +115,14 @@ jobs:
       - name: Install native build and headless compositor dependencies
         run: nu scripts/ci/apt.nu sway grim
       - run: cargo fetch --locked
-      - run: nu scripts/linux-mobile.nu build
+      - run: nu scripts/ci/mobile_sway_build.nu
       - name: Run actual showcase on private headless Sway
-        run: nu scripts/mobile/linux_wayland.nu run --binary target/x86_64-unknown-linux-gnu/release/fusuma-showcase-mobile --output target/mobile-headless/linux
+        run: nu scripts/mobile/linux_wayland.nu run --binary target/mobile-headless-sway-build/x86_64-unknown-linux-gnu/release/fusuma-showcase-mobile --output target/mobile-headless/linux
       - name: Record exact checkout and binary hash
         env:
           MOBILE_SHA: ${{ github.sha }}
         run: >-
-          nu -c '{sha: $env.MOBILE_SHA, scope: "headless-sway-window-geometry-only", binary_sha256: (open --raw target/x86_64-unknown-linux-gnu/release/fusuma-showcase-mobile | hash sha256)} | to json | save target/mobile-headless/linux/ci-provenance.json'
+          nu -c '{sha: $env.MOBILE_SHA, scope: "headless-sway-window-geometry-only", binary_sha256: (open --raw target/mobile-headless-sway-build/x86_64-unknown-linux-gnu/release/fusuma-showcase-mobile | hash sha256)} | to json | save target/mobile-headless/linux/ci-provenance.json'
       - uses: actions/upload-artifact@v7
         with:
           name: mobile-headless-linux-${{ github.sha }}

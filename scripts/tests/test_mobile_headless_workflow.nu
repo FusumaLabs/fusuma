@@ -21,6 +21,7 @@ def 'test headless workflow: explicit trusted dispatch only' [] {
     assert equal $verify.env.SHA '${{ github.sha }}'
     assert equal $verify.env.EXPECTED '${{ inputs.expected_sha }}'
     assert ($guard.steps | any {|s| ($s.run? | default '') | str contains 'MOBILE_TARGET not-in' })
+    assert ($guard.steps | any {|s| ($s.run? | default '') == 'nu scripts/tests/test_mobile_sway_build.nu' })
     assert equal ($gt.on | columns) [workflow_dispatch]
     assert equal ($gt.jobs | columns) [unavailable]
     assert ($gt.jobs.unavailable.steps.0.run | str contains 'error make')
@@ -52,9 +53,10 @@ def 'test headless workflow: actual lane entrypoints and evidence remain indepen
     let linux = $wf.jobs.linux
     assert equal $linux.runs-on ubuntu-latest
     assert ($linux.steps | any {|s| ($s.run? | default '') | str contains 'scripts/mobile/linux_wayland.nu run' })
-    assert ($linux.steps | any {|s| ($s.run? | default '') | str contains 'scripts/linux-mobile.nu build' })
+    assert ($linux.steps | any {|s| ($s.run? | default '') == 'nu scripts/ci/mobile_sway_build.nu' })
     let run_steps = ($linux.steps | get -o run | compact | str join "\n")
-    assert equal ($run_steps | split row 'target/x86_64-unknown-linux-gnu/release/fusuma-showcase-mobile' | length) 3
+    assert equal ($run_steps | split row 'target/mobile-headless-sway-build/x86_64-unknown-linux-gnu/release/fusuma-showcase-mobile' | length) 3
+    assert (not ($run_steps | str contains 'target/x86_64-unknown-linux-gnu/release/fusuma-showcase-mobile'))
     assert (not ($run_steps | str contains 'target/release/fusuma-showcase-mobile'))
     assert ($linux.steps | any {|s| ($s.run? | default '') | str contains 'sway grim' })
 }

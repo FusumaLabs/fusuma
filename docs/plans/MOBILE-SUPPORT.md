@@ -256,6 +256,13 @@ not execution on those devices. Its only success is
 operator, source-to-binary relationship, target device or scenario observations.
 Use trusted private, non-concurrently-mutated files; ancestor symlinks are not a
 security boundary. Headless Sway is not an allowed substitute for any named shell.
+The GitHub headless Sway lane builds into a fresh, dedicated Cargo target directory,
+requires the compiler-reported `x86_64-unknown-linux-gnu` host, and runs and hashes
+that same expected executable. Existing target entries are rejected without removal;
+inherited `CARGO_TARGET_DIR` cannot select another build output. Synthetic tests
+exercise this binding; a successful lane is still only headless window/geometry
+integration, not binary ABI attestation or physical shell acceptance. The compiler,
+Cargo and workspace are trusted inputs.
 The matrix is an additional inventory gate, not a change to the acceptance bar.
 
 The tests use synthetic files only; a synthetic complete inventory is not mobile
