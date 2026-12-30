@@ -215,11 +215,30 @@ fn regression_dynamic_fixture_changes_geometry_and_keeps_counts() {
             .map(|i| geometry_hash(&paths(stream, i)))
             .collect::<std::collections::BTreeSet<_>>();
         assert_eq!(distinct.len(), 256, "stream phases must be distinct");
-        for i in 0..PHASES {
-            assert_eq!(paths(cycle, i), paths(stream, i));
+        // Include the first two frames after the cycle wraps, and compare the
+        // complete commands before relying on their diagnostic signatures.
+        for i in 0..PHASES + 2 {
+            let stable_scene = paths(stable, i);
+            let cycle_scene = paths(cycle, i);
+            let stream_scene = paths(stream, i);
+            let repeated = paths(cycle, i % PHASES);
+            assert_eq!(stable_scene, paths(stable, 0));
             assert_eq!(
-                paths(stable, 0).iter().map(Vec::len).collect::<Vec<_>>(),
-                paths(stream, i).iter().map(Vec::len).collect::<Vec<_>>()
+                geometry_hash(&stable_scene),
+                geometry_hash(&paths(stable, 0))
+            );
+            assert_eq!(cycle_scene, repeated);
+            assert_eq!(geometry_hash(&cycle_scene), geometry_hash(&repeated));
+            if i < PHASES {
+                assert_eq!(cycle_scene, stream_scene);
+                assert_eq!(geometry_hash(&cycle_scene), geometry_hash(&stream_scene));
+            } else {
+                assert_ne!(cycle_scene, stream_scene);
+                assert_ne!(geometry_hash(&cycle_scene), geometry_hash(&stream_scene));
+            }
+            assert_eq!(
+                stable_scene.iter().map(Vec::len).collect::<Vec<_>>(),
+                stream_scene.iter().map(Vec::len).collect::<Vec<_>>()
             );
         }
     }
@@ -232,7 +251,7 @@ fn regression_dynamic_fixture_changes_geometry_and_keeps_counts() {
 #[ignore = "manual work classification; no rendering or performance measurement"]
 fn classify_dynamic_path_work() {
     for case in CASES {
-        for frame in 0..PHASES {
+        for frame in 0..PHASES + 2 {
             let scene = paths(case, frame);
             let commands: Vec<Vec<path_work::Command>> = scene
                 .iter()
