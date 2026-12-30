@@ -8,6 +8,9 @@ use sumie::{Embedded, Frame32};
 #[path = "support/vector_trial.rs"]
 mod vector_trial;
 
+#[path = "support/path_work.rs"]
+mod path_work;
+
 const W: u32 = 320;
 const H: u32 = 192;
 const PHASES: usize = 32;
@@ -217,6 +220,44 @@ fn regression_dynamic_fixture_changes_geometry_and_keeps_counts() {
             assert_eq!(
                 paths(stable, 0).iter().map(Vec::len).collect::<Vec<_>>(),
                 paths(stream, i).iter().map(Vec::len).collect::<Vec<_>>()
+            );
+        }
+    }
+}
+
+// Offline geometry diagnostic only: no renderer, adapter, timing, cache or frame completion.
+// This benchmark's paths are single closed integer polygons, so nonzero straight edges
+// are their exact flattened fill-edge count. Unsupported commands reject immediately.
+#[test]
+#[ignore = "manual work classification; no rendering or performance measurement"]
+fn classify_dynamic_path_work() {
+    for case in CASES {
+        for frame in 0..PHASES {
+            let scene = paths(case, frame);
+            let commands: Vec<Vec<path_work::Command>> = scene
+                .iter()
+                .map(|path| {
+                    path.iter()
+                        .map(|cmd| match cmd {
+                            PathCmd::MoveTo(p) => path_work::Command::Move(p.x, p.y),
+                            PathCmd::LineTo(p) => path_work::Command::Line(p.x, p.y),
+                            PathCmd::Close => path_work::Command::Close,
+                            _ => panic!("unsupported curve or path command"),
+                        })
+                        .collect()
+                })
+                .collect();
+            let work =
+                path_work::classify(&commands, W, H, 16).expect("invalid or unbounded geometry");
+            println!(
+                "PATH_WORK case={} frame={} geometry={:016x} tile_px=16 paths={} segments={} path_bbox_tiles={} unique_bbox_tiles={}",
+                case.name(),
+                frame,
+                geometry_hash(&scene),
+                work.paths,
+                work.segments,
+                work.path_bbox_tiles,
+                work.unique_bbox_tiles
             );
         }
     }
