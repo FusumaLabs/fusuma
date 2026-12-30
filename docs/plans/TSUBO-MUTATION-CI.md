@@ -122,3 +122,13 @@ none was unviable or timed out. The local receipt is
 `/tmp/sumie/mutation-geometry-campaign/outcomes.json`. This manually selected
 campaign is not an exhaustive `cargo-mutants` run or hosted receipt. Cargo,
 workspace/feature gates, fuzzing and timing were not run for this slice.
+
+## Retained-grid unit regression
+
+`retained_grid_mutation::retained_grid_ratio_relayouts_parent_after_descendant_change`
+mirrors the seed-42 integration regression in the `--lib` scope used by the
+Tsubo profile. It checks shrink and restore against a fresh tree when a grid's
+ratio keeps its measured width fixed but its placement minimum changes. A local,
+compiled manual mutant removing the `grid_min_changed` parent placement mark
+was caught (retained width 291 rather than 79). This one mutant is not a hosted
+shard result or a claim that the entire invalidation path is mutation-covered.

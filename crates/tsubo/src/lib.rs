@@ -40,3 +40,8 @@ pub use style::{Axis, CrossAlign, Intrinsic, Justify, Length, Pin, SelfAlign, Tr
 #[cfg(doctest)]
 #[doc = include_str!("../README.md")]
 struct ReadmeExample;
+
+// Unit scope keeps the retained invalidation regression in the production
+// mutation runner, which executes `--lib` rather than integration tests.
+#[cfg(test)]
+mod retained_grid_mutation;
