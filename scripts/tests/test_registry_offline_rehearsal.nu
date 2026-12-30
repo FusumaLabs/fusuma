@@ -2,7 +2,7 @@
 use std/assert
 use runner.nu *
 use ../project.nu [PUBLISH]
-use ../registry/offline_rehearsal.nu [consumer-manifest registry-config invoke-offline]
+use ../registry/offline_rehearsal.nu [consumer-manifest registry-config invoke-offline rehearsal-input-fingerprints check-rehearsal-inputs]
 use ../registry/prefix_graph.nu [check-prefix-graph]
 
 def tool [name: string] {
@@ -30,6 +30,24 @@ def 'test offline rehearsal: exact prefix manifests and isolated config' [] {
     assert equal ($cfg.source.candidate | get 'local-registry') '/private/tmp/view'
     assert equal $cfg.net.offline true
     assert error {|| invoke-offline '/bad/cargo' '/bad/rustc' '/tmp' '/tmp' '/tmp' ['metadata' '--offline'] }
+}
+
+def 'test offline rehearsal: exact approved inputs are bound to receipt bytes' [] {
+    # Synthetic data only: this does not create an approval for any candidate.
+    let approval = ('{"source_revision":"fixture"}' | into binary)
+    let inventory = ('{"packages":{}}' | into binary)
+    let lock = ("version = 4\n" | into binary)
+    let snapshot = [{path: 'config.json', bytes: ('{}' | into binary)} {path: 'ts/ub/tsubo', bytes: ('row' | into binary)}]
+    let inputs = (rehearsal-input-fingerprints $approval $inventory $lock $snapshot)
+    let receipt = {inputs: $inputs}
+    check-rehearsal-inputs $receipt $approval $inventory $lock $snapshot | ignore
+    check-rehearsal-inputs $receipt $approval $inventory $lock ($snapshot | reverse) | ignore
+    assert error {|| check-rehearsal-inputs $receipt ('{"source_revision": "fixture"}' | into binary) $inventory $lock $snapshot }
+    assert error {|| check-rehearsal-inputs $receipt $approval ('{"packages": {}}' | into binary) $lock $snapshot }
+    assert error {|| check-rehearsal-inputs $receipt $approval $inventory ("version=4\n" | into binary) $snapshot }
+    assert error {|| check-rehearsal-inputs $receipt $approval $inventory $lock ($snapshot | update 1.bytes ('changed' | into binary)) }
+    assert error {|| check-rehearsal-inputs {inputs: ($inputs | reject source_lock_sha256)} $approval $inventory $lock $snapshot }
+    assert error {|| check-rehearsal-inputs {inputs: ($inputs | insert extra 'x')} $approval $inventory $lock $snapshot }
 }
 
 # A single tiny synthetic archive, not release packaging or a 21-prefix receipt.

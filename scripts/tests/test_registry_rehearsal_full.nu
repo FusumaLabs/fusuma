@@ -7,7 +7,7 @@ use ../project.nu [PUBLISH]
 use ../registry/index_identity.nu [index-path verify-index]
 use ../registry/third_party_adapter.nu [verify-third-party]
 use ../registry/archive_contents.nu [verify-archive-contents]
-use ../registry/offline_rehearsal.nu [rehearse]
+use ../registry/offline_rehearsal.nu [rehearse bound-input-fingerprints]
 use test_registry_archive.nu
 
 def tool [name: string] {
@@ -57,6 +57,7 @@ def full-fixture [] {
     assert equal $receipt.outcome 'local-offline-metadata-rehearsal'
     assert equal $receipt.revision $good.f.revision
     assert equal $receipt.version '0.5.0'
+    assert equal $receipt.inputs (bound-input-fingerprints $good.content)
     assert equal ($receipt.prefixes | length) 21
     assert equal $receipt.commands [['generate-lockfile' '--offline'] ['metadata' '--offline' '--locked' '--format-version' '1']]
     assert equal (open ($destination | path join receipt.json)) $receipt

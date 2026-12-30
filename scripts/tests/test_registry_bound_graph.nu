@@ -7,6 +7,8 @@ use ../registry/index_identity.nu [index-path verify-index]
 use ../registry/third_party_adapter.nu [verify-third-party]
 use ../registry/archive_contents.nu [verify-archive-contents recheck-archive-contents]
 use ../registry/prefix_graph.nu [check-bound-prefix-graph]
+use ../registry/offline_rehearsal.nu [bound-input-fingerprints check-rehearsal-inputs]
+use ../registry/indexed_receipt.nu [snapshot-fingerprint]
 use test_registry_archive.nu
 
 const REGISTRY = 'registry+https://github.com/rust-lang/crates.io-index'
@@ -99,6 +101,17 @@ def 'test bound graph: full synthetic chain checks and rejects changed evidence'
     assert equal $content.outcome 'content-consistency-only'
     assert equal ($content.contents | length) 22
     assert equal (recheck-archive-contents $content) $content
+    # Compare against independently read bytes, not another projection of the
+    # same retained fields. All files here are synthetic fixtures.
+    let fingerprints = (bound-input-fingerprints $content)
+    let approval = (open --raw $f.fixture.receipt | into binary)
+    let inventory = (open --raw $f.fixture.manifest | into binary)
+    let source_lock = (open --raw ($f.fixture.repo | path join Cargo.lock) | into binary)
+    assert equal $fingerprints.approval_sha256 ($approval | hash sha256)
+    assert equal $fingerprints.archive_inventory_sha256 ($inventory | hash sha256)
+    assert equal $fingerprints.source_lock_sha256 ($source_lock | hash sha256)
+    assert equal $fingerprints.index_snapshot_sha256 (snapshot-fingerprint $content.inventory.index.snapshot)
+    check-rehearsal-inputs {inputs: $fingerprints} $approval $inventory $source_lock $content.inventory.index.snapshot | ignore
     let checked = (check $content $g)
     assert equal $checked.outcome 'self-reported-graph-consistency-only'
     assert equal $checked.ordinal 1

@@ -48,7 +48,7 @@ packages, checksums, sources and graph edges against the bound inventory. A
 failure leaves diagnostic files but produces no successful receipt; only after
 all 21 pass does it save `receipt.json`. It records tool versions and SHA-256
 hashes, source revision, command arguments, output hashes and the prefix list.
-These are local observations, **not signatures or independent provenance**.
+The receipt also records SHA-256 fingerprints of the exact approval assertion bytes, candidate archive inventory bytes and committed workspace `Cargo.lock` bytes, plus the existing order-independent fingerprint of the complete verified text-index snapshot. `check-rehearsal-inputs` compares those four fields against separately supplied bytes; it does not itself validate the inputs, authenticate the receipt, or establish that a rehearsal ran. The content chain is rechecked before and after the rehearsal. A matching fingerprint binds observed bytes, not an approving identity or archive origin. These are local observations, **not signatures or independent provenance**.
 
 The isolation assumes trusted tool binaries and a private, non-concurrently
 modified filesystem; it is not an OS network sandbox or an adversarial archive

@@ -6,6 +6,7 @@
 use materialize_local.nu [materialize recheck-view]
 use archive_contents.nu [recheck-archive-contents]
 use prefix_graph.nu [check-bound-prefix-graph]
+use indexed_receipt.nu [snapshot-fingerprint]
 use ../project.nu [PUBLISH]
 
 def fail [s: string] { error make {msg: $s} }
@@ -68,6 +69,33 @@ export def invoke-offline [tool: string, rustc: string, root: string, home: stri
     do { ^/usr/bin/env -i 'PATH=/usr/bin:/bin' $'HOME=($home)' $'CARGO_HOME=($home)' $'CARGO_TARGET_DIR=($target)' $'RUSTC=($rustc)' 'CARGO_NET_OFFLINE=true' $tool ...$args } | complete
 }
 
+# Fingerprints bind exact observed input bytes, not their origin or approval.
+# This pure helper does not validate any input; the caller must independently
+# verify the live content chain before using it as rehearsal evidence.
+export def rehearsal-input-fingerprints [approval: binary, manifest: binary, lock: binary, snapshot: list] {
+    {
+        approval_sha256: ($approval | hash sha256)
+        archive_inventory_sha256: ($manifest | hash sha256)
+        source_lock_sha256: ($lock | hash sha256)
+        index_snapshot_sha256: (snapshot-fingerprint $snapshot)
+    }
+}
+
+# Project the retained bytes of a live content-verification record. This helper
+# itself performs no verification; rehearse surrounds it with live rechecks.
+export def bound-input-fingerprints [content: record] {
+    let archives = $content.inventory.index.archives
+    rehearsal-input-fingerprints $archives.attribution.input.receipt.bytes $archives.manifest.bytes $content.inventory.lock_bytes $content.inventory.index.snapshot
+}
+
+# Compare against independently supplied bytes. A match does not authenticate
+# either the supplied bytes or the self-reported local execution receipt.
+export def check-rehearsal-inputs [receipt: record, approval: binary, manifest: binary, lock: binary, snapshot: list] {
+    let expected = (rehearsal-input-fingerprints $approval $manifest $lock $snapshot)
+    if ($receipt | get -o inputs) != $expected { fail 'rehearsal input fingerprints differ' }
+    $expected
+}
+
 # Caller may retain the returned value and files as a local execution receipt.
 # A failure leaves its private directory intact for inspection and never returns
 # success. The caller must not run this with an untrusted or changing filesystem.
@@ -78,7 +106,9 @@ export def rehearse [content: record, destination: string, cargo_path: string, r
     no-ancestor-config $parent
     if ($destination | path exists -n) { fail 'destination already exists' }
     recheck-archive-contents $content | ignore
-    let version = $content.inventory.index.archives.manifest.value.version
+    let archives = $content.inventory.index.archives
+    let inputs = (bound-input-fingerprints $content)
+    let version = $archives.manifest.value.version
     if $version != '0.5.0' { fail 'expected verified 0.5.0 archives' }
     let cargo = (regular-tool $cargo_path cargo)
     let rustc = (regular-tool $rustc_path rustc)
@@ -118,7 +148,8 @@ export def rehearse [content: record, destination: string, cargo_path: string, r
     }
     recheck-archive-contents $content | ignore
     if (regular-tool $cargo_path cargo) != $cargo or (regular-tool $rustc_path rustc) != $rustc { fail 'tool changed during rehearsal' }
-    let receipt = {outcome: 'local-offline-metadata-rehearsal', version: $version, revision: $content.inventory.index.archives.attribution.input.receipt.value.source_revision, cargo: $cargo, rustc: $rustc, destination: $destination, commands: [['generate-lockfile' '--offline'] ['metadata' '--offline' '--locked' '--format-version' '1']], prefixes: $results}
+    let receipt = {outcome: 'local-offline-metadata-rehearsal', version: $version, revision: $archives.attribution.input.receipt.value.source_revision, inputs: $inputs, cargo: $cargo, rustc: $rustc, destination: $destination, commands: [['generate-lockfile' '--offline'] ['metadata' '--offline' '--locked' '--format-version' '1']], prefixes: $results}
+    check-rehearsal-inputs $receipt $content.inventory.index.archives.attribution.input.receipt.bytes $content.inventory.index.archives.manifest.bytes $content.inventory.lock_bytes $content.inventory.index.snapshot | ignore
     let pending = ($destination | path join '.receipt.json.pending')
     $receipt | to json --indent 2 | save --raw $pending
     mv $pending ($destination | path join receipt.json)
