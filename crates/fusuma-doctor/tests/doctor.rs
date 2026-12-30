@@ -116,6 +116,7 @@ fn librem5_phosh_host_indicators_fail_closed_without_claiming_acceptance() {
         "HostFact:pureos",
         "HostFact:librem5",
         "HostFact:phosh-wayland",
+        "HostFact:process-aarch64",
     ];
     assert!(
         examine(&builtin(), &machine(Os::Linux, &all), &selected)

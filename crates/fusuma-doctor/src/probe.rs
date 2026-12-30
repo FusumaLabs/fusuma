@@ -157,9 +157,17 @@ pub fn phone_host_fact(
     }
 }
 
+// This is the architecture of the Doctor executable, not an authenticated CPU or kernel observation.
+fn phone_process_arch(arch: &str) -> bool {
+    arch == "aarch64"
+}
+
 fn host_fact(fact: &str) -> bool {
     if Os::current() != Os::Linux {
         return false;
+    }
+    if fact == "process-aarch64" {
+        return phone_process_arch(std::env::consts::ARCH);
     }
     let os_release = std::fs::read_to_string("/etc/os-release").unwrap_or_default();
     let model = std::fs::read_to_string("/sys/firmware/devicetree/base/model").unwrap_or_default();
@@ -308,4 +316,15 @@ pub fn at_least(printed: &str, min: &str) -> bool {
         }
     }
     true
+}
+
+#[cfg(test)]
+mod phone_process_arch_tests {
+    #[test]
+    fn requires_exact_aarch64_process_architecture() {
+        assert!(super::phone_process_arch("aarch64"));
+        for arch in ["", "x86_64", "arm", "aarch64-unknown-linux-gnu", "AARCH64"] {
+            assert!(!super::phone_process_arch(arch), "{arch}");
+        }
+    }
 }

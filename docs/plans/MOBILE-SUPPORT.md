@@ -61,6 +61,10 @@ are deliberately independent of the physical-device inventory:
 - Linux: builds the common showcase **natively on Linux ARM64** with accessibility
   support and uploads its executable. This does not package or execute it under
   Phosh, Plasma Mobile, Sxmo or Lomiri and proves no distro compatibility.
+  The Doctor's `librem5-phosh-session` check additionally requires an aarch64
+  Doctor executable alongside its host-reported OS, model and session facts.
+  That process ABI is not evidence of kernel/hardware architecture or the
+  showcase package ABI, nor is it physical-device acceptance.
 
 The identically named Gitea workflow deliberately fails on invocation: no
 qualified hosted matrix for that forge has been established. A runner label is

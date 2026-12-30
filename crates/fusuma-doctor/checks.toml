@@ -306,7 +306,7 @@ os = ["linux"]
 [[area]]
 id = "librem5-phosh-session"
 title = "Librem 5 PureOS Phosh session indicators"
-about = "Read-only local host indicators only: PureOS ID, selected Librem 5 model strings and Phosh Wayland socket. This is not authenticated device execution, usability or acceptance; select linux-phone separately for build tools."
+about = "Read-only local indicators: PureOS ID, selected Librem 5 model strings, Phosh Wayland socket and aarch64 Doctor executable. These are not authenticated hardware, package ABI, device execution, usability or acceptance; select linux-phone separately for build tools."
 os = ["linux"]
 
   [[area.check]]
@@ -326,6 +326,12 @@ os = ["linux"]
   kind = "host-fact"
   any = ["phosh-wayland"]
   hint = "run in the Phosh Wayland session with its local display socket"
+
+  [[area.check]]
+  name = "Doctor executable architecture"
+  kind = "host-fact"
+  any = ["process-aarch64"]
+  hint = "run an aarch64 Doctor executable; this does not verify the kernel, hardware or application package architecture"
 
 [[area]]
 id = "ubuntu-touch"
