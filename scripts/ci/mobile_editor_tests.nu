@@ -23,6 +23,7 @@ export def commands []: nothing -> list<record> {
     ]
     let transport = [
         guarded_composition_and_commit_reject_stale_focus
+        host_publishes_current_snapshot_when_generation_or_focus_epoch_is_stale
         split_utf8_preedit_refused_without_losing_previous_state
         queue_is_bounded_and_closed_host_refuses
         suspended_host_disconnects_pending_and_old_clients_before_fresh_session

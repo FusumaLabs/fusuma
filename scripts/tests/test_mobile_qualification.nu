@@ -64,8 +64,9 @@ def 'test mobile workflow: qualified hosts and explicit artifacts' [] {
 
 def 'test mobile editor matrix: exact fixed alloc shaped adapter and transport cases' [] {
     let matrix = commands
-    assert equal ($matrix | length) 52
-    for entry in [{kind: fixed, count: 9} {kind: alloc, count: 9} {kind: shaped, count: 1} {kind: ios-adapter, count: 5} {kind: transport, count: 10} {kind: android-adapter, count: 6} {kind: ios-native-ffi, count: 3} {kind: doctor, count: 5} {kind: declarative, count: 1} {kind: gallery, count: 3}] {
+    assert equal ($matrix | length) 53
+    assert ('host_publishes_current_snapshot_when_generation_or_focus_epoch_is_stale' in ($matrix | get name))
+    for entry in [{kind: fixed, count: 9} {kind: alloc, count: 9} {kind: shaped, count: 1} {kind: ios-adapter, count: 5} {kind: transport, count: 11} {kind: android-adapter, count: 6} {kind: ios-native-ffi, count: 3} {kind: doctor, count: 5} {kind: declarative, count: 1} {kind: gallery, count: 3}] {
         assert equal ($matrix | where kind == $entry.kind | length) $entry.count
     }
     assert ($matrix | all {|t| '--locked' in $t.command and '--offline' in $t.command and '--exact' in $t.command and $t.name in $t.command })

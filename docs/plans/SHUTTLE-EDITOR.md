@@ -27,7 +27,11 @@ scheduler reproduction. The first four admission tests use Shuttle's unseeded
 random scheduler; the replacement-session and work tests use seed 7.
 
 The native bridge suite checks real host disconnect, session close and reply
-handling on `std` threads. Shuttle does **not** instrument the real `mpsc`
+handling on `std` threads. Its guard-blind mock app also isolates the real
+`Host::service` snapshot gate and reply publication: a request enqueued before
+same-value generation change or focus-epoch change is rejected with a current
+snapshot, and a request using that snapshot can succeed. Production apps must
+still validate guards at their own mutation point. Shuttle does **not** instrument the real `mpsc`
 channel, reply delivery, Android JNI, session publication (including
 `ArcSwapOption`), focus changes, editor generation, coalescing, GPU scheduling,
 or OS threads in external libraries. Android publication and native IME behavior remain separate tests.

@@ -31,16 +31,19 @@ struct Editor {
     epoch: u64,
     generation: u64,
     selection: (usize, usize),
+    // Deliberately disable the app's own guard in the bridge-isolation test.
+    check_guard: bool,
 }
 impl Editor {
     fn matches(&self, guard: EditorGuard<'_>) -> bool {
-        guard.owner == self.owner
-            && guard.epoch == self.epoch
-            && guard.generation == self.generation
-            && guard.text == self.text
-            && guard.preedit == self.preedit
-            && guard.preedit_selection == self.preedit_selection
-            && guard.selection == self.selection
+        !self.check_guard
+            || (guard.owner == self.owner
+                && guard.epoch == self.epoch
+                && guard.generation == self.generation
+                && guard.text == self.text
+                && guard.preedit == self.preedit
+                && guard.preedit_selection == self.preedit_selection
+                && guard.selection == self.selection)
     }
 }
 impl App for Editor {
@@ -122,6 +125,7 @@ fn setup() -> (
         epoch: 1,
         generation: 1,
         selection: (3, 3),
+        check_guard: true,
     };
     (client, host, Shell::new(editor), wake)
 }
@@ -194,6 +198,74 @@ fn guarded_composition_and_commit_reject_stale_focus() {
         Response::Edit { accepted: true, .. }
     ));
     assert_eq!(shell.app.text, "aé文");
+}
+
+// The fake app deliberately trusts its caller. This isolates the bridge's own
+// snapshot check; real apps must still validate guards at their mutation point.
+#[test]
+fn host_publishes_current_snapshot_when_generation_or_focus_epoch_is_stale() {
+    for generation_change in [true, false] {
+        let (client, host, mut shell, _) = setup();
+        shell.app.check_guard = false;
+        let old = snapshot(&client, &host, &mut shell);
+        let ticket = client
+            .submit_admitted(
+                Request::Replace {
+                    expected: old.clone(),
+                    range: 3..3,
+                    text: "文".into(),
+                },
+                Arc::new(editor_bridge::Admission::new()),
+            )
+            .unwrap();
+        // Same-value mutation/restore or a focus-away/focus-back occurs after
+        // enqueue but before the app thread starts the request.
+        if generation_change {
+            shell.app.text.push('x');
+            shell.app.generation += 1;
+            assert_eq!(shell.app.text.pop(), Some('x'));
+            shell.app.generation += 1;
+        } else {
+            shell.app.epoch += 1;
+        }
+        assert!(host.service(&mut shell));
+        let current = match ticket.try_recv().unwrap() {
+            Response::Edit {
+                accepted: false,
+                snapshot: Some(current),
+            } => current,
+            _ => panic!("stale request must publish a rejected current snapshot"),
+        };
+        assert_eq!(current.text, old.text);
+        assert_eq!(current.selection, old.selection);
+        assert_eq!(current.preedit, old.preedit);
+        assert_eq!(current.preedit_selection, old.preedit_selection);
+        assert_eq!(current.owner, old.owner);
+        assert_eq!(
+            current.generation,
+            old.generation + 2 * u64::from(generation_change)
+        );
+        assert_eq!(current.epoch, old.epoch + u64::from(!generation_change));
+        assert_eq!(shell.app.text, "aé");
+
+        let fresh = client
+            .submit_admitted(
+                Request::Replace {
+                    expected: current,
+                    range: 3..3,
+                    text: "文".into(),
+                },
+                Arc::new(editor_bridge::Admission::new()),
+            )
+            .unwrap();
+        assert!(host.service(&mut shell));
+        assert!(matches!(
+            fresh.try_recv().unwrap(),
+            Response::Edit { accepted: true, snapshot: Some(ref s) }
+                if s.text == "aé文" && s.generation == shell.app.generation
+        ));
+        assert_eq!(shell.app.text, "aé文");
+    }
 }
 
 #[test]
