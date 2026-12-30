@@ -7,6 +7,7 @@ const ROOT = (path self | path dirname | path join '..' '..')
 
 def 'test induction: exact distinct harnesses and additive gate' [] {
     assert equal (cases | get name) [damage_induction_base damage_induction_transition damage_reach_base damage_reach_one damage_reach_two]
+    assert equal (cases | get seconds) [600 900 120 120 120]
     let workflow = (open ($ROOT | path join .github workflows kani-tsubo.yml))
     assert equal $workflow.on.workflow_dispatch.inputs.damage_induction.default false
     assert equal ($workflow.jobs.kani-engines | get -o if) null

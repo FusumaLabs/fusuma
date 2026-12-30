@@ -5,11 +5,11 @@ const ROOT = (path self | path dirname | path join '..' '..' | path expand --str
 
 export def cases [] {
     [
-        {name: damage_induction_base, marker: null}
-        {name: damage_induction_transition, marker: null}
-        {name: damage_reach_base, marker: 'damage induction base reachable'}
-        {name: damage_reach_one, marker: 'damage induction one-piece transition reachable'}
-        {name: damage_reach_two, marker: 'damage induction two-piece transition reachable'}
+        {name: damage_induction_base, marker: null, seconds: 600}
+        {name: damage_induction_transition, marker: null, seconds: 900}
+        {name: damage_reach_base, marker: 'damage induction base reachable', seconds: 120}
+        {name: damage_reach_one, marker: 'damage induction one-piece transition reachable', seconds: 120}
+        {name: damage_reach_two, marker: 'damage induction two-piece transition reachable', seconds: 120}
     ]
 }
 
@@ -48,9 +48,8 @@ def main [expected: string, output: path] {
     $env.CARGO_TERM_COLOR = 'never'
     mut failed = []
     for item in (cases) {
-        let seconds = (if $item.marker == null { 600 } else { 120 })
         let started = (date now)
-        let result = (do { ^timeout $'($seconds)s' cargo kani -p fusuma-ui --harness $item.name --no-default-features } | complete)
+        let result = (do { ^timeout $'($item.seconds)s' cargo kani -p fusuma-ui --harness $item.name --no-default-features } | complete)
         let elapsed_ms = (((date now) - $started) / 1ms | into int)
         $result.stdout | ansi strip | save ($out | path join $'($item.name).stdout.log')
         $result.stderr | ansi strip | save ($out | path join $'($item.name).stderr.log')

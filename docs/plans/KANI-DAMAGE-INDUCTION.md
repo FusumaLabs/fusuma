@@ -1,5 +1,7 @@
 # Experimental damage induction pilot
 
+The transition obligation completed in 578 seconds in hosted run `52544522684`, but hit exit 124 at 600 seconds without a verdict in `52793882433` (`fd9ba312`). The latter run's base obligation and three reachability controls passed. Only the transition budget is raised; harness domains, assertions, unwind bounds and verdict requirements are unchanged. Another timeout is still a failure to obtain a verdict, not a counterexample or a proof.
+
 The production `damage_three_rectangles_coverage_and_bounds` remains mandatory and unchanged. In hosted run `52402665640` at `0b8c80e9`, it had no verdict before the 600-second limit. The bounded-real-waste check passed; the abstract-waste target pilots also timed out. A timeout is neither a proof nor a counterexample.
 
 ## Proposed decomposition
@@ -12,7 +14,7 @@ The pilot retains unwind 6 and all Kani unwinding checks. Expected-failure harne
 
 ## Hosted receipt
 
-The opt-in `damage_induction=true` job is separate from the unconditional ordinary job. It checks the full expected SHA, tracked cleanliness and Kani 0.69.0, records each harness and each reachability control, and gives up after 600 seconds per proof / 120 seconds per control. It does not imply the regular job has passed. On a parent-pushed candidate ref:
+The opt-in `damage_induction=true` job is separate from the unconditional ordinary job. It checks the full expected SHA, tracked cleanliness and Kani 0.69.0, and records each harness and each reachability control. The base obligation has 600 seconds, the transition obligation 900 seconds, and each reachability control 120 seconds. It does not imply the regular job has passed. On a parent-pushed candidate ref:
 
 ```text
 gh workflow run kani-tsubo.yml -R FusumaLabs/fusuma --ref <ref> -f expected_sha=<full-sha> -f damage_induction=true
