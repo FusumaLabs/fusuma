@@ -1,6 +1,6 @@
+//! Ordered-run and upload accounting for mixed full/compact quads; not a benchmark.
 #![cfg(all(feature = "gpu-profile", feature = "gpu-compact-path-trial"))]
 #![allow(clippy::unwrap_used)]
-//! Ordered-run and upload accounting for mixed full/compact quads; not a benchmark.
 
 use fusuma_render::{Color, PathCmd, Point, Rect, Renderer};
 use sumie::gpu::{Gpu, GpuTrace};
