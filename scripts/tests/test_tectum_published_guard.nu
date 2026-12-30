@@ -62,6 +62,52 @@ def 'test published guard: manifests and effective config reject overrides' [] {
     assert error {|| check ($f | update configs.0.bytes ('[source.crates-io]\nreplace-with = "local"' | str replace --all '\n' (char nl) | into binary)) }
 }
 
+def 'test published guard: only reviewed profile config is accepted' [] {
+    let f = (fixture)
+    let safe = '[profile.dev]
+debug = "line-tables-only"
+[profile.dev.package."*"]
+debug = false'
+    let r = (check ($f | update configs.0.bytes ($safe | into binary)))
+    assert equal $r.outcome 'audited-snapshot-consistency-only'
+    assert equal $r.config_sha256.0.sha256 (($safe | into binary) | hash sha256)
+    for partial in ['[profile.dev]\ndebug = "line-tables-only"' '[profile.dev.package."*"]\ndebug = false'] {
+        let toml = ($partial | str replace --all '\n' (char nl))
+        assert equal ((check ($f | update configs.0.bytes ($toml | into binary))).outcome) 'audited-snapshot-consistency-only'
+    }
+    for bad in [
+        '[profile.dev]\ndebug = "full"'
+        '[profile.dev]\ndebug = false'
+        '[profile.dev]\ndebug = 0'
+        '[profile.dev]\ndebug = "line-tables-only"\nopt-level = 0'
+        '[profile.release]\ndebug = "line-tables-only"'
+        '[profile.dev.package.foo]\ndebug = false'
+        '[profile.dev.package."*"]\ndebug = false\n[profile.dev.package.foo]\ndebug = false'
+        '[profile.dev.package."*"]\ndebug = true'
+        '[profile.dev.package."*"]\ndebug = "false"'
+        '[profile.dev.package."*"]\ndebug = false\nopt-level = 0'
+        '[profile.dev.package."*"]\ndebug = false\n[env]\nRUSTFLAGS = "bad"'
+        '[profile.dev]\ndebug = "line-tables-only"\n[source.crates-io]\nreplace-with = "local"'
+        '[profile.dev]\ndebug = "line-tables-only"\n[registries.foo]\nindex = "https://example.invalid"'
+        '[profile.dev]\ndebug = "line-tables-only"\n[patch.crates-io]\nfoo = { path = "foo" }'
+        '[profile.dev]\ndebug = "line-tables-only"\n[build]\nrustflags = ["bad"]'
+        'include = "other.toml"\n[profile.dev]\ndebug = "line-tables-only"'
+        'profile = "dev"'
+        'profile = []'
+        '[profile]\ndev = "bad"'
+        '[profile.dev]\npackage = []'
+        '[profile.dev.package]\n"*" = []'
+        '[profile.dev]'
+        '[profile.dev.package]'
+        '[profile.dev.package."*"]'
+    ] {
+        let toml = ($bad | str replace --all '\n' (char nl))
+        # Prove these cases exercise policy, not just malformed TOML rejection.
+        $toml | from toml | ignore
+        assert error {|| check ($f | update configs.0.bytes ($toml | into binary)) }
+    }
+}
+
 def 'test published guard: malformed and duplicate metadata fail' [] {
     let f = (fixture)
     assert error {|| check-tectum-published $f.version $f.allowed ($f.lock | into binary) ('{"packages":[],"packages":[]}' | into binary) $f.manifests $f.configs }

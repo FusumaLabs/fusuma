@@ -16,6 +16,33 @@ def text-toml [bytes: binary] {
     $s | from toml
 }
 
+# Only these two observed Tectum profile values are reviewed. Keep empty
+# intermediate tables and unfamiliar keys fail-closed rather than treating
+# an unrecognised shape as an effective no-op.
+def config-table [value: any, keys: list] {
+    if not (($value | describe) | str starts-with 'record<') { error make {msg: 'unsupported Cargo config shape'} }
+    let actual = ($value | columns)
+    if ($actual | is-empty) or ($actual | any {|key| $key not-in $keys }) { error make {msg: 'unsupported Cargo config key'} }
+}
+
+export def check-tectum-config [bytes: binary] {
+    let config = (text-toml $bytes)
+    if $config == {} { return }
+    config-table $config ['profile']
+    let profile = $config.profile
+    config-table $profile ['dev']
+    let dev = $profile.dev
+    config-table $dev ['debug' 'package']
+    if 'debug' in ($dev | columns) and (($dev.debug | describe) != 'string' or $dev.debug != 'line-tables-only') { error make {msg: 'unsupported dev debug setting'} }
+    if 'package' in ($dev | columns) {
+        let packages = $dev.package
+        config-table $packages ['*']
+        let wildcard = ($packages | get '*')
+        config-table $wildcard ['debug']
+        if (($wildcard.debug | describe) != 'bool') or $wildcard.debug != false { error make {msg: 'unsupported package debug setting'} }
+    }
+}
+
 def fusuma-name [name: any] {
     if ($name | describe) != 'string' { return false }
     let canonical = ($name | str lowercase | str replace --all '_' '-')
@@ -61,9 +88,7 @@ export def check-tectum-published [version: string, allowed: list, lock_bytes: b
     let configpaths = ($configs | get path)
     if ($configpaths | uniq | length) != ($configpaths | length) { error make {msg: 'duplicate configs'} }
     for entry in $configs {
-        # Narrow by design: no source/registry/build/environment overrides. Even
-        # innocuous config is rejected until explicitly reviewed by the operator.
-        if (text-toml $entry.bytes) != {} { error make {msg: 'nonempty Cargo config forbidden'} }
+        check-tectum-config $entry.bytes
     }
     let locked = ($lock.package | where {|p| fusuma-name ($p | get -o name) })
     let actual = ($meta.packages | where {|p| fusuma-name ($p | get -o name) })
