@@ -68,3 +68,39 @@ toolchain and before/after power/thermal receipts are retained in
 the cause of completion latency, and interval percentiles cannot be added.
 The isolated checked-duration and sampling controls also passed standalone Rust
 2/2. Hosted exact-source qualification remains required.
+
+## Offline same-frame tail inspection
+
+`scripts/bench/charts_tail_audit.nu` consumes the **raw rows** from the above
+host diagnostic without changing the benchmark, its external copy, or its
+blocking device poll. It validates the case, fields, integer bounds, frame
+counts, `sample`/`cycle` identities, and recorded ABBA position for both
+engines. It sorts each engine's frames by the *sum* of the five host intervals
+and selects the slowest `ceil(n/20)` frames; ties are broken by sample number.
+It reports the nearest-rank p95 of total time, the per-stage median over all
+frames, the per-stage median **within those same total-tail frames**, and all
+selected frame identities and raw intervals. Ties at the cutoff can be split;
+independent stage medians need not sum to any individual frame's total. The
+output is descriptive, not a significance test, a process-level comparison,
+or a finding about the cause of the tail.
+
+```sh
+nu scripts/bench/charts_tail_audit.nu /path/to/host-diagnostic.log '1/false/Charts' 1000 > /path/to/tail.json
+nu scripts/tests/test_charts_tail_audit.nu
+```
+
+Synthetic controls inject a tail spike into each of the five stages in turn;
+they also reject missing, repeated, misordered, wrong-case, invalid, and
+non-numeric rows. The auditor accepts only at least 1,000 observations per
+engine, divisible by four; smoke logs are not distributions. Its input is
+untrusted: the audit **does not authenticate** the source, binary, adapter,
+conditions, successful exit, or pre/post pixel gates. Retain the original logs,
+source/binary provenance, and host/power/thermal receipts separately. In
+particular, `blocking_completion_ns` includes waiting, driver and scheduling
+behavior and does not isolate GPU execution; no physical presentation was
+measured. Use independently repeated matched runs for any performance claim.
+
+An offline parser check against both previously recorded `32d068f7` 1,000-frame
+logs completed; that reanalysis is not a new experiment or a speed claim.
+The synthetic audit and a mutant selecting the fastest instead of slowest frames
+were checked separately. No new GPU timing was run.
