@@ -53,10 +53,32 @@ export def validate_deb [inventory: record, package: string] {
     $inventory | insert deb_declared_metadata {package: 'fusuma-showcase-mobile' architecture: 'arm64' reader: 'dpkg-deb' scope: 'declared-control-fields-only'}
 }
 
-def main [--commit: string, --epoch: int, --lockfile: string, --archive: string, --package: string, --validate-deb] {
+# This checks only fixed ELF header fields on a separately supplied staging file.
+# It does not show that the inventoried package contains these bytes.
+export def validate_payload [inventory: record, payload: string] {
+    if $inventory.schema != 'fusuma-librem5-package-inventory-v1' or $inventory.target_intent != 'pureos-librem5-phosh-aarch64' {
+        error make {msg: 'unexpected inventory schema or target'}
+    }
+    let before = (artifact $payload)
+    if $before.bytes < 64 { error make {msg: 'staged payload has a truncated ELF64 header'} }
+    # Nushell returns UTF-8 input as a string, even when it contains NUL bytes.
+    let data = (open --raw $payload | into binary)
+    let header = ($data | bytes at 0..63)
+    if (($data | hash sha256) != $before.sha256) or (($data | length) != $before.bytes) {
+        error make {msg: 'payload changed while reading ELF header'}
+    }
+    if (($header | bytes at 0..6) != 0x[7f 45 4c 46 02 01 01]) or (($header | bytes at 16..17) not-in [0x[02 00] 0x[03 00]]) or (($header | bytes at 18..19) != 0x[b7 00]) or (($header | bytes at 20..23) != 0x[01 00 00 00]) or (($header | bytes at 52..53) != 0x[40 00]) {
+        error make {msg: 'staged payload must have a current little-endian ELF64 AArch64 executable or shared-object header'}
+    }
+    if (artifact $payload) != $before { error make {msg: 'payload changed while inspecting ELF header'} }
+    $inventory | insert staged_payload ($before | merge {format: 'ELF64-little-endian' machine: 'AArch64' scope: 'operator-supplied-header-only-not-bound-to-deb'})
+}
+
+def main [--commit: string, --epoch: int, --lockfile: string, --archive: string, --package: string, --validate-deb, --staged-payload: string] {
     if $commit == null or $epoch == null or $lockfile == null or $archive == null or $package == null {
         error make {msg: 'supply --commit --epoch --lockfile --archive --package'}
     }
     let inventory = (manifest $commit $epoch $lockfile $archive $package)
-    (if $validate_deb { validate_deb $inventory $package } else { $inventory }) | to json --indent 2
+    let checked = (if $validate_deb { validate_deb $inventory $package } else { $inventory })
+    (if $staged_payload != null { validate_payload $checked $staged_payload } else { $checked }) | to json --indent 2
 }
