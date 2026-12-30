@@ -1,0 +1,59 @@
+use fusuma::render::{Rect, Renderer};
+use fusuma::ui::{Style, TextRole, Theme, Tree};
+use fusuma::{App, Key, Pointer};
+use fusuma_platform_desktop::{Options, run};
+
+struct Hello {
+    tree: Tree<16>,
+    bounds: Rect,
+    theme: Theme,
+}
+
+impl Hello {
+    fn new(width: u32, height: u32) -> Self {
+        let mut tree = Tree::new();
+        let root = tree.column(None, Style::new()).expect("one root fits");
+        tree.label(Some(root), "@TITLE@", TextRole::Body)
+            .expect("one label fits");
+        Self {
+            tree,
+            bounds: Rect::new(0, 0, width, height),
+            theme: Theme::DARK,
+        }
+    }
+}
+
+impl App for Hello {
+    fn pointer(&mut self, _: Pointer) {}
+    fn key(&mut self, _: Key) {}
+    fn tick(&mut self, dt: u32) -> bool {
+        self.tree.advance(&self.theme, dt)
+    }
+    fn frame<R: Renderer>(&mut self, renderer: &mut R) -> Result<Option<Rect>, R::Error> {
+        self.tree.update(renderer, &self.theme, self.bounds);
+        self.tree.paint_frame(renderer, &self.theme, self.bounds)
+    }
+    fn frame_rects(&self) -> &[Rect] {
+        self.tree.frame_rects()
+    }
+    fn redraw_all(&mut self) {
+        self.tree.invalidate();
+    }
+    fn resized(&mut self, width: u32, height: u32, _: u32) {
+        self.bounds = Rect::new(0, 0, width, height);
+        self.tree.invalidate();
+    }
+}
+
+fn main() {
+    let options = Options {
+        title: "@TITLE@",
+        app_id: Some("@APP_ID@"),
+        size: (390, 844),
+        ..Options::default()
+    };
+    if let Err(error) = run(Hello::new, options) {
+        eprintln!("failed to run: {error:#}");
+        std::process::exit(1);
+    }
+}

@@ -1,5 +1,7 @@
 //! The `fusuma-doctor` program.
 
+mod scaffold;
+
 use fusuma_doctor::{
     AndroidDevice, System, android_device_snapshot, builtin, examine, fixes, json, parse,
     read_target_layer, render, select_targets, user_targets_path,
@@ -11,6 +13,7 @@ const HELP: &str = "fusuma-doctor: check local Fusuma development prerequisites
 
 usage: fusuma-doctor [fix] [AREA...] [--yes] [--json] [--checks FILE] [--no-color] [--list]
        fusuma-doctor android-device [--serial EXACT] < successful-adb-devices-list.txt
+       fusuma-doctor scaffold-linux PATH --package NAME --app-id ID --title TITLE
 
   AREA          check only these (core, desktop, web, android, ios, linux-phone,
                 ubuntu-touch, esp, embedded...); include core to check Rust as well.
@@ -25,9 +28,10 @@ usage: fusuma-doctor [fix] [AREA...] [--yes] [--json] [--checks FILE] [--no-colo
   --list        the areas and what each is for
   --no-color    plain text (also when NO_COLOR is set or the output is not a terminal)
   android-device  inspect supplied adb devices -l stdout (not live discovery or device proof)
+  scaffold-linux  create a new Linux Wayland starter; never overwrite, build or install
 
-Checks are read-only unless `fix --yes` is explicitly used. Tool presence does not
-verify builds, running apps, simulators, signing, or physical devices.
+Checks are read-only; `fix --yes` and `scaffold-linux` explicitly write or run commands.
+Tool presence does not verify builds, running apps, simulators, signing, or physical devices.
 exit code: 0 checked prerequisites found, 1 missing or unsupported host, 2 wrong use";
 
 fn main() -> ExitCode {
@@ -44,6 +48,9 @@ fn run() -> Result<ExitCode, String> {
     let arguments: Vec<String> = std::env::args().skip(1).collect();
     if arguments.first().is_some_and(|s| s == "android-device") {
         return android_device(&arguments[1..]);
+    }
+    if arguments.first().is_some_and(|s| s == "scaffold-linux") {
+        return scaffold_linux(&arguments[1..]);
     }
     let mut named = Vec::new();
     let mut file = None;
@@ -119,6 +126,24 @@ fn run() -> Result<ExitCode, String> {
     } else {
         ExitCode::from(1)
     })
+}
+
+fn scaffold_linux(args: &[String]) -> Result<ExitCode, String> {
+    let [path, package_flag, package, id_flag, id, title_flag, title] = args else {
+        return Err(
+            "usage: fusuma-doctor scaffold-linux PATH --package NAME --app-id ID --title TITLE"
+                .into(),
+        );
+    };
+    if package_flag != "--package" || id_flag != "--app-id" || title_flag != "--title" {
+        return Err(
+            "usage: fusuma-doctor scaffold-linux PATH --package NAME --app-id ID --title TITLE"
+                .into(),
+        );
+    }
+    scaffold::create(std::path::Path::new(path), package, id, title)?;
+    println!("Created Linux Wayland starter at {path}; review README.md before building.");
+    Ok(ExitCode::SUCCESS)
 }
 
 /// Inspect an operator-supplied snapshot only; never invoke adb or print device identifiers.
