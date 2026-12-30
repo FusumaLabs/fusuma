@@ -23,11 +23,21 @@ export def validate-manifest [manifest: record, policy: record, arch: string] {
     }
 }
 
+# This is a deliberately narrow reviewed desktop contract, not a general desktop
+# file parser. Reject additional groups and keys, including alternate launch
+# mechanisms, rather than assuming how a target shell resolves ambiguity.
 export def validate-desktop [desktop: string] {
-    let lines = ($desktop | lines | each {|line| $line | str trim })
-    let commands = ($lines | where {|line| $line | str starts-with 'Exec=' })
-    if $commands != ['Exec=fusuma-lomiri'] or ('X-Lomiri-Touch=true' not-in $lines) {
-        error make {msg: 'desktop entry must launch the Fusuma binary with Lomiri touch enabled'}
+    let lines = ($desktop | lines | each {|line| $line | str trim } | where {|line| ($line | is-not-empty) and not ($line | str starts-with '#') })
+    let reviewed = [
+        'Name=Fusuma showcase'
+        'Exec=fusuma-lomiri'
+        'Icon=showcase.svg'
+        'Terminal=false'
+        'Type=Application'
+        'X-Lomiri-Touch=true'
+    ]
+    if ($lines | first) != '[Desktop Entry]' or ($lines | skip 1 | sort) != ($reviewed | sort) {
+        error make {msg: 'desktop entry must contain exactly the reviewed Fusuma launch keys in one section'}
     }
 }
 

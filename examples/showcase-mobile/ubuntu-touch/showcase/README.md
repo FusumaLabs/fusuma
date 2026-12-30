@@ -44,6 +44,14 @@ The path must be the *actual* output location for the provisioned Clickable
 version and must not already exist. The command invokes Clickable, requires that
 path to be created, checks the built archive's identity, AppArmor policy, desktop
 entry and ELF architecture, then invokes `click-review` and hashes the package.
+The desktop-entry check is intentionally narrower than a general desktop parser:
+it accepts only one `[Desktop Entry]` section and exactly the six reviewed
+`Name`, `Exec`, `Icon`, `Terminal`, `Type`, and `X-Lomiri-Touch` lines (in any
+order, with comments and blank lines allowed). Extra keys, other sections,
+duplicates, or changed values fail closed; changing that contract requires
+review. This prevents ambiguous launch declarations but does not establish how
+Lomiri actually launches or confines a process.
+
 The Rust build is locked/offline; Clickable's container preparation is separate
 and is not guaranteed offline. `armhf` may be selected instead of `arm64` when
 its SDK, linker and target cache have been prepared. Check an existing trusted
