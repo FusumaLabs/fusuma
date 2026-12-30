@@ -205,3 +205,103 @@ fn profile_path_trial() {
         after.runs - before.runs
     );
 }
+
+#[cfg(feature = "gpu-profile")]
+#[path = "admission_receipt.rs"]
+mod admission_receipt;
+
+// A fresh renderer, separate from both timing and the existing traffic pass. Each
+// row is keyed by set, including unused sets; zero rows cannot disappear silently.
+#[cfg(feature = "gpu-profile")]
+#[test]
+#[ignore = "separate required-GPU admission set distribution, not timing"]
+fn profile_admission_sets() {
+    use admission_receipt::{Snapshot, window};
+
+    let (case, trial, name) = configuration();
+    assert!(
+        trial.admission,
+        "set distribution requires admission or both"
+    );
+    let count = frames();
+    exact_parity(case, trial, count);
+    let mut r = sumie::gpu::Gpu::new(W, H).expect("GPU adapter required");
+    trial.apply(&mut r);
+    report_adapter(case, r.device());
+    let target = shown(r.device(), r.texture().format());
+    for i in 0..WARM {
+        draw(&mut r, &paths(case, i));
+        let index = present_sumie(&r, &target);
+        wait_for(r.device(), index);
+        r.status().expect("GPU failed");
+    }
+    let read = |r: &sumie::gpu::Gpu| -> [Snapshot; 256] {
+        std::array::from_fn(|set| {
+            let trace = r
+                .path_cache_admission_set_trace(set)
+                .expect("admission enabled and set in range");
+            Snapshot {
+                observations: trace.observations,
+                repeats: trace.repeats,
+                collisions: trace.collisions,
+                evictions: trace.evictions,
+                occupied: trace.occupied,
+            }
+        })
+    };
+    let before = read(&r);
+    let misses_before = r.trace().path_misses;
+    for i in WARM..WARM + count {
+        draw(&mut r, &paths(case, i));
+        let index = present_sumie(&r, &target);
+        wait_for(r.device(), index);
+        r.status().expect("GPU failed");
+    }
+    let after = read(&r);
+    let misses = r
+        .trace()
+        .path_misses
+        .checked_sub(misses_before)
+        .expect("path misses reset");
+    let rows = std::array::from_fn::<_, 256, _>(|set| {
+        window(before[set], after[set]).expect("invalid admission counters")
+    });
+    let observations = rows
+        .iter()
+        .try_fold(0_u64, |sum, row| sum.checked_add(row.observations))
+        .expect("observation total overflow");
+    assert!(
+        observations <= misses,
+        "admission observations cannot exceed path misses"
+    );
+    println!(
+        "ADMISSION_SETS_BEGIN case={} trial={} profile=true frames={} warm={} sets=256 ways=4 completion=external_copy_wait path_misses={} observations={} scope=kept_admission_only",
+        case.name(),
+        name,
+        count,
+        WARM,
+        misses,
+        observations
+    );
+    for (set, (row, warm)) in rows.iter().zip(before.iter()).enumerate() {
+        println!(
+            "ADMISSION_SET set={} warm_observations={} warm_repeats={} warm_collisions={} warm_evictions={} occupied_before={} observations={} repeats={} collisions={} evictions={} occupied_after={}",
+            set,
+            warm.observations,
+            warm.repeats,
+            warm.collisions,
+            warm.evictions,
+            row.occupied_before,
+            row.observations,
+            row.repeats,
+            row.collisions,
+            row.evictions,
+            row.occupied_after
+        );
+    }
+    println!(
+        "ADMISSION_SETS_END case={} trial={} rows=256",
+        case.name(),
+        name
+    );
+}
