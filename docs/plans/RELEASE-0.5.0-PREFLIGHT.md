@@ -73,6 +73,8 @@ procedure.
    prerequisites before any later authorized tagging or publication. The local
    preparation scripts never perform those actions.
 
+The separate published-version Tectum snapshot consistency guard and its trust boundary are documented in [TECTUM-PUBLISHED-GUARD.md](TECTUM-PUBLISHED-GUARD.md). It requires independently audited public registry checksums and effective Cargo configuration; it is not the consumer build or evidence of publication.
+
 ## Focused regression evidence
 
 `nu scripts/tests/test_release_preflight.nu` exercises synthetic clean Git
