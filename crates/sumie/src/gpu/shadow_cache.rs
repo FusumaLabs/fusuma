@@ -1,4 +1,4 @@
-//! One bounded, opacity-specific ordinary-shadow RunSink. No GPU atlas state is retained.
+//! A bounded, opacity-specific ordinary-shadow RunSink cache. No GPU atlas state is retained.
 
 use alloc::vec::Vec;
 use fusuma_render::{Color, Rect, Shadow};
@@ -6,8 +6,9 @@ use fusuma_render::{Color, Rect, Shadow};
 use crate::cpu::{RunSink, SinkRun};
 use crate::raster::soft::Soft;
 
-/// The retained logical bytes of runs, alpha and colors, excluding allocator capacity and struct overhead.
+/// Retained vector capacity in bytes, excluding allocator metadata and temporary replay copies.
 const BUDGET: usize = 64 * 1024;
+const ENTRIES: usize = 4;
 /// Prevent rasterizing a huge complete reach merely to cache it.
 const MAX_AREA: i64 = 256 * 256;
 
@@ -82,7 +83,7 @@ impl Candidate {
 
 #[derive(Debug, Default)]
 pub(super) struct Cache {
-    entry: Option<Entry>,
+    entries: [Option<Entry>; ENTRIES],
     hits: u64,
 }
 
@@ -95,6 +96,16 @@ struct Entry {
 }
 
 impl Cache {
+    fn retained_capacity(&self) -> usize {
+        self.entries
+            .iter()
+            .flatten()
+            .map(|entry| {
+                entry.runs.capacity() * core::mem::size_of::<SinkRun>() + entry.alpha.capacity()
+            })
+            .sum()
+    }
+
     pub fn hits(&self) -> u64 {
         self.hits
     }
@@ -102,7 +113,11 @@ impl Cache {
     /// Copy the retained exact alpha runs, translated as integers and with a new opaque RGB.
     /// Failure to reserve or represent every run is a miss, before any draw is queued.
     pub fn get(&mut self, candidate: Candidate, color: Color) -> Option<RunSink> {
-        let entry = self.entry.as_ref().filter(|e| e.key == candidate.key)?;
+        let index = self
+            .entries
+            .iter()
+            .position(|e| e.as_ref().is_some_and(|entry| entry.key == candidate.key))?;
+        let entry = self.entries[index].as_ref()?;
         let dx = i64::from(candidate.anchor.0) - i64::from(entry.anchor.0);
         let dy = i64::from(candidate.anchor.1) - i64::from(entry.anchor.1);
         let mut sink = RunSink::default();
@@ -118,11 +133,13 @@ impl Cache {
         sink.alpha.extend_from_slice(&entry.alpha);
         sink.colors
             .push(Color::rgba(color.r, color.g, color.b, 255));
+        // Only a successful replay is a use. Most-recent entry stays at index zero.
+        self.entries[..=index].rotate_right(1);
         self.hits = self.hits.saturating_add(1);
         Some(sink)
     }
 
-    /// Retain only a bounded, single-color successful capture. An oversized capture leaves the old entry alone.
+    /// Retain only bounded, single-color captures; oversized or failed allocations leave the cache alone.
     pub fn insert(&mut self, candidate: Candidate, sink: &RunSink) {
         let Some(bytes) = sink
             .runs
@@ -149,7 +166,33 @@ impl Cache {
         }
         runs.extend_from_slice(&sink.runs);
         alpha.extend_from_slice(&sink.alpha);
-        self.entry = Some(Entry {
+        let Some(capacity) = runs
+            .capacity()
+            .checked_mul(core::mem::size_of::<SinkRun>())
+            .and_then(|n| n.checked_add(alpha.capacity()))
+        else {
+            return;
+        };
+        if capacity > BUDGET {
+            return;
+        }
+        if let Some(index) = self
+            .entries
+            .iter()
+            .position(|e| e.as_ref().is_some_and(|entry| entry.key == candidate.key))
+        {
+            self.entries[index..].rotate_left(1);
+            self.entries[ENTRIES - 1] = None;
+        }
+        // Drop least-recent entries until both the entry count and retained allocation fit.
+        while self.entries[ENTRIES - 1].is_some() || self.retained_capacity() > BUDGET - capacity {
+            let Some(index) = self.entries.iter().rposition(Option::is_some) else {
+                return;
+            };
+            self.entries[index] = None;
+        }
+        self.entries.rotate_right(1);
+        self.entries[0] = Some(Entry {
             key: candidate.key,
             anchor: candidate.anchor,
             runs,
@@ -220,6 +263,66 @@ mod tests {
             .expect("whole reach");
         assert!(cache.get(taller, shadow.color).is_none());
         assert_eq!(cache.hits(), 1);
+    }
+
+    #[test]
+    fn alternating_styles_keep_exact_runs_after_warmup() {
+        let rect = Rect::new(26, 28, 24, 19);
+        let a = Shadow::drop(7, 2, 137);
+        let b = Shadow::drop(9, 2, 137);
+        let mut cache = Cache::default();
+        for (index, shadow) in [a, b, a, b, a, b].into_iter().enumerate() {
+            let candidate = Candidate::new(rect, 8, shadow, (0, 0), CLIP).expect("whole reach");
+            let fresh = captured(rect, 8, shadow);
+            match cache.get(candidate, shadow.color) {
+                Some(replay) => {
+                    assert!(index >= 2, "cold style unexpectedly hit");
+                    same_runs(&replay, &fresh);
+                }
+                None => {
+                    assert!(index < 2, "warm alternating style was evicted");
+                    cache.insert(candidate, &fresh);
+                }
+            }
+        }
+        assert_eq!(cache.hits(), 4);
+    }
+
+    #[test]
+    fn bounded_lru_keeps_recent_style_and_enforces_capacity_budget() {
+        let rect = Rect::new(26, 28, 24, 19);
+        let shadows = [1, 2, 3, 4, 5].map(|blur| Shadow::drop(blur, 2, 137));
+        let candidates = shadows
+            .map(|shadow| Candidate::new(rect, 8, shadow, (0, 0), CLIP).expect("whole reach"));
+        let mut cache = Cache::default();
+        for (candidate, shadow) in candidates[..4].iter().zip(&shadows[..4]) {
+            cache.insert(*candidate, &captured(rect, 8, *shadow));
+            assert!(cache.retained_capacity() <= BUDGET);
+        }
+        assert!(cache.get(candidates[0], shadows[0].color).is_some());
+        cache.insert(candidates[4], &captured(rect, 8, shadows[4]));
+        assert!(cache.get(candidates[1], shadows[1].color).is_none());
+        assert!(cache.get(candidates[0], shadows[0].color).is_some());
+        assert!(cache.get(candidates[4], shadows[4].color).is_some());
+        assert!(cache.retained_capacity() <= BUDGET);
+
+        let mut large = captured(rect, 8, shadows[0]);
+        large.alpha.resize(BUDGET / 3, 42);
+        let mut capacity_cache = Cache::default();
+        for candidate in candidates {
+            capacity_cache.insert(candidate, &large);
+            assert!(capacity_cache.retained_capacity() <= BUDGET);
+        }
+        assert!(
+            capacity_cache
+                .get(candidates[0], shadows[0].color)
+                .is_none()
+        );
+        assert!(
+            capacity_cache
+                .get(candidates[4], shadows[4].color)
+                .is_some()
+        );
     }
 
     #[test]

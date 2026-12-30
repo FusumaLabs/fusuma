@@ -5349,7 +5349,9 @@ fn regression_shadow_cache_trial_exact_replay_and_fallbacks() {
     scene(&mut trial);
     full.flush();
     trial.flush();
-    assert_eq!(trial.shadow_cache_trial_hits(), 2);
+    // Both opacity-specific styles survive the first frame: the next scene
+    // hits twice for opacity 137 and once for opacity 138.
+    assert_eq!(trial.shadow_cache_trial_hits(), 4);
     assert_eq!(full.read(), trial.read(), "retained CPU runs after resize");
     trial.set_shadow_cache_trial(false);
     scene(&mut trial);
