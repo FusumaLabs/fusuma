@@ -74,11 +74,31 @@ export def validate_payload [inventory: record, payload: string] {
     $inventory | insert staged_payload ($before | merge {format: 'ELF64-little-endian' machine: 'AArch64' scope: 'operator-supplied-header-only-not-bound-to-deb'})
 }
 
-def main [--commit: string, --epoch: int, --lockfile: string, --archive: string, --package: string, --validate-deb, --staged-payload: string] {
+# Reader is an operator-built, trusted executable from librem_deb_member.rs. The reader
+# compares the package stream to the staged file without extracting archive paths.
+export def bind_payload [inventory: record, package: string, payload: string, reader: string] {
+    if ('deb_declared_metadata' not-in $inventory) or ('staged_payload' not-in $inventory) {
+        error make {msg: 'binding requires declared metadata and staged ELF checks'}
+    }
+    let deb = (artifact $package)
+    let staged = (artifact $payload)
+    if $deb != $inventory.deb_package or $staged.sha256 != $inventory.staged_payload.sha256 or $staged.bytes != $inventory.staged_payload.bytes {
+        error make {msg: 'binding inputs do not match inventory'}
+    }
+    if ($reader | path type) != 'file' { error make {msg: 'binding reader must be a regular file'} }
+    let result = (do { ^($reader | path expand) ($package | path expand) ($payload | path expand) } | complete)
+    if $result.exit_code != 0 { error make {msg: 'bounded package member inspection failed'} }
+    if (artifact $package) != $deb or (artifact $payload) != $staged { error make {msg: 'binding inputs changed during inspection'} }
+    $inventory | insert packaged_payload_binding {member: 'usr/bin/fusuma-showcase-mobile' scope: 'unique-regular-member-matches-staged-bytes-narrow-tar-only' reader: 'operator-supplied-librem-deb-member'}
+}
+
+def main [--commit: string, --epoch: int, --lockfile: string, --archive: string, --package: string, --validate-deb, --staged-payload: string, --bind-reader: string] {
     if $commit == null or $epoch == null or $lockfile == null or $archive == null or $package == null {
         error make {msg: 'supply --commit --epoch --lockfile --archive --package'}
     }
     let inventory = (manifest $commit $epoch $lockfile $archive $package)
     let checked = (if $validate_deb { validate_deb $inventory $package } else { $inventory })
-    (if $staged_payload != null { validate_payload $checked $staged_payload } else { $checked }) | to json --indent 2
+    let staged = (if $staged_payload != null { validate_payload $checked $staged_payload } else { $checked })
+    if $bind_reader != null and (not $validate_deb or $staged_payload == null) { error make {msg: '--bind-reader requires --validate-deb and --staged-payload'} }
+    (if $bind_reader != null { bind_payload $staged $package $staged_payload $bind_reader } else { $staged }) | to json --indent 2
 }
