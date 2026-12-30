@@ -181,13 +181,11 @@ def main [--source: path --commit: string --latency-binary: path --latency-sha: 
             $runs = ($runs ++ [$row])
         }
     }
-    mut profiles = []
-    for t in [off $trial] {
+    let profiles = ([off $trial] | each {|t|
         let r = (run-child $prof $profile_sha $PROFILE (envs $case $t $frames) $timeout ($raw | path join $"profile-($t).json"))
         let counters = (parse-profile $r $case $t $frames $adapter)
-        let row = ($r | insert trial $t | insert counters $counters)
-        $profiles = ($profiles ++ [$row])
-    }
+        $r | insert trial $t | insert counters $counters
+    })
     let calibration = (if $calibrate_delay_us != 0 {
         mut cal_runs = []
         mut shifts = []
