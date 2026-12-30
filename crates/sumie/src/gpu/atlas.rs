@@ -164,6 +164,32 @@ mod tests {
     }
 
     #[test]
+    fn regression_cycling_at_exact_rotation_boundary() {
+        let mut a = Atlas::new(100, 64);
+        for generation in 0..3 {
+            assert_eq!(a.generation, generation);
+            assert_eq!(a.put(&[1; 4]), Some(100));
+            a.glyphs.insert(7, 100);
+            a.pictures.insert(8, (104, 1, 1));
+            assert_eq!(a.put(&[2; 52]), Some(104));
+            // Exactly one eighth remains: the next draw must not rotate yet.
+            assert!(!a.nearly_full());
+            assert_eq!(a.put(&[3; 4]), Some(156));
+            assert!(a.nearly_full());
+            assert_eq!(a.upload().unwrap().1.len(), 60);
+            a.uploaded();
+            assert!(a.upload().is_none());
+            a.empty();
+            assert_eq!(a.generation, generation + 1);
+            assert!(a.glyphs.is_empty());
+            assert!(a.pictures.is_empty());
+            assert!(a.upload().is_none());
+        }
+        assert_eq!(a.put(&[9; 3]), Some(100));
+        assert_eq!(a.upload(), Some((100, [9, 9, 9, 0].as_slice())));
+    }
+
+    #[test]
     fn emptied_it_starts_again_and_forgets_its_glyphs() {
         let mut a = Atlas::new(0, 64);
         a.glyphs.insert(7, 0);

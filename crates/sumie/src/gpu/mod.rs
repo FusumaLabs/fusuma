@@ -3707,6 +3707,60 @@ mod compact_path_tests;
 mod tests {
     use super::*;
 
+    #[test]
+    fn regression_atlas_cycling_restages_kept_path_only_after_rotation() {
+        let mut g = match Gpu::new(8, 8) {
+            Ok(g) => g,
+            Err(e) if std::env::var_os("SUMIE_GPU_REQUIRED").is_some() => panic!("{e}"),
+            Err(e) => {
+                std::eprintln!("atlas cycling test skipped: {e}");
+                return;
+            }
+        };
+        g.keep_at_most(64);
+        let base = g.room as u32;
+        let mut hot = kept::Cut {
+            bytes: alloc::vec![3; 4],
+            ..kept::Cut::default()
+        };
+        for generation in 0..3 {
+            let before = g.sent();
+            g.atlas_path(&mut hot);
+            assert_eq!(hot.atlas, Some((generation, base)));
+            g.atlas_path(&mut hot);
+            assert_eq!(
+                g.glyphs.as_ref().unwrap().atlas.upload().unwrap().1.len(),
+                4
+            );
+            let mut fill = kept::Cut {
+                bytes: alloc::vec![4; 52],
+                ..kept::Cut::default()
+            };
+            g.atlas_path(&mut fill);
+            g.atlas_room();
+            assert_eq!(g.glyphs.as_ref().unwrap().atlas.generation, generation);
+            let mut last = kept::Cut {
+                bytes: alloc::vec![5; 4],
+                ..kept::Cut::default()
+            };
+            g.atlas_path(&mut last);
+            g.atlas_room();
+            assert_eq!(g.glyphs.as_ref().unwrap().atlas.generation, generation + 1);
+            assert_eq!(g.sent() - before, 60, "pending bytes go up before reset");
+            assert!(g.glyphs.as_ref().unwrap().atlas.upload().is_none());
+            // `hot` keeps its CPU coverage and old generation across the reset.
+            assert_eq!(hot.atlas, Some((generation, base)));
+        }
+        let before = g.sent();
+        g.atlas_path(&mut hot);
+        assert_eq!(hot.atlas, Some((3, base)));
+        g.flush();
+        assert_eq!(g.sent() - before, 4);
+        g.atlas_path(&mut hot);
+        g.flush();
+        assert_eq!(g.sent() - before, 4, "same-generation hit stays resident");
+    }
+
     #[cfg(feature = "gpu-profile")]
     #[test]
     fn regression_atlas_path_budget_and_oversized_immediate_upload() {
