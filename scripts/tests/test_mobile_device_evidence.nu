@@ -17,8 +17,9 @@ def fixture [profile: string] {
     'synthetic-capture' | save $capture
     let evidence = {path: $capture, sha256: (open --raw $capture | hash sha256)}
     let shell = if ($profile | str starts-with 'linux-') { $profile | str substring 6.. } else { 'native' }
+    let target = if $profile == 'ios' { 'aarch64-apple-ios' } else { 'synthetic' }
     let cases = ($REQUIRED | each {|name| {name: $name, result: pass, observation: synthetic, evidence: $evidence} })
-    {dir: $dir, doc: {schema: 1, commit: $COMMIT, profile: $profile, device: {kind: physical}, model: synthetic, architecture: arm64, os_version: synthetic, shell: $shell, compositor: synthetic, operator: synthetic, executed_at: synthetic, build_command: synthetic, rustc: synthetic, target: synthetic, renderer: synthetic, distribution: synthetic, binary: $entry, lockfile: $lockfile, scenarios: $cases}}
+    {dir: $dir, doc: {schema: 1, commit: $COMMIT, profile: $profile, device: {kind: physical}, model: synthetic, architecture: arm64, os_version: synthetic, shell: $shell, compositor: synthetic, operator: synthetic, executed_at: synthetic, build_command: synthetic, rustc: synthetic, target: $target, renderer: synthetic, distribution: synthetic, binary: $entry, lockfile: $lockfile, scenarios: $cases}}
 }
 def check [f: record] { verify ($f.doc | to json --raw | into binary) $COMMIT $f.doc.profile }
 def 'test mobile: each profile yields only self-reported inventory' [] {
@@ -38,6 +39,16 @@ def 'test mobile: skipped missing duplicate simulator or wrong identity fails' [
     assert (rejected {|| verify ($f.doc | to json --raw | into binary) $COMMIT linux-plasma })
     rm -r $f.dir
 }
+def 'test mobile: physical ios rejects simulator and foreign targets' [] {
+    let f = (fixture ios)
+    let device = ($f | update doc.target aarch64-apple-ios)
+    assert equal (check $device).outcome 'complete-self-reported-inventory-unverified'
+    for target in [aarch64-apple-ios-sim x86_64-apple-ios aarch64-linux-android aarch64-unknown-linux-gnu] {
+        assert (rejected {|| check ($device | update doc.target $target) })
+    }
+    rm -r $f.dir
+}
+
 def 'test mobile: source artifacts cannot masquerade as scenario capture' [] {
     let f = (fixture android)
     assert equal (check $f).outcome 'complete-self-reported-inventory-unverified'

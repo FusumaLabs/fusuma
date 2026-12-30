@@ -42,6 +42,11 @@ export def verify [receipt_bytes: binary, expected_commit: string, expected_prof
     for key in [model architecture os_version shell compositor operator executed_at build_command rustc target renderer] {
         text ($r | get -o $key) $key
     }
+    # This project builds physical iOS devices with this Rust target; simulator
+    # targets cannot substantiate a receipt that claims a physical device.
+    if $expected_profile == 'ios' and $r.target != 'aarch64-apple-ios' {
+        error make {msg: 'physical iOS receipt requires aarch64-apple-ios target'}
+    }
     if ($expected_profile | str starts-with 'linux-') {
         let shell = ($expected_profile | str substring 6..)
         if ($r.shell | str lowercase) != $shell { error make {msg: 'shell does not match profile'} }
