@@ -1568,16 +1568,19 @@ impl Wrap {
         // fraction required by any item, including partial and offset spans.
         // Keep the fraction exact until cumulative track boundaries are rounded:
         // rounding each track's contribution independently changes the total.
-        // Auto/minmax tracks have separate intrinsic growth rules and stay on
-        // the general path below until their interaction is solved.
+        // A fixed/fixed minmax track reaches its fixed growth limit in a
+        // max-content grid, before the flexible tracks resolve. Auto tracks
+        // have separate intrinsic growth rules and remain on the general path.
         if natural && (1..=8).contains(&cols) {
             let active = &tracks[..usize::from(cols)];
-            if active
+            if active.iter().all(|track| {
+                matches!(
+                    track.size(),
+                    TrackSize::Fixed(_) | TrackSize::MinMax(_, _) | TrackSize::Fill(_)
+                )
+            }) && active
                 .iter()
-                .all(|track| matches!(track.size(), TrackSize::Fixed(_) | TrackSize::Fill(_)))
-                && active
-                    .iter()
-                    .any(|track| matches!(track.size(), TrackSize::Fill(_)))
+                .any(|track| matches!(track.size(), TrackSize::Fill(_)))
             {
                 let (mut numerator, mut denominator) = (0u64, 1u64);
                 self.each(kids, |n, col, span, _| {
@@ -1588,7 +1591,9 @@ impl Wrap {
                     let mut weight = 0u64;
                     for track in &active[col as usize..(col + span) as usize] {
                         match track.size() {
-                            TrackSize::Fixed(px) => fixed = fixed.saturating_add(u32::from(px)),
+                            TrackSize::Fixed(px) | TrackSize::MinMax(_, px) => {
+                                fixed = fixed.saturating_add(u32::from(px));
+                            }
                             TrackSize::Fill(fr) => weight += u64::from(fr),
                             _ => unreachable!(),
                         }
@@ -1605,7 +1610,7 @@ impl Wrap {
                 let mut w = [0u32; 8];
                 for (width, track) in w.iter_mut().zip(active) {
                     match track.size() {
-                        TrackSize::Fixed(px) => *width = u32::from(px),
+                        TrackSize::Fixed(px) | TrackSize::MinMax(_, px) => *width = u32::from(px),
                         TrackSize::Fill(fr) => {
                             cumulative += u64::from(fr);
                             let boundary = (numerator * cumulative + denominator / 2) / denominator;
@@ -4509,6 +4514,62 @@ mod tests {
         };
         let cols = wrap.cols(&Kids(&[child]), u32::MAX, true, None);
         assert_eq!(cols.width(0), u32::MAX / 2);
+    }
+
+    #[test]
+    fn regression_intrinsic_fixed_minmax_and_fill_max_content() {
+        let spanning = |width, span, margin| Cell {
+            span,
+            margin: [margin, 0, 0, 0],
+            ..cell(width, 10)
+        };
+        let mut tracks = [Track::AUTO; 8];
+        tracks[..2].copy_from_slice(&[Track::minmax(20, 100).unwrap(), Track::fill(1)]);
+        let wrap = Wrap {
+            tracks,
+            ..Wrap::grid(2, 0)
+        };
+        let separate = [cell(80, 10), cell(10, 10)];
+        let cols = wrap.cols(&Kids(&separate), 1000, true, None);
+        assert_eq!([cols.width(0), cols.width(1)], [100, 10]);
+        let cols = wrap.cols(&Kids(&[spanning(150, 2, 0)]), 1000, true, None);
+        assert_eq!([cols.width(0), cols.width(1)], [100, 50]);
+        let empty = wrap.cols(&Kids(&[]), 1000, true, None);
+        assert_eq!([empty.width(0), empty.width(1)], [100, 0]);
+        // A definite width still uses the normal min-to-max growth algorithm.
+        let definite = wrap.cols(&Kids(&separate), 70, false, None);
+        assert_eq!([definite.width(0), definite.width(1)], [70, 0]);
+
+        // The fixed growth limit is equivalent to a fixed track for this
+        // intrinsic subset, including competing spans, gaps, margins and ratios.
+        let inputs = [cell(0, 10), spanning(74, 2, 3), spanning(125, 3, 5)];
+        for (min, max) in [(0, 1), (20, 100), (90, 10)] {
+            for i in 0..3 {
+                let mut bounded = [Track::fill(2), Track::fill(3), Track::fill(1)];
+                bounded[i] = Track::minmax(min, max).unwrap();
+                let mut fixed = bounded;
+                fixed[i] = Track::fixed(min.max(max));
+                let mut bounded_tracks = [Track::AUTO; 8];
+                let mut fixed_tracks = [Track::AUTO; 8];
+                bounded_tracks[..3].copy_from_slice(&bounded);
+                fixed_tracks[..3].copy_from_slice(&fixed);
+                let b = Wrap {
+                    tracks: bounded_tracks,
+                    ..Wrap::grid(3, 4)
+                };
+                let f = Wrap {
+                    tracks: fixed_tracks,
+                    ..Wrap::grid(3, 4)
+                };
+                let bc = b.cols(&Kids(&inputs), 1000, true, None);
+                let fc = f.cols(&Kids(&inputs), 1000, true, None);
+                assert_eq!(
+                    [bc.width(0), bc.width(1), bc.width(2)],
+                    [fc.width(0), fc.width(1), fc.width(2)],
+                    "min={min} max={max} track={i}"
+                );
+            }
+        }
     }
 
     #[test]
