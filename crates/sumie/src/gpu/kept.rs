@@ -142,6 +142,14 @@ impl Kept {
         self.admission = enabled.then(super::admission::Admission::default);
     }
 
+    #[cfg(all(feature = "gpu-admission-trial", feature = "gpu-profile"))]
+    pub(super) fn admission_set_trace(
+        &self,
+        set: usize,
+    ) -> Option<super::admission::AdmissionSetTrace> {
+        self.admission.as_ref()?.set_trace(set)
+    }
+
     #[cfg(test)]
     pub(super) fn benchmark_usage(&self) -> (usize, usize) {
         (self.map.len(), self.bytes)
@@ -331,6 +339,28 @@ mod tests {
         k.set_admission_trial(false);
         k.keep(&tri(200), None, &cut(4));
         assert!(k.get(&tri(200), None).is_some());
+    }
+
+    #[cfg(all(feature = "gpu-admission-trial", feature = "gpu-profile"))]
+    #[test]
+    fn trial_admission_set_trace_is_opt_in_and_resets() {
+        let mut k = Kept::default();
+        assert!(k.admission_set_trace(0).is_none());
+        k.set_admission_trial(true);
+        assert!(k.admission_set_trace(256).is_none());
+        let set = k.key(&tri(0), None) as usize % 256;
+        k.keep(&tri(0), None, &cut(4));
+        k.keep(&tri(0), None, &cut(4));
+        let trace = k.admission_set_trace(set).unwrap();
+        assert_eq!(
+            (trace.observations, trace.repeats, trace.occupied),
+            (2, 1, 1)
+        );
+        assert_eq!((trace.collisions, trace.evictions), (0, 0));
+        k.set_admission_trial(false);
+        assert!(k.admission_set_trace(set).is_none());
+        k.set_admission_trial(true);
+        assert_eq!(k.admission_set_trace(set).unwrap().observations, 0);
     }
 
     #[cfg(feature = "gpu-admission-trial")]

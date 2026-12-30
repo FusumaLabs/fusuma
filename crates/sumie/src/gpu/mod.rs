@@ -33,6 +33,8 @@ use crate::raster::cover;
 
 #[cfg(feature = "gpu-admission-trial")]
 mod admission;
+#[cfg(all(feature = "gpu-admission-trial", feature = "gpu-profile"))]
+pub use admission::AdmissionSetTrace;
 pub(crate) mod atlas;
 mod fade;
 mod kept;
@@ -693,6 +695,16 @@ impl Gpu {
     #[cfg(feature = "gpu-admission-trial")]
     pub fn set_path_cache_admission_trial(&mut self, enabled: bool) {
         self.kept.set_admission_trial(enabled);
+    }
+
+    /// Profiling-only admission filter counters for one of its 256 sets. Returns `None` when
+    /// admission is disabled or `set` is out of range. These are fingerprint observations, not
+    /// complete-path cache hit counts; ordinary cache hits do not enter the admission filter.
+    /// Enabling or disabling the trial resets the filter and these counters. Does not flush or wait.
+    #[cfg(all(feature = "gpu-admission-trial", feature = "gpu-profile"))]
+    #[must_use]
+    pub fn path_cache_admission_set_trace(&self, set: usize) -> Option<AdmissionSetTrace> {
+        self.kept.admission_set_trace(set)
     }
 
     /// Enables experimental compact instances for eligible path quads, off by default.
