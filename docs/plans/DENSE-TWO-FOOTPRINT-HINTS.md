@@ -31,3 +31,15 @@ stack bounds. Standalone test suites on Rust 1.90 and 1.100, a Thumb `no_std`
 compile and standalone strict Clippy are local controls. Runtime benchmarks,
 full workspace, browser/oracle and hosted checks remain required before
 performance claims or integration.
+
+`regression_dense_footprint_hint_matches_both_dimensions_after_eviction` is a
+`--lib` production-mutation control: all 4,096 six-placement sequences drawn
+from four multi-row footprints run separately at three and nine columns.
+An independent boolean-cell oracle checks each placement and every occupied bit;
+failed placements preserve scratch and all production search cursors. Named
+reachability assertions exercise an older-hint hit, matching width with a
+different height, matching height with a different width, and revisit of an
+evicted footprint. Eight separately compiled source mutants that match only one
+of the two dimensions (previous/older × width/height × narrow/wide) are each
+caught by this named test. These are local mutation controls, not a hosted
+mutation shard result, an unbounded proof, or a Kani verification verdict.

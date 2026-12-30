@@ -443,6 +443,93 @@ mod tests {
         }
     }
 
+    // Keep this a unit test: the production mutation profile runs `--lib`.
+    #[test]
+    fn regression_dense_footprint_hint_matches_both_dimensions_after_eviction() {
+        const ROWS: usize = 8;
+        for cols in [3usize, 9] {
+            let second_width = if cols > 8 { 8 } else { 2 };
+            let shapes = [(1, 2), (1, 3), (second_width, 2), (second_width, 3)];
+            let stride = if cols > 8 { 2 } else { 1 };
+            let mut older_hit = false;
+            let mut width_only_collision = false;
+            let mut height_only_collision = false;
+            let mut eviction_then_revisit = false;
+            // Every six-step word over four footprints, including A/B/A and A/B/C/A.
+            for mut word in 0..4usize.pow(6) {
+                let mut occupancy = [[false; 16]; ROWS];
+                let mut bytes = [0u8; ROWS * 2];
+                let taken = &mut bytes[..ROWS * stride];
+                let mut p = Packer::new(cols as u8, taken);
+                let mut evicted = None;
+                for _ in 0..6 {
+                    let (span, height) = shapes[word % shapes.len()];
+                    word /= shapes.len();
+                    let mut expected = None;
+                    'search: for row in 0..=ROWS - height {
+                        for col in 0..=cols - span {
+                            if occupancy[row..row + height]
+                                .iter()
+                                .all(|line| line[col..col + span].iter().all(|&used| !used))
+                            {
+                                expected = Some((row as u32, col as u32));
+                                for line in &mut occupancy[row..row + height] {
+                                    line[col..col + span].fill(true);
+                                }
+                                break 'search;
+                            }
+                        }
+                    }
+                    let current = (span as u32, height as u32);
+                    let previous = (p.previous.0, p.previous.1);
+                    let older = (p.older.0, p.older.1);
+                    let before = p;
+                    let mut bytes_before = [0; ROWS * 2];
+                    bytes_before[..taken.len()].copy_from_slice(taken);
+                    assert_eq!(p.place(taken, current.0, current.1), expected);
+                    if expected.is_some() {
+                        older_hit |= older == current && previous != current;
+                        width_only_collision |= previous.0 == current.0 && previous.1 != current.1;
+                        height_only_collision |= previous.1 == current.1 && previous.0 != current.0;
+                        eviction_then_revisit |= evicted == Some(current);
+                        if previous != current && older != current && older.0 != 0 {
+                            evicted = Some(older);
+                        }
+                    } else {
+                        assert_eq!(p.previous, before.previous);
+                        assert_eq!(p.older, before.older);
+                        assert_eq!(p.blocked, before.blocked);
+                        assert_eq!(p.from, before.from);
+                        assert_eq!(taken, &bytes_before[..ROWS * stride]);
+                    }
+                    for (r, line) in occupancy.iter().enumerate() {
+                        let mask = if stride == 1 {
+                            u16::from(taken[r])
+                        } else {
+                            u16::from_le_bytes([taken[2 * r], taken[2 * r + 1]])
+                        };
+                        for (c, &used) in line[..cols].iter().enumerate() {
+                            assert_eq!((mask & (1 << c)) != 0, used);
+                        }
+                    }
+                }
+            }
+            assert!(older_hit, "older footprint reached: {cols} columns");
+            assert!(
+                width_only_collision,
+                "same width, different height: {cols} columns"
+            );
+            assert!(
+                height_only_collision,
+                "same height, different width: {cols} columns"
+            );
+            assert!(
+                eviction_then_revisit,
+                "evicted footprint revisited: {cols} columns"
+            );
+        }
+    }
+
     #[test]
     fn too_few_rows_is_said_not_overrun() {
         let mut taken = [0u8; 2];
