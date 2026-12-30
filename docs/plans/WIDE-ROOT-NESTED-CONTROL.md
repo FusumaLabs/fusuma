@@ -1,0 +1,5 @@
+# Wide root with nested compact grid: standalone control
+
+`tree::extended_tree_tests::wide_root_with_nested_compact_grid_reuses_state_like_fresh` exercises a 20-column opt-in wide root at (11, 13). Its child at column 15 spans two columns and 2 → 1 → 2 rows. That child owns a two-column compact grid whose first child spans two rows. Expected integer rectangles are calculated from 10 px tracks: the compact follower stays in the second column, then the last child moves to the next row. The latter can overflow the compact owner's own height; it is not clipped by layout. Each stage compares all 42 rectangles and measured sizes to a newly constructed tree, while reusing the original tree and caller-owned track and wide-cursor storage.
+
+This controls one nested **compact** grid under one wide root, including the compact and wide row-span cursors together. It does not enable a wide template on a descendant, change `layout_extended_many`, establish toolkit-walk or general CSS/browser parity, or demonstrate device or performance qualification. The existing browser control is a separate single-root fixture.

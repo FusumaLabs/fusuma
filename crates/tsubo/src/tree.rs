@@ -4642,6 +4642,155 @@ mod extended_tree_tests {
     }
 
     #[test]
+    fn wide_root_with_nested_compact_grid_reuses_state_like_fresh() {
+        use crate::wrap::WideSpanSlot;
+
+        // The root has 37 children. Child 16 crosses column 15 and contains
+        // four children of its own, which use the compact grid cursor.
+        #[derive(Clone)]
+        struct NestedWide {
+            styles: [Style; 42],
+            sizes: [Size; 42],
+            rects: [Rect; 42],
+            dirty: [Dirty; 42],
+        }
+        impl Nodes for NestedWide {
+            type Id = usize;
+            fn style(&self, id: usize) -> Style {
+                self.styles[id]
+            }
+            fn parent(&self, id: usize) -> Option<usize> {
+                match id {
+                    0 => None,
+                    1..=37 => Some(0),
+                    _ => Some(16),
+                }
+            }
+            fn first_child(&self, id: usize) -> Option<usize> {
+                match id {
+                    0 => Some(1),
+                    16 => Some(38),
+                    _ => None,
+                }
+            }
+            fn next_sibling(&self, id: usize) -> Option<usize> {
+                match id {
+                    1..=36 | 38..=40 => Some(id + 1),
+                    _ => None,
+                }
+            }
+            fn measured(&self, id: usize) -> Size {
+                self.sizes[id]
+            }
+            fn set_measured(&mut self, id: usize, size: Size) {
+                self.sizes[id] = size;
+            }
+            fn rect(&self, id: usize) -> Rect {
+                self.rects[id]
+            }
+            fn set_rect(&mut self, id: usize, rect: Rect) {
+                self.rects[id] = rect;
+            }
+            fn dirty(&self, id: usize) -> Dirty {
+                self.dirty[id]
+            }
+            fn set_dirty(&mut self, id: usize, dirty: Dirty) {
+                self.dirty[id] = dirty;
+            }
+        }
+        fn tree(row_span: u8) -> NestedWide {
+            let mut styles = [Style::DEFAULT; 42];
+            styles[0] = Style {
+                width: Length::Fixed(200),
+                height: Length::Fixed(30),
+                cols: 20,
+                align: CrossAlign::Stretch,
+                ..Style::DEFAULT
+            };
+            styles[16] = Style {
+                cols: 2,
+                span: 2,
+                row_span,
+                rows: crate::style::Track::fixed(10),
+                align: CrossAlign::Stretch,
+                ..Style::DEFAULT
+            };
+            styles[38].row_span = 2;
+            NestedWide {
+                styles,
+                sizes: [Size::new(1, 2); 42],
+                rects: [Rect::new(7, 8, 9, 10); 42],
+                dirty: [Dirty::ALL; 42],
+            }
+        }
+        struct Storage {
+            output: [u32; 23],
+            scratch: [Scratch; 23],
+            spans: [WideSpanSlot<usize>; 20],
+            ended: [Option<(usize, u32)>; 20],
+            ahead_spans: [WideSpanSlot<usize>; 20],
+            ahead_ended: [Option<(usize, u32)>; 20],
+        }
+        impl Storage {
+            fn new() -> Self {
+                Self {
+                    output: [0; 23],
+                    scratch: [Scratch::default(); 23],
+                    spans: [WideSpanSlot::EMPTY; 20],
+                    ended: [None; 20],
+                    ahead_spans: [WideSpanSlot::EMPTY; 20],
+                    ahead_ended: [None; 20],
+                }
+            }
+        }
+        fn run(tree: &mut NestedWide, storage: &mut Storage) {
+            let columns = [Track::Fixed(10); 20];
+            let rows = [Track::Fixed(10); 3];
+            super::layout_extended_wide(
+                tree,
+                0,
+                Rect::new(11, 13, 200, 30),
+                ExtendedTracks {
+                    columns: &columns,
+                    rows: &rows,
+                },
+                ExtendedWorkspace {
+                    output: &mut storage.output,
+                    scratch: &mut storage.scratch,
+                },
+                super::WideWorkspace {
+                    columns: &mut storage.spans,
+                    ended: &mut storage.ended,
+                    ahead_columns: &mut storage.ahead_spans,
+                    ahead_ended: &mut storage.ahead_ended,
+                },
+            )
+            .unwrap();
+        }
+        let mut reused = tree(2);
+        let mut storage = Storage::new();
+        for (row_span, expected_height, follower_x) in [(2, 20, 181), (1, 10, 161), (2, 20, 181)] {
+            reused.styles[16].row_span = row_span;
+            run(&mut reused, &mut storage);
+            let mut fresh = tree(row_span);
+            run(&mut fresh, &mut Storage::new());
+            assert_eq!(reused.rects, fresh.rects, "row span {row_span}");
+            assert_eq!(reused.sizes, fresh.sizes, "row span {row_span}");
+            assert_eq!(reused.rects[16], Rect::new(161, 13, 20, expected_height));
+            assert_eq!(reused.rects[35], Rect::new(follower_x, 23, 10, 10));
+            assert_eq!(
+                &reused.rects[38..42],
+                &[
+                    Rect::new(161, 13, 10, 20),
+                    Rect::new(171, 13, 10, 10),
+                    Rect::new(171, 23, 10, 10),
+                    Rect::new(161, 33, 10, 10),
+                ]
+            );
+        }
+    }
+
+    #[test]
     fn extended_workspace_requirements_match_all_entry_points() {
         use super::{
             ExtendedIndexSlot, ExtendedRequirements, ExtendedTemplate, IndexedExtendedLayoutError,
