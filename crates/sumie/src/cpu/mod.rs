@@ -4,6 +4,8 @@
 #[cfg(feature = "text")]
 mod color;
 #[cfg(feature = "alloc")]
+pub mod effect_bounds;
+#[cfg(feature = "alloc")]
 mod filter;
 #[cfg(feature = "gpu")]
 pub(crate) use filter::{gpu_boxes, gpu_matrix};

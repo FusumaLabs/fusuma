@@ -3,26 +3,17 @@
 #![allow(clippy::unwrap_used)]
 
 use fusuma_render::{Color, Filter, Rect, Renderer};
+use sumie::effect_bounds::{Scope, plan};
 
 const WIDTH: u32 = 1024;
 const HEIGHT: u32 = 600;
 const FULL: Rect = Rect::new(0, 0, WIDTH, HEIGHT);
 
-fn frame(r: &mut sumie::Rgba, layer: Rect, content: Rect, offset: (i32, i32), clip: Rect) {
+fn frame(r: &mut sumie::Rgba, layer: Rect, content: Rect, filter: Filter, clip: Rect) {
     r.clear(Color::rgba(24, 43, 61, 190)).unwrap();
     r.save().unwrap();
     r.clip(clip).unwrap();
-    assert!(
-        r.push_filter_layer(
-            layer,
-            Filter::DropShadow {
-                offset,
-                sigma: 5,
-                color: Color::rgba(0, 0, 0, 160),
-            }
-        )
-        .unwrap()
-    );
+    assert!(r.push_filter_layer(layer, filter).unwrap());
     r.fill_rect(content, 10, Color::rgba(22, 80, 140, 180))
         .unwrap();
     r.pop_layer().unwrap();
@@ -41,19 +32,29 @@ fn regression_tight_group_bounds_match_full_and_fresh_after_reuse() {
         (Rect::new(48, 44, 224, 104), (0, 3), FULL),
     ] {
         let mut fresh = sumie::new(WIDTH, HEIGHT).unwrap();
-        frame(&mut full, FULL, content, offset, clip);
-        frame(&mut tight, content, content, offset, clip);
-        frame(&mut fresh, content, content, offset, clip);
-        assert_eq!(
-            sumie::rgba8(&full),
-            sumie::rgba8(&tight),
-            "full/tight {content:?} {offset:?}"
-        );
-        assert_eq!(
-            sumie::rgba8(&tight),
-            sumie::rgba8(&fresh),
-            "reused/fresh {content:?}"
-        );
+        for filter in [
+            Filter::Blur(5),
+            Filter::DropShadow {
+                offset,
+                sigma: 5,
+                color: Color::rgba(0, 0, 0, 160),
+            },
+        ] {
+            let planned = plan(content, filter, Scope::Isolated).unwrap();
+            frame(&mut full, FULL, content, filter, clip);
+            frame(&mut tight, planned.input, content, filter, clip);
+            frame(&mut fresh, planned.input, content, filter, clip);
+            assert_eq!(
+                sumie::rgba8(&full),
+                sumie::rgba8(&tight),
+                "full/planned {content:?} {filter:?}"
+            );
+            assert_eq!(
+                sumie::rgba8(&tight),
+                sumie::rgba8(&fresh),
+                "reused/fresh {content:?} {filter:?}"
+            );
+        }
     }
 }
 
@@ -65,7 +66,12 @@ fn full_vs_tight_group_shadow_cpu() {
     let content = Rect::new(48, 44, 224, 104);
     let mut full = sumie::new(WIDTH, HEIGHT).unwrap();
     let mut tight = sumie::new(WIDTH, HEIGHT).unwrap();
-    let draw = |r: &mut sumie::Rgba, layer| frame(r, layer, content, (0, 3), FULL);
+    let filter = Filter::DropShadow {
+        offset: (0, 3),
+        sigma: 5,
+        color: Color::rgba(0, 0, 0, 160),
+    };
+    let draw = |r: &mut sumie::Rgba, layer| frame(r, layer, content, filter, FULL);
     for _ in 0..4 {
         draw(&mut full, FULL);
         draw(&mut tight, content);
