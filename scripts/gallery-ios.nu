@@ -47,6 +47,16 @@ export def device-signing-plan [identity: string, bundle: string, team: string, 
     {identity: $identity, bundle: $bundle, team: $team, app_id: $app_id, get_task_allow: $get_task_allow}
 }
 
+# The extracted Platform property must be an array, not a string containing iOS.
+# Like the other decoded claims, this does not authenticate the profile.
+export def device-profile-platform [result: record] {
+    if $result.exit_code != 0 { error make {msg: 'profile platforms extraction failed'} }
+    let platforms = (try { $result.stdout | from json } catch { error make {msg: 'invalid profile platforms JSON'} })
+    if not (($platforms | describe) | str starts-with 'list') { error make {msg: 'profile platforms must be an array of strings'} }
+    if not ($platforms | all {|platform| ($platform | describe) == 'string' }) { error make {msg: 'profile platforms must be an array of strings'} }
+    if 'iOS' not-in $platforms { error make {msg: 'provisioning profile does not declare iOS'} }
+}
+
 # A missing debug entitlement means false; a failed extract, invalid JSON or wrong type is not absence.
 # This only inspects decoded claims and cannot authenticate the profile or its signing authority.
 export def device-profile-debug [result: record] {
@@ -93,8 +103,8 @@ def "main build-device" [--identity: string, --profile: path, --bundle-id: strin
         let raw = (do { ^security cms -D -i $profile } | complete)
         if $raw.exit_code != 0 { error make {msg: $'profile decode failed: ($raw.stderr)'} }
         $raw.stdout | save --raw $decoded
-        let platforms = (output-of (do { ^plutil -extract Platform json -o - $decoded } | complete) 'profile platforms' | from json)
-        if 'iOS' not-in $platforms { error make {msg: 'provisioning profile does not declare iOS'} }
+        let platforms = (do { ^plutil -extract Platform json -o - $decoded } | complete)
+        device-profile-platform $platforms
         let team = (output-of (do { ^plutil -extract TeamIdentifier.0 raw -o - $decoded } | complete) 'profile team')
         let app_id = (output-of (do { ^plutil -extract Entitlements.application-identifier raw -o - $decoded } | complete) 'profile application identifier')
         let expiration = (output-of (do { ^plutil -extract ExpirationDate raw -o - $decoded } | complete) 'profile expiration')

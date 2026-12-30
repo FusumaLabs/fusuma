@@ -1,7 +1,7 @@
 #!/usr/bin/env nu
 use std/assert
 use runner.nu *
-use ../gallery-ios.nu [device-signing-plan device-entitlements device-profile-debug]
+use ../gallery-ios.nu [device-signing-plan device-entitlements device-profile-debug device-profile-platform]
 
 const TEAM = 'A1B2C3D4E5'
 const BUNDLE = 'org.example.fusumagallery'
@@ -26,6 +26,19 @@ def 'test iOS device: invalid or mismatched signing claims are refused' [] {
     assert error {|| device-signing-plan 'identity' $BUNDLE 'bad-team' $APP_ID false }
     assert error {|| device-signing-plan 'identity' $BUNDLE $TEAM 'A1B2C3D4E5.*' false }
     assert error {|| device-signing-plan 'identity' $BUNDLE $TEAM 'ZZZZZZZZZZ.org.example.fusumagallery' false }
+}
+
+def 'test iOS device: profile platform requires an exact array element' [] {
+    device-profile-platform {exit_code: 0 stdout: '["iOS"]' stderr: ''}
+    device-profile-platform {exit_code: 0 stdout: '["macOS", "iOS"]' stderr: ''}
+    let scalar_error = (try { device-profile-platform {exit_code: 0 stdout: '"not-iOS"' stderr: ''}; 'accepted' } catch {|err| $err.msg })
+    assert equal $scalar_error 'profile platforms must be an array of strings'
+    for stdout in ['"not-iOS"' '"iOS"' '[]' '["not-iOS"]' '["iOS", null]' '["iOS", 1]' '{}' 'null' 'invalid'] {
+        assert error {|| device-profile-platform {exit_code: 0 stdout: $stdout stderr: ''} }
+    }
+    assert error {|| device-profile-platform {exit_code: 1 stdout: '["iOS"]' stderr: 'extract failed'} }
+    let source = (open --raw $SCRIPT)
+    assert ($source | str contains 'device-profile-platform $platforms')
 }
 
 def 'test iOS device: profile entitlement extraction fails closed' [] {
