@@ -12,6 +12,9 @@
 
 use crate::{Color, Shader, ShaderCx};
 
+/// Experimental checked WGSL emission; it does not select a GPU renderer.
+pub mod lowering;
+
 /// The most steps of one channel's program.
 pub const MAX_OPS: usize = 40;
 /// How deep parentheses and calls may nest.
