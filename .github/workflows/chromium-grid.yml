@@ -51,6 +51,28 @@ jobs:
           version: '0.116.1'
       - name: Validate workflow and capture controls
         run: nu scripts/tests/test_chromium_grid_workflow.nu
+      - name: Validate intrinsic minmax capture controls
+        run: nu scripts/tests/test_intrinsic_minmax_capture.nu
+      - name: Compare intrinsic minmax tracks with Tsubo
+        env:
+          EXPECTED_SHA: ${{ inputs.expected_sha }}
+          MINMAX_OUTPUT: ${{ runner.temp }}/fusuma-minmax-${{ github.run_id }}-${{ github.run_attempt }}
+        run: nu scripts/layout-browser/intrinsic-minmax-capture.nu "$EXPECTED_SHA" "$MINMAX_OUTPUT" /opt/google/chrome/chrome /usr/bin/timeout
+      - name: Preserve intrinsic minmax evidence on failure
+        if: always()
+        uses: actions/upload-artifact@v7
+        env:
+          MINMAX_OUTPUT: ${{ runner.temp }}/fusuma-minmax-${{ github.run_id }}-${{ github.run_attempt }}
+        with:
+          name: chromium-minmax-${{ github.sha }}-${{ github.run_attempt }}
+          path: |
+            ${{ env.MINMAX_OUTPUT }}/dom.html
+            ${{ env.MINMAX_OUTPUT }}/browser.stderr
+            ${{ env.MINMAX_OUTPUT }}/browser.json
+            ${{ env.MINMAX_OUTPUT }}/tsubo.json
+            ${{ env.MINMAX_OUTPUT }}/provenance.json
+          if-no-files-found: warn
+          retention-days: 14
       - name: Observe ancestor-derived wrapped-column heights
         if: ${{ github.event_name == 'workflow_dispatch' && inputs.ancestor_column }}
         env:

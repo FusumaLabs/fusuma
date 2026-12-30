@@ -20,6 +20,8 @@ qualification remain open. No browser comparison is claimed by this control.
 
 ## Independent browser check to run
 
+`chromium-grid.yml` now runs `intrinsic-minmax-capture.nu` on the exact dispatched SHA. It captures the two DOM fixtures under `host-browser/`, builds the checkout's actual `tsubo` library and a standalone `Wrap::cols` reporter with `rustc`, and fails unless the two browser track lists, grid border widths and child widths equal the stated geometry and the actual Tsubo track sizes. It saves DOM, Tsubo output and provenance on success or failure. A synthetic verifier test rejects mismatched tracks, widths, identities, missing or duplicated results, and non-headless or scaled browser data. Gitea has no qualified Chromium runner. This is a compact sizing check, not a toolkit/whole-tree parity gate.
+
 No browser was run for this change. Render this standalone HTML without adding
 body styles that constrain its width, then inspect computed track sizes and each
 border box with the browser's layout tools:
