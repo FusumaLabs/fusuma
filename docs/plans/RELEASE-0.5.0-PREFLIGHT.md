@@ -86,3 +86,29 @@ helper installs the pinned version with Cargo when necessary and checks the
 executable version. It is intended for disposable CI runners; local developers
 must make the same version available before running the test suite. This is not
 a real 0.5.0 candidate or device test.
+
+## Optional native-matrix snapshot consistency check
+
+After the exact candidate's native `full_matrix=true` CI dispatch, an operator
+may save a `gh run view <run-id> --attempt <attempt> --json databaseId,attempt,workflowName,event,headSha,status,conclusion,jobs` JSON snapshot and check it offline:
+
+```nu
+nu scripts/ci/release_native_matrix.nu /absolute/path/to/run.json --expected-sha '<full-candidate-sha>'
+```
+
+The helper requires a successful completed `CI` dispatch on the supplied SHA,
+exactly one successful `test (macos-latest)` job, and completed successful
+workspace-test and Doctor steps. A Darling-only, skipped, duplicate, missing,
+incomplete, or stale-SHA snapshot does not pass. This is a deliberately narrow
+schema check for the current workflow; its tests check the workflow names. A
+changed matrix name or step requires review, not a bypass. No snapshot is
+fetched or retained by this helper.
+
+**Trust boundary:** caller-supplied JSON is not authenticated. The snapshot does
+not include the dispatch's `full_matrix` input or independently prove a native
+host, test count, actual checkout, run ownership, or receipt freshness. Verify
+the source and attempt against GitHub and review the exact candidate workflow and
+logs independently; the helper does not establish full-matrix, CI, device,
+registry, release, or publication qualification. Windows and all other required
+jobs and release checks still require their own verification. Synthetic JSON
+used in tests is not official evidence.
