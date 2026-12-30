@@ -13,10 +13,14 @@
 #[derive(Clone, Copy, Debug)]
 pub struct Packer {
     cols: u8,
+    #[cfg(test)]
+    visited: usize,
     /// Every row before this one is full: where the search starts, so a long grid is not searched from the top each time.
     from: usize,
     /// A width-specific prefix whose rows have no contiguous opening of that width even for a one-row child.
-    blocked: [usize; Self::MAX_COLS as usize],
+    blocked: [usize; 8],
+    // Two exact footprints retain first-fit lower bounds. Eviction loses only a hint.
+    older: (u32, u32, u32),
     // Occupancy only grows: no identical footprint can start before its previous first-fit row.
     previous: (u32, u32, u32),
 }
@@ -32,8 +36,11 @@ impl Packer {
         taken.fill(0);
         Self {
             cols: cols.clamp(1, Self::MAX_COLS),
+            #[cfg(test)]
+            visited: 0,
             from: 0,
-            blocked: [0; Self::MAX_COLS as usize],
+            blocked: [0; 8],
+            older: (0, 0, 0),
             previous: (0, 0, 0),
         }
     }
@@ -54,8 +61,14 @@ impl Packer {
         let mut blocked = r;
         if rows > 1 && (self.previous.0, self.previous.1) == (span as u32, rows as u32) {
             r = r.max(self.previous.2 as usize);
+        } else if rows > 1 && (self.older.0, self.older.1) == (span as u32, rows as u32) {
+            r = r.max(self.older.2 as usize);
         }
         let (row, col) = 'found: loop {
+            #[cfg(test)]
+            {
+                self.visited += 1;
+            }
             let (top, below) = taken.get(r..r.checked_add(rows)?)?.split_first()?;
             let mut opening = false;
             for col in 0..=cols - span {
@@ -78,7 +91,7 @@ impl Packer {
         let placed_row = u32::try_from(row).ok()?;
         self.blocked[span - 1] = blocked;
         if rows > 1 {
-            self.previous = (span as u32, rows as u32, placed_row);
+            self.remember(span as u32, rows as u32, placed_row);
         }
         for t in &mut taken[row..row + rows] {
             *t |= mask << col;
@@ -87,6 +100,15 @@ impl Packer {
             self.from += 1;
         }
         Some((placed_row, col as u32))
+    }
+
+    // Matching rows may be retried, not skipped: there can be another opening
+    // to the right in that row. Occupancy must not be cleared between calls.
+    fn remember(&mut self, span: u32, rows: u32, row: u32) {
+        if (self.previous.0, self.previous.1) != (span, rows) {
+            self.older = self.previous;
+        }
+        self.previous = (span, rows, row);
     }
 
     // Two bytes per row, low byte first; no alignment requirement or allocation.
@@ -99,8 +121,14 @@ impl Packer {
         let mut row = self.from;
         if (self.previous.0, self.previous.1) == (span as u32, rows as u32) {
             row = row.max(self.previous.2 as usize);
+        } else if (self.older.0, self.older.1) == (span as u32, rows as u32) {
+            row = row.max(self.older.2 as usize);
         }
         let col = loop {
+            #[cfg(test)]
+            {
+                self.visited += 1;
+            }
             let start = row.checked_mul(2)?;
             let end = row.checked_add(rows)?.checked_mul(2)?;
             let lines = taken.get(start..end)?;
@@ -123,7 +151,7 @@ impl Packer {
             row = row.checked_add(1)?;
         };
         let result = (u32::try_from(row).ok()?, u32::try_from(col).ok()?);
-        self.previous = (span as u32, rows as u32, result.0);
+        self.remember(span as u32, rows as u32, result.0);
         let start = row.checked_mul(2)?;
         let end = row.checked_add(rows)?.checked_mul(2)?;
         for pair in taken.get_mut(start..end)?.as_chunks_mut::<2>().0 {
@@ -146,6 +174,8 @@ impl Packer {
 
 #[cfg(test)]
 mod tests {
+    extern crate std;
+
     use super::*;
 
     #[test]
@@ -271,6 +301,14 @@ mod tests {
                     let (span, rows) = match shape {
                         0 => (cols.saturating_sub(1).max(1), 2),
                         1 => [(cols, 2), (1, 1), (cols, 2), (1, 3)][step % 4],
+                        2 => [(1, 2), (1, 3)][step % 2],
+                        3 => [(1, 2), (1, 3), (1, 4)][step % 3],
+                        4 => [
+                            (cols, 1),
+                            (cols.saturating_sub(1).max(1), 1),
+                            (1, 2),
+                            (1, 1),
+                        ][step % 4],
                         _ => (span, rows),
                     };
                     let mut expected = None;
@@ -290,11 +328,14 @@ mod tests {
                     }
                     let mut before = [0; 48];
                     before[..taken.len()].copy_from_slice(taken);
-                    let previous = packer.previous;
+                    let snapshot = packer;
                     assert_eq!(packer.place(taken, span as u32, rows as u32), expected);
                     if expected.is_none() {
                         assert_eq!(taken, &before[..taken.len()]);
-                        assert_eq!(packer.previous, previous);
+                        assert_eq!(packer.previous, snapshot.previous);
+                        assert_eq!(packer.older, snapshot.older);
+                        assert_eq!(packer.blocked, snapshot.blocked);
+                        assert_eq!(packer.from, snapshot.from);
                     }
                     for (row, line) in occupied.iter().enumerate() {
                         let bits = if stride == 2 {
@@ -344,6 +385,62 @@ mod tests {
         assert_eq!(packer.place(&mut taken, 2, 2), Some((2, 0)));
         assert_eq!(packer.blocked[1], 0);
         assert_eq!(packer.place(&mut taken, 2, 1), Some((0, 1)));
+    }
+
+    #[test]
+    fn alternating_two_footprints_keep_both_search_hints() {
+        for cols in [3u8, 9] {
+            let mut taken = [0; 3200];
+            let mut p = Packer::new(cols, &mut taken);
+            let mut visited = 0usize;
+            if cols == 3 {
+                taken[0] = 0b011;
+                taken[1] = 0b100;
+            }
+            for i in 0..400 {
+                let (span, rows) = if cols == 3 {
+                    (1, if i % 2 == 0 { 2 } else { 3 })
+                } else {
+                    (if i % 2 == 0 { 8 } else { 7 }, 1)
+                };
+                let before = p.visited;
+                p.place(&mut taken, span, rows).unwrap();
+                visited += p.visited - before;
+            }
+            std::println!("{cols} columns: {visited} row visits / 400 placements");
+            assert!(visited < 2000, "{cols} columns visited {visited} rows");
+            if cols == 3 {
+                assert_eq!(p.place(&mut taken, 1, 1), Some((0, 2)));
+            } else {
+                assert_eq!(p.place(&mut taken, 1, 1), Some((0, 8)));
+            }
+        }
+    }
+
+    #[test]
+    fn a_third_footprint_evicts_only_a_hint() {
+        for cols in [3u8, 9] {
+            let mut taken = [0; 128];
+            let mut p = Packer::new(cols, &mut taken);
+            for rows in [2, 3, 4, 2, 3, 4] {
+                assert!(p.place(&mut taken, 1, rows).is_some());
+                assert_eq!((p.previous.0, p.previous.1), (1, rows));
+                assert_ne!((p.older.0, p.older.1), (1, rows));
+            }
+            // Eviction does not prevent backfilling an earlier one-row hole.
+            let mut taken = [0; 128];
+            let mut p = Packer::new(cols, &mut taken);
+            taken[0] = 0b011;
+            if cols == 3 {
+                taken[1] = 0b100;
+            } else {
+                taken[2] = 0b100;
+            }
+            for rows in [2, 3, 4] {
+                assert!(p.place(&mut taken, 1, rows).is_some());
+            }
+            assert_eq!(p.place(&mut taken, 1, 1), Some((0, 2)));
+        }
     }
 
     #[test]
