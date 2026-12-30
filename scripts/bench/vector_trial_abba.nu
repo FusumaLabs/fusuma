@@ -140,7 +140,12 @@ export def audit-trial [a: record] {
     let calibration = ($a | get -o calibration | default null)
     if $calibration != null { audit-calibration $calibration $a.latency_binary $a.latency_sha $a.case $a.frames $a.adapter $reference | ignore }
     let cal_runs = (if $calibration == null { [] } else { $calibration.runs })
-    let times = ([$a.runs ...$a.profiles ...$cal_runs] | flatten | each {|r| $r.started_utc | into datetime })
+    # Project each cohort to scalar timestamps before joining. `flatten` on
+    # receipt records can also expand their nested argv and counter fields.
+    let run_times = ($a.runs | each {|r| $r.started_utc | into datetime })
+    let profile_times = ($a.profiles | each {|r| $r.started_utc | into datetime })
+    let cal_times = ($cal_runs | each {|r| $r.started_utc | into datetime })
+    let times = ($run_times ++ $profile_times ++ $cal_times)
     if $times != ($times | sort) { fail 'process timestamps out of order' }
     let last_check = ($a.conditions.checks | last | get time | into datetime)
     let first_run = ($times | first)
