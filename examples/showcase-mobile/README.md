@@ -11,7 +11,7 @@ nu scripts/android.nu log     # the app's log
 nu scripts/ios.nu run         # build the simulator app, install and start it
 ```
 
-Android needs the SDK, NDK, `cargo-ndk`, `zip`, `unzip`, an existing `~/.android/debug.keystore`, and the Rust targets `aarch64-linux-android` and `x86_64-linux-android`. Populate the locked Cargo cache before building: the script uses `--locked --offline --jobs 2`. It stages each build in a fresh directory, checks both native ELF architectures and packaged bytes, then aligns and verifies the debug-signed APK. The retained staging path is printed. The APK is for local development; it is **not** release-signed. For iOS the script needs `aarch64-apple-ios-sim` and an iOS simulator runtime. The renderer is chosen as on the desktop: sumie.
+Android needs the SDK, NDK, `cargo-ndk`, `zip`, `unzip`, an existing `~/.android/debug.keystore`, and the Rust targets `aarch64-linux-android` and `x86_64-linux-android`. The showcase build selects the first existing SDK path among `ANDROID_HOME`, `ANDROID_SDK_ROOT`, and the documented macOS/Linux home defaults; an empty or nonexistent `ANDROID_HOME` does not hide `ANDROID_SDK_ROOT`. Selection does not verify SDK contents or compatibility. Populate the locked Cargo cache before building: the script uses `--locked --offline --jobs 2`. It stages each build in a fresh directory, checks both native ELF architectures and packaged bytes, then aligns and verifies the debug-signed APK. The retained staging path is printed. The APK is for local development; it is **not** release-signed. For iOS the script needs `aarch64-apple-ios-sim` and an iOS simulator runtime. The renderer is chosen as on the desktop: sumie.
 
 ### Experimental Android editor host
 

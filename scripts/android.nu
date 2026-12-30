@@ -17,8 +17,7 @@ export def checked [program: string, ...args: string] {
 }
 
 def sdk [] {
-    let from_env = ($env.ANDROID_HOME? | default ($env.ANDROID_SDK_ROOT? | default ''))
-    let candidates = ([$from_env ($nu.home-dir | path join Library/Android/sdk) ($nu.home-dir | path join Android/Sdk)] | where {|p| $p != '' and ($p | path exists)})
+    let candidates = ([($env.ANDROID_HOME? | default '') ($env.ANDROID_SDK_ROOT? | default '') ($nu.home-dir | path join Library/Android/sdk) ($nu.home-dir | path join Android/Sdk)] | where {|p| $p != '' and ($p | path exists)})
     if ($candidates | is-empty) { error make {msg: 'Android SDK not found; set ANDROID_HOME'} }
     $candidates.0 | path expand --strict
 }
