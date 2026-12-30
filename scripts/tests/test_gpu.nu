@@ -3,12 +3,12 @@
 
 use std/assert
 use runner.nu *
-use ../ci/gpu.nu [commands require-trial-result]
+use ../ci/gpu.nu [commands require-trial-result require-text-shader-result]
 const ROOT = (path self | path dirname | path join '..' '..')
 
 def "test gpu: the engine tests run one at a time, then the gallery" [] {
     let c = commands
-    assert equal ($c | length) 10
+    assert equal ($c | length) 11
     assert ($c.0 | any {|w| $w == "--test-threads" })
     assert equal ($c.0 | where $it == "gpu" | length) 2
     assert equal $c.1 [cargo test --release -p sumie --features gpu --test asymmetric_shadow_gpu -- --test-threads "1"]
@@ -21,6 +21,7 @@ def "test gpu: the engine tests run one at a time, then the gallery" [] {
     let trial_features = "gpu-profile,gpu-admission-trial,gpu-compact-path-trial,gpu-shadow-cache-trial"
     assert equal $c.8 [cargo test --release --locked -p sumie --features $trial_features --test gpu --test compact_mixed_runs -- --test-threads "1"]
     assert equal $c.9 [cargo test --release --locked -p sumie --features $trial_features --lib]
+    assert equal $c.10 [cargo test --release --locked -p vello-oracle --features gpu --test text_shader_gpu -- --test-threads "1"]
     assert ($c | all {|l| ($l | first 2) == [cargo test] and ("--release" in $l) })
 }
 
@@ -41,6 +42,17 @@ def "test gpu: trial gate requires both exact successful named tests" [] {
     assert error {|| require-trial-result ($good | update stdout { str replace '... ok' '... ignored' }) }
     assert error {|| require-trial-result ($good | update stdout { $in + "test regression_planned_filter_bounds_match_full_gpu_pixels ... ok\n" }) }
     assert error {|| require-trial-result ($good | update stdout { str replace 'test regression_planned_filter_bounds_match_full_gpu_pixels ... ok' 'test unrelated_regression_planned_filter_bounds_match_full_gpu_pixels ... ok' }) }
+}
+
+def "test gpu: text shader gate requires CPU control and actual GPU test" [] {
+    let gpu = 'test checked_text_shader_compute_matches_cpu_integer_channels ... ok'
+    let cpu = 'test text_shader_fixtures_are_domain_checked_and_have_expected_cpu_edges ... ok'
+    let good = {exit_code: 0, stdout: ($gpu + "\n" + $cpu + "\n")}
+    require-text-shader-result $good
+    for stdout in [$gpu $cpu ($good.stdout + $gpu) 'running 0 tests'] {
+        assert error {|| require-text-shader-result ($good | upsert stdout $stdout) }
+    }
+    assert error {|| require-text-shader-result ($good | upsert exit_code 1) }
 }
 
 def main [] { run-tests }

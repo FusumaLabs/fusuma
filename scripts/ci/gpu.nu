@@ -15,16 +15,28 @@ export def trial-command []: nothing -> list<string> {
     [cargo test --release --locked -p sumie --features "gpu-profile,gpu-admission-trial,gpu-compact-path-trial,gpu-shadow-cache-trial" --test gpu --test compact_mixed_runs -- --test-threads "1"]
 }
 
+export def text-shader-command []: nothing -> list<string> {
+    [cargo test --release --locked -p vello-oracle --features gpu --test text_shader_gpu -- --test-threads "1"]
+}
+
 # A successful Cargo exit alone can mean zero selected tests after a cfg or rename.
-export def require-trial-result [result: record] {
-    if $result.exit_code != 0 { error make {msg: 'GPU trial command failed'} }
+def require-named-results [result: record, names: list<string>] {
+    if $result.exit_code != 0 { error make {msg: 'GPU test command failed'} }
     let lines = ($result.stdout | ansi strip | lines)
-    for name in [regression_planned_filter_bounds_match_full_gpu_pixels mixed_path_and_full_quads_count_ordered_runs_and_actual_uploads] {
+    for name in $names {
         let expected = $'test ($name) ... ok'
         if (($lines | where {|line| $line == $expected } | length) != 1) {
-            error make {msg: $'GPU trial gate requires exactly one successful ($name)'}
+            error make {msg: $'GPU gate requires exactly one successful ($name)'}
         }
     }
+}
+
+export def require-trial-result [result: record] {
+    require-named-results $result [regression_planned_filter_bounds_match_full_gpu_pixels mixed_path_and_full_quads_count_ordered_runs_and_actual_uploads]
+}
+
+export def require-text-shader-result [result: record] {
+    require-named-results $result [checked_text_shader_compute_matches_cpu_integer_channels text_shader_fixtures_are_domain_checked_and_have_expected_cpu_edges]
 }
 
 # The cargo command lines this runs.
@@ -40,17 +52,18 @@ export def commands []: nothing -> list<list<string>> {
         [cargo test --release -p vello-oracle --test gallery_pages sumie_draws_every_page_as_vello -- --ignored --exact --nocapture]
         (trial-command)
         [cargo test --release --locked -p sumie --features "gpu-profile,gpu-admission-trial,gpu-compact-path-trial,gpu-shadow-cache-trial" --lib]
+        (text-shader-command)
     ]
 }
 
 def main [] {
     $env.SUMIE_GPU_REQUIRED = "1"
     for c in (commands) {
-        if $c == (trial-command) {
+        if $c == (trial-command) or $c == (text-shader-command) {
             let result = (do { run-external $c.0 ...($c | skip 1) } | complete)
             print --no-newline $result.stdout
             print --stderr --no-newline $result.stderr
-            require-trial-result $result
+            if $c == (trial-command) { require-trial-result $result } else { require-text-shader-result $result }
         } else {
             run-external $c.0 ...($c | skip 1)
         }
