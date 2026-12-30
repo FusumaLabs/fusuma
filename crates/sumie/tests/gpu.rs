@@ -2656,6 +2656,55 @@ where
     r.pop_layer().unwrap();
 }
 
+/// The planner's complete-ink input must produce exactly the full-surface GPU pixels,
+/// including at the surface edge. This compares the same backend, not CPU/GPU tolerance.
+#[test]
+fn regression_planned_filter_bounds_match_full_gpu_pixels() {
+    use fusuma_render::Filter;
+    use sumie::effect_bounds::{Scope, plan};
+
+    const W: u32 = 96;
+    const H: u32 = 72;
+    const FULL: Rect = Rect::new(0, 0, W, H);
+    fn frame(g: &mut Gpu, layer: Rect, content: Rect, clip: Rect, filter: Filter) -> Vec<u32> {
+        g.clear(Color::rgb(24, 43, 61)).unwrap();
+        g.save().unwrap();
+        g.clip(clip).unwrap();
+        assert!(g.push_filter_layer(layer, filter).unwrap());
+        g.fill_rect(content, 0, Color::rgba(220, 30, 70, 190))
+            .unwrap();
+        g.pop_layer().unwrap();
+        g.restore().unwrap();
+        g.read()
+    }
+
+    let Some(mut gpu) = gpu(W, H) else { return };
+    gpu.clear(Color::rgb(24, 43, 61)).unwrap();
+    let background = gpu.read();
+    assert_eq!(background.len(), (W * H) as usize, "readback required");
+    for (content, clip, offset) in [
+        (Rect::new(18, 14, 30, 24), FULL, (5, -3)),
+        (Rect::new(-5, 8, 32, 28), Rect::new(0, 0, 38, 42), (-5, 4)),
+        (Rect::new(74, 54, 30, 26), FULL, (5, 4)),
+        (Rect::new(18, 14, 30, 24), FULL, (5, -3)),
+    ] {
+        for filter in [
+            Filter::Blur(3),
+            Filter::DropShadow {
+                offset,
+                sigma: 3,
+                color: Color::rgba(10, 15, 20, 180),
+            },
+        ] {
+            let bounds = plan(content, filter, Scope::Isolated).expect("isolated filter plan");
+            let full = frame(&mut gpu, FULL, content, clip, filter);
+            let planned = frame(&mut gpu, bounds.input, content, clip, filter);
+            assert_ne!(full, background, "nonempty {content:?} {filter:?}");
+            assert_eq!(full, planned, "full/planned {content:?} {filter:?}");
+        }
+    }
+}
+
 #[test]
 fn blurs_and_drop_shadows_are_the_cpu_engines_pixels() {
     let Some(mut g) = gpu(320, 240) else { return };
