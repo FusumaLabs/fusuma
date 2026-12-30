@@ -4597,6 +4597,88 @@ mod extended_tree_tests {
     }
 
     #[test]
+    fn wide_track_workspace_short_after_success_is_atomic() {
+        use crate::wrap::WideSpanSlot;
+
+        let mut tree = wide_long_crossing_span();
+        let columns = [Track::Fixed(10); 20];
+        let rows = [Track::Fixed(10); 3];
+        let tracks = ExtendedTracks {
+            columns: &columns,
+            rows: &rows,
+        };
+        let mut output = [77; 24];
+        let mut scratch = [Scratch::default(); 24];
+        let mut spans = [WideSpanSlot::EMPTY; 21];
+        let mut ended = [None; 21];
+        let mut ahead_spans = [WideSpanSlot::EMPTY; 21];
+        let mut ahead_ended = [None; 21];
+        let bounds = Rect::new(0, 0, 200, 30);
+        super::layout_extended_wide(
+            &mut tree,
+            0,
+            bounds,
+            tracks,
+            ExtendedWorkspace {
+                output: &mut output,
+                scratch: &mut scratch,
+            },
+            super::WideWorkspace {
+                columns: &mut spans,
+                ended: &mut ended,
+                ahead_columns: &mut ahead_spans,
+                ahead_ended: &mut ahead_ended,
+            },
+        )
+        .unwrap();
+        assert_eq!(tree.rects[16], Rect::new(150, 0, 20, 20));
+        assert_eq!(output[23], 77, "output tail is not track storage");
+
+        // Deliberately keep nonempty state from the successful call. A rejected
+        // request must not clear either the active ended queue or its lookahead.
+        ended.fill(Some((usize::MAX, 81)));
+        ahead_ended.fill(Some((usize::MAX - 1, 82)));
+        let before = tree.clone();
+        let expected_output = output;
+        let expected_scratch = scratch;
+        let expected_ended = ended;
+        let expected_ahead_ended = ahead_ended;
+        for short_output in [true, false] {
+            let result = super::layout_extended_wide(
+                &mut tree,
+                0,
+                bounds,
+                tracks,
+                ExtendedWorkspace {
+                    output: &mut output[..if short_output { 22 } else { 24 }],
+                    scratch: &mut scratch[..if short_output { 24 } else { 22 }],
+                },
+                super::WideWorkspace {
+                    columns: &mut spans,
+                    ended: &mut ended,
+                    ahead_columns: &mut ahead_spans,
+                    ahead_ended: &mut ahead_ended,
+                },
+            );
+            assert_eq!(
+                result,
+                Err(ExtendedLayoutError::Workspace(if short_output {
+                    BatchError::OutputTooShort
+                } else {
+                    BatchError::ScratchTooShort
+                }))
+            );
+            assert_eq!(tree.rects, before.rects);
+            assert_eq!(tree.sizes, before.sizes);
+            assert_eq!(tree.dirty, before.dirty);
+            assert_eq!(output, expected_output);
+            assert_eq!(scratch, expected_scratch);
+            assert_eq!(ended, expected_ended);
+            assert_eq!(ahead_ended, expected_ahead_ended);
+        }
+    }
+
+    #[test]
     fn regression_wide_row_span_needs_state_in_every_walk() {
         use crate::wrap::WideSpanSlot;
         let mut tree = wide_long_crossing_span();
