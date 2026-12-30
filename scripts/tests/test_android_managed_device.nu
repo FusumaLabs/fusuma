@@ -2,6 +2,22 @@
 use std/assert
 use runner.nu *
 use ../ci/android_managed_device.nu [check-report]
+const ROOT = (path self | path dirname | path join '..' '..')
+
+def 'test Android managed device asserts runtime API 35 before APK installation' [] {
+    let java = (open --raw ($ROOT | path join examples showcase-mobile android integration app src androidTest java org fusuma integration NativeEditorTest.java))
+    let build = (open --raw ($ROOT | path join examples showcase-mobile android integration app build.gradle.kts))
+    let driver = (open --raw ($ROOT | path join scripts ci android_managed_device.nu))
+    let parts = ($java | split row '@Test public void actualImeComposesDeletesCommitsAndRotates() throws Exception {')
+    assert equal ($parts | length) 2
+    let before_install = ($parts.1 | split row 'String oldIme =')
+    assert equal ($before_install | length) 2
+    let guard = 'assertEquals("managed-device API must be 35", 35, android.os.Build.VERSION.SDK_INT);'
+    assert equal ($before_install.0 | split row $guard | length) 2
+    assert ($build | str contains 'managedDevices.localDevices.create("phoneApi35")')
+    assert ($build | str contains 'apiLevel = 35')
+    assert ($driver | str contains ':app:phoneApi35DebugAndroidTest')
+}
 
 def 'test Android managed device report rejects zero skipped failed duplicate and wrong tests' [] {
     let tmp = (mktemp -d | str trim)

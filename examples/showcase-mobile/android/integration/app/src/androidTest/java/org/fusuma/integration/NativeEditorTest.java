@@ -76,6 +76,7 @@ public final class NativeEditorTest {
     }
 
     @Test public void actualImeComposesDeletesCommitsAndRotates() throws Exception {
+        assertEquals("managed-device API must be 35", 35, android.os.Build.VERSION.SDK_INT);
         String expectedHash = InstrumentationRegistry.getArguments().getString("apkSha256", "");
         String taps = InstrumentationRegistry.getArguments().getString("taps", "");
         assertTrue("exact APK SHA-256 required", expectedHash.matches("[0-9a-f]{64}"));

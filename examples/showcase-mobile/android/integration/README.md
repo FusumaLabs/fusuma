@@ -37,7 +37,11 @@ a successful device run until a real execution records a passing result. Once
 Android semantics exist, replace coordinates with identified accessible nodes.
 
 The script requires a fresh harness build dir, exact Git SHA, a single fresh
-JUnit XML with the exact non-skipped test and unchanged APK bytes. It does not
+JUnit XML with the exact non-skipped test and unchanged APK bytes. The named test
+also checks the runtime-reported Android API level is 35 before installing the
+APK; the Gradle device declaration alone is not that runtime check. The offline
+source contract does not establish that the check ran or authenticate the device.
+It does not
 provision or install host dependencies, run on the developer's phone, or flash
 anything. Managed-device system-image availability and runner KVM access must be
 verified on the actual CI runner; tests and APK builds alone do not prove this
