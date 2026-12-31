@@ -23,7 +23,9 @@ specific focus, hover, pressed, or disabled state. The responsive producer
 selects the page directly. The renderer is offscreen, not a desktop-window,
 compositor, GPU, browser, or physical-device screenshot.
 
-The inventory is intentionally narrower than design-system acceptance. It does
+The [gallery state inventory](GALLERY-STATE-INVENTORY.md) enumerates the
+recipe-only and open design/mode/viewport/state combinations. The inventory is
+intentionally narrower than design-system acceptance. It does
 **not** capture Cyberdeck narrow, other palettes, Home, selected-tab hover,
 press, keyboard focus, disabled controls, size/shape extremes, or platform
 input. Obtain and inspect those separately; do not call this recipe a complete
