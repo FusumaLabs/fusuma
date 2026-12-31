@@ -106,15 +106,15 @@ fn item(t: &Theme, _: Class, state: ButtonState, selected: bool) -> ItemStyle {
     }
 }
 
-/// Tabs have no fill; the chosen one is in full ink with an underline in the accent.
+/// Tabs have no idle fill; hover and press keep the chosen underline and full ink.
 fn tab(t: &Theme, _: Class, state: ButtonState, selected: bool) -> TabStyle {
     let c = &t.colors;
     let (fill, text) = match (state, selected) {
         (ButtonState::Disabled, _) => (None, c.text_disabled),
-        (_, true) => (None, c.text),
         (ButtonState::Pressed, _) => (Some(c.border), c.text),
         (ButtonState::Hovered, _) => (Some(c.surface_raised), c.text),
-        (ButtonState::Idle, _) => (None, c.text_muted),
+        (ButtonState::Idle, true) => (None, c.text),
+        (ButtonState::Idle, false) => (None, c.text_muted),
     };
     TabStyle {
         fill,
@@ -198,6 +198,43 @@ mod tests {
                     "{} {mode} outline",
                     p.name
                 );
+            }
+        }
+    }
+
+    #[test]
+    fn regression_selected_tab_responds_to_hover_and_press() {
+        for palette in [PALETTE, INDIGO, MATCHA, KINCHA, SAKURA] {
+            for colors in [palette.dark, palette.light] {
+                let theme = THEME.with_colors(colors);
+                for (state, fill) in [
+                    (ButtonState::Idle, None),
+                    (ButtonState::Hovered, Some(colors.surface_raised)),
+                    (ButtonState::Pressed, Some(colors.border)),
+                ] {
+                    let selected = theme.tab(state, true);
+                    let unselected = theme.tab(state, false);
+                    assert_eq!(selected.fill, fill, "{} {state:?}", palette.name);
+                    assert_eq!(selected.indicator, Some(colors.primary));
+                    assert_eq!(selected.text, colors.text);
+                    assert_eq!(unselected.fill, fill);
+                    assert_eq!(unselected.indicator, None);
+                    assert_eq!(
+                        unselected.text,
+                        if state == ButtonState::Idle {
+                            colors.text_muted
+                        } else {
+                            colors.text
+                        }
+                    );
+                }
+                for selected in [false, true] {
+                    let disabled = theme.tab(ButtonState::Disabled, selected);
+                    assert_eq!(
+                        (disabled.fill, disabled.text, disabled.indicator),
+                        (None, colors.text_disabled, None)
+                    );
+                }
             }
         }
     }
