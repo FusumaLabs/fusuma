@@ -1,14 +1,15 @@
 //! Explicit native-only compute adapter for a range-checked text shader.
 //!
 //! This is not integrated into [`super::Gpu`] painting. A caller must use the
-//! CPU shader when creation or dispatch returns `None`, and must composite the
-//! returned straight-alpha pixels with the correct shape and clip. No GPU work
-//! is encoded for a rejected frame. This opt-in adapter avoids the static-source
+//! CPU shader when creation or readback returns `None`, and must provide the
+//! correct shape and clip. Rejected frames do not submit GPU work. This opt-in adapter avoids the static-source
 //! identity cache used by the normal shader path.
 
-use alloc::string::String;
+use alloc::{string::String, vec::Vec};
 use fusuma_render::{shader::ShaderCx, shader_text::lowering::Program};
 
+#[path = "text_shader_binding.rs"]
+mod binding;
 #[path = "text_shader_bounds.rs"]
 mod bounds;
 #[path = "text_shader_composite.rs"]
@@ -20,6 +21,17 @@ pub struct TextShaderCompute {
     program: Program,
     pipeline: wgpu::ComputePipeline,
     layout: wgpu::BindGroupLayout,
+    identity: binding::Identity,
+}
+
+/// Completed pixels bound to one adapter, shader frame, and local rectangle.
+///
+/// The bytes are private: only [`TextShaderCompute::composite_rgba8`] can
+/// consume them, after checking the exact binding.
+#[derive(Debug)]
+pub struct TextShaderReadback {
+    binding: binding::Binding,
+    bytes: Vec<u8>,
 }
 
 impl TextShaderCompute {
@@ -82,6 +94,7 @@ impl TextShaderCompute {
             program,
             pipeline,
             layout,
+            identity: binding::Identity::new(),
         })
     }
 
@@ -92,7 +105,7 @@ impl TextShaderCompute {
     /// The caller submits the encoder and owns compositing, synchronization and
     /// fallback. A rejected request creates no buffers or commands.
     #[must_use]
-    pub fn encode(
+    fn encode(
         &self,
         device: &wgpu::Device,
         encoder: &mut wgpu::CommandEncoder,
@@ -160,5 +173,78 @@ impl TextShaderCompute {
             pass.dispatch_workgroups(plan.groups[0], plan.groups[1], 1);
         }
         Some(output)
+    }
+
+    /// Submits an eligible dispatch and synchronously reads its private output.
+    ///
+    /// `queue` and `device` must belong to the device used to create `self`.
+    /// This blocks for GPU completion and is intended only for explicit native
+    /// use away from latency-sensitive threads. `None` means use CPU fallback.
+    #[must_use]
+    pub fn readback(
+        &self,
+        device: &wgpu::Device,
+        queue: &wgpu::Queue,
+        frame: &ShaderCx,
+        origin: [u32; 2],
+        size: [u32; 2],
+    ) -> Option<TextShaderReadback> {
+        let mut encoder = device.create_command_encoder(&wgpu::CommandEncoderDescriptor {
+            label: Some("checked text shader readback"),
+        });
+        let output = self.encode(device, &mut encoder, frame, origin, size)?;
+        let bytes = u64::from(size[0])
+            .checked_mul(u64::from(size[1]))?
+            .checked_mul(4)?;
+        let staging = device.create_buffer(&wgpu::BufferDescriptor {
+            label: Some("checked text shader staging"),
+            size: bytes,
+            usage: wgpu::BufferUsages::MAP_READ | wgpu::BufferUsages::COPY_DST,
+            mapped_at_creation: false,
+        });
+        encoder.copy_buffer_to_buffer(&output, 0, &staging, 0, bytes);
+        queue.submit([encoder.finish()]);
+        let (sender, receiver) = std::sync::mpsc::channel();
+        staging
+            .slice(..)
+            .map_async(wgpu::MapMode::Read, move |result| {
+                let _ = sender.send(result);
+            });
+        device.poll(wgpu::PollType::wait_indefinitely()).ok()?;
+        receiver.recv().ok()?.ok()?;
+        let pixels = staging.slice(..).get_mapped_range().ok()?.to_vec();
+        staging.unmap();
+        Some(TextShaderReadback {
+            binding: binding::Binding::new(&self.identity, frame, origin, size),
+            bytes: pixels,
+        })
+    }
+
+    /// Blend one complete rectangular result, or evaluate the CPU fallback.
+    ///
+    /// A supplied readback for another adapter, frame or local rectangle is
+    /// rejected without writing or invoking `fallback`. `None` selects CPU
+    /// fallback. The caller preserves draw order and supplies a full-coverage
+    /// rectangular clip; shapes, transforms and non-RGBA8 targets need the
+    /// normal renderer. See [`composite::CompositeRect`] for coordinates.
+    #[must_use]
+    pub fn composite_rgba8(
+        &self,
+        pixels: &mut [u32],
+        destination_size: [u32; 2],
+        frame: &ShaderCx,
+        rect: composite::CompositeRect,
+        readback: Option<&TextShaderReadback>,
+        fallback: impl FnMut(u32, u32) -> u32,
+    ) -> Option<composite::CompositeSource> {
+        composite::composite_bound(
+            &self.identity,
+            pixels,
+            destination_size,
+            frame,
+            rect,
+            readback.map(|result| (&result.binding, result.bytes.as_slice())),
+            fallback,
+        )
     }
 }

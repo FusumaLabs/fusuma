@@ -12,9 +12,8 @@ use sumie::{
         Gpu,
         text_shader::{
             TextShaderCompute,
-            composite::{CompositeRect, CompositeSource, composite_rgba8},
+            composite::{CompositeRect, CompositeSource},
         },
-        wgpu,
     },
 };
 
@@ -53,78 +52,39 @@ fn checked_adapter_dispatches_clipped_local_coordinates_and_declines_bad_frames(
         time_ms: 3,
         params: [3, 0, 0, 0],
     };
-    let mut encoder = device.create_command_encoder(&wgpu::CommandEncoderDescriptor {
-        label: Some("checked text adapter"),
-    });
     let outside = ShaderCx {
         params: [5, 0, 0, 0],
         ..frame
     };
-    assert!(
-        adapter
-            .encode(device, &mut encoder, &outside, [2, 1], [4, 3])
-            .is_none()
-    );
-    assert!(
-        adapter
-            .encode(device, &mut encoder, &frame, [7, 0], [2, 1])
-            .is_none()
-    );
-    assert!(
-        adapter
-            .encode(device, &mut encoder, &frame, [0, 0], [0, 1])
-            .is_none()
-    );
-    let output = adapter
-        .encode(device, &mut encoder, &frame, [2, 1], [4, 3])
-        .expect("valid dispatch");
-    let read = device.create_buffer(&wgpu::BufferDescriptor {
-        label: Some("checked text adapter readback"),
-        size: 48,
-        usage: wgpu::BufferUsages::MAP_READ | wgpu::BufferUsages::COPY_DST,
-        mapped_at_creation: false,
-    });
-    encoder.copy_buffer_to_buffer(&output, 0, &read, 0, 48);
-    gpu.queue().submit([encoder.finish()]);
-    let (tx, rx) = std::sync::mpsc::channel();
-    read.slice(..)
-        .map_async(wgpu::MapMode::Read, move |r| tx.send(r).expect("receiver"));
-    device
-        .poll(wgpu::PollType::wait_indefinitely())
-        .expect("completion");
-    rx.recv().expect("callback").expect("map");
-    let bytes = read.slice(..).get_mapped_range().expect("bytes");
-    let (words, rest) = bytes.as_chunks::<4>();
-    assert!(rest.is_empty());
-    for (index, word) in words.iter().enumerate() {
-        let x = 2 + (index % 4) as u32;
-        let y = 1 + (index / 4) as u32;
-        let c = shader.shade(x, y, &frame);
-        let expected =
-            u32::from(c.a) << 24 | u32::from(c.r) << 16 | u32::from(c.g) << 8 | u32::from(c.b);
-        assert_eq!(u32::from_le_bytes(*word), expected, "local {x},{y}");
+    for (cx, origin, size) in [
+        (outside, [2, 1], [4, 3]),
+        (frame, [7, 0], [2, 1]),
+        (frame, [0, 0], [0, 1]),
+    ] {
+        assert!(
+            adapter
+                .readback(device, gpu.queue(), &cx, origin, size)
+                .is_none()
+        );
     }
+    let readback = adapter
+        .readback(device, gpu.queue(), &frame, [2, 1], [4, 3])
+        .expect("valid dispatch and readback");
+    let other_adapter = TextShaderCompute::new(device, program).expect("second WGSL pipeline");
     let rect = CompositeRect {
         local: [2, 1],
         destination: [3, 2],
         size: [4, 3],
     };
     for (cx, mapped, expected_route) in [
-        (frame, Some(&bytes[..]), CompositeSource::Compute),
+        (frame, Some(&readback), CompositeSource::Compute),
         (outside, None, CompositeSource::CpuFallback),
     ] {
         let mut composed = [0xff20_4060; 70];
-        let result = composite_rgba8(
-            &mut composed,
-            [10, 7],
-            [cx.w, cx.h],
-            rect,
-            mapped,
-            |x, y| {
-                let c = shader.shade(x, y, &cx);
-                u32::from(c.a) << 24 | u32::from(c.r) << 16 | u32::from(c.g) << 8 | u32::from(c.b)
-            },
-        );
+        let result = adapter.composite_rgba8(&mut composed, [10, 7], &cx, rect, mapped, |x, y| {
+            let c = shader.shade(x, y, &cx);
+            u32::from(c.a) << 24 | u32::from(c.r) << 16 | u32::from(c.g) << 8 | u32::from(c.b)
+        });
         assert_eq!(result, Some(expected_route));
         let mut reference = Embedded::new(Frame32::new(10, 7, [0u32; 70]).unwrap());
         reference.clear(Color::rgb(32, 64, 96)).unwrap();
@@ -144,6 +104,40 @@ fn checked_adapter_dispatches_clipped_local_coordinates_and_declines_bad_frames(
         }
         reference.restore().unwrap();
     }
-    drop(bytes);
-    read.unmap();
+    let shifted = CompositeRect {
+        local: [1, 1],
+        ..rect
+    };
+    let shrunk = CompositeRect {
+        size: [3, 3],
+        ..rect
+    };
+    let mut guarded = [0xff20_4060; 70];
+    for (owner, cx, region) in [
+        (&other_adapter, frame, rect),
+        (&adapter, outside, rect),
+        (
+            &adapter,
+            ShaderCx {
+                time_ms: 4,
+                ..frame
+            },
+            rect,
+        ),
+        (&adapter, frame, shifted),
+        (&adapter, frame, shrunk),
+    ] {
+        assert_eq!(
+            owner.composite_rgba8(
+                &mut guarded,
+                [10, 7],
+                &cx,
+                region,
+                Some(&readback),
+                |_, _| { panic!("mismatch invoked fallback") }
+            ),
+            None,
+        );
+        assert_eq!(guarded, [0xff20_4060; 70]);
+    }
 }

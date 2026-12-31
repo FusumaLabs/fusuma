@@ -1,6 +1,9 @@
 //! Checked CPU composition of a tightly packed straight-alpha shader rectangle.
 
 use crate::cpu::effect_capture::mix_rgba8;
+use fusuma_render::shader::ShaderCx;
+
+use super::binding::{Binding, Identity};
 
 /// A pre-clipped rectangle in the shader box and the destination framebuffer.
 ///
@@ -25,11 +28,36 @@ pub enum CompositeSource {
     CpuFallback,
 }
 
+/// Reject stale readback before delegating to the pixel compositor.
+pub(super) fn composite_bound(
+    identity: &Identity,
+    pixels: &mut [u32],
+    destination_size: [u32; 2],
+    frame: &ShaderCx,
+    rect: CompositeRect,
+    readback: Option<(&Binding, &[u8])>,
+    fallback: impl FnMut(u32, u32) -> u32,
+) -> Option<CompositeSource> {
+    if let Some((binding, _)) = readback
+        && !binding.matches(identity, frame, rect.local, rect.size)
+    {
+        return None;
+    }
+    composite_rgba8(
+        pixels,
+        destination_size,
+        [frame.w, frame.h],
+        rect,
+        readback.map(|(_, bytes)| bytes),
+        fallback,
+    )
+}
+
 /// Blend a pre-clipped rectangular shader output over premultiplied RGBA8.
 ///
 /// `pixels` is the complete, tightly packed destination in premultiplied
 /// `0xAARRGGBB` format. If `mapped` is `Some`, it must be the exact, completed
-/// output of `TextShaderCompute::encode` for the *same* shader, frame, local
+/// output of `TextShaderCompute::readback` for the *same* shader, frame, local
 /// origin and size, encoded in little-endian `0xAARRGGBB` words. The caller is
 /// responsible for synchronization, source identity, original clip/shape and
 /// draw ordering. Pass `None` when dispatch or readback is rejected; `fallback`
@@ -41,7 +69,7 @@ pub enum CompositeSource {
 /// rounded shapes, antialiasing, transforms or other target formats. A rejected
 /// request returns `None` without modifying `pixels` or invoking `fallback`.
 #[must_use]
-pub fn composite_rgba8(
+pub(super) fn composite_rgba8(
     pixels: &mut [u32],
     destination_size: [u32; 2],
     frame_size: [u32; 2],
@@ -110,6 +138,88 @@ pub fn composite_rgba8(
 mod tests {
     use super::*;
     use alloc::vec::Vec;
+
+    #[test]
+    fn bound_composition_rejects_stale_results_before_any_paint_or_fallback() {
+        let identity = Identity::new();
+        let other = Identity::new();
+        let frame = ShaderCx {
+            w: 8,
+            h: 6,
+            time_ms: 3,
+            params: [1, 2, 3, 4],
+        };
+        let rect = CompositeRect {
+            local: [2, 1],
+            destination: [1, 1],
+            size: [2, 2],
+        };
+        let binding = Binding::new(&identity, &frame, rect.local, rect.size);
+        let bytes = [0xffu8; 16];
+        let mut pixels = [0xff12_3456; 20];
+        for (owner, cx, region) in [
+            (&other, frame, rect),
+            (
+                &identity,
+                ShaderCx {
+                    time_ms: 4,
+                    ..frame
+                },
+                rect,
+            ),
+            (
+                &identity,
+                ShaderCx {
+                    params: [1, 2, 3, 5],
+                    ..frame
+                },
+                rect,
+            ),
+            (
+                &identity,
+                frame,
+                CompositeRect {
+                    local: [1, 1],
+                    ..rect
+                },
+            ),
+            (
+                &identity,
+                frame,
+                CompositeRect {
+                    size: [1, 2],
+                    ..rect
+                },
+            ),
+        ] {
+            assert_eq!(
+                composite_bound(
+                    owner,
+                    &mut pixels,
+                    [5, 4],
+                    &cx,
+                    region,
+                    Some((&binding, &bytes)),
+                    |_, _| panic!("mismatch invoked fallback")
+                ),
+                None
+            );
+            assert_eq!(pixels, [0xff12_3456; 20]);
+        }
+        assert_eq!(
+            composite_bound(
+                &identity,
+                &mut pixels,
+                [5, 4],
+                &frame,
+                rect,
+                Some((&binding, &bytes)),
+                |_, _| panic!("valid readback invoked fallback")
+            ),
+            Some(CompositeSource::Compute)
+        );
+        assert_eq!(pixels[6], 0xffff_ffff);
+    }
 
     #[test]
     fn compute_and_fallback_map_local_coordinates_and_alpha() {
