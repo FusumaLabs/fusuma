@@ -22,6 +22,8 @@ pub(super) struct Split {
     /// The edge runs in order of their box: those of box `k` are `order[first[k]..first[k + 1]]`.
     pub order: Vec<u32>,
     pub first: Vec<u32>,
+    /// Counting-sort write cursors, retained across paths to reuse their allocation.
+    next: Vec<u32>,
     /// Rectangles and boxes still growing: their index, and the last row and run they took.
     open_solids: Vec<u32>,
     open_boxes: Vec<(u32, i32, i32, i32)>,
@@ -58,11 +60,12 @@ impl Split {
         }
         self.order.clear();
         self.order.resize(self.first[self.boxes.len()] as usize, 0);
-        let mut next = self.first.clone();
+        self.next.clear();
+        self.next.extend_from_slice(&self.first);
         for (i, &b) in self.owner.iter().enumerate() {
             if b != u32::MAX {
-                self.order[next[b as usize] as usize] = i as u32;
-                next[b as usize] += 1;
+                self.order[self.next[b as usize] as usize] = i as u32;
+                self.next[b as usize] += 1;
             }
         }
     }
@@ -225,6 +228,36 @@ mod tests {
         s.of(&runs);
         assert_eq!(s.boxes.len(), 2, "{:?}", s.boxes);
         assert!(s.boxes.iter().all(|(b, _)| b[2] - b[0] == 1));
+    }
+
+    #[test]
+    fn reused_sort_cursors_preserve_stable_groups_across_paths() {
+        let mixed = panel();
+        let many: Vec<_> = (0..40).map(|x| (0, x * 10, 1, x as u32)).collect();
+        let solids = [(0, 0, 3, u32::MAX), (1, 0, 3, u32::MAX)];
+        let mut s = Split::default();
+        s.of(&many);
+        let capacity = s.next.capacity();
+        let pointer = s.next.as_ptr();
+        assert!(capacity >= 41);
+        for runs in [&mixed[..], &[][..], &solids[..], &many[..], &mixed[..]] {
+            s.of(runs);
+            let mut reference = Vec::new();
+            let mut first = alloc::vec![0];
+            for k in 0..s.boxes.len() {
+                reference.extend(
+                    s.owner
+                        .iter()
+                        .enumerate()
+                        .filter_map(|(i, &b)| (b == k as u32).then_some(i as u32)),
+                );
+                first.push(reference.len() as u32);
+            }
+            assert_eq!(s.first, first);
+            assert_eq!(s.order, reference);
+            assert_eq!(s.next.capacity(), capacity);
+            assert_eq!(s.next.as_ptr(), pointer);
+        }
     }
 
     #[test]
