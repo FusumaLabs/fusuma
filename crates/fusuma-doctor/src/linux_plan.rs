@@ -126,7 +126,10 @@ mod tests {
         let text = plan(&project, "aarch64-unknown-linux-gnu", &target).expect("plan");
         assert!(text.contains("--locked --offline"));
         assert!(text.contains("--target aarch64-unknown-linux-gnu"));
-        assert!(text.contains("fresh target/aarch64-unknown-linux-gnu/debug/phone-app'"));
+        assert!(
+            text.replace('\\', "/")
+                .contains("fresh target/aarch64-unknown-linux-gnu/debug/phone-app'")
+        );
         assert!(text.contains("org.example.Phone"));
         assert!(!target.exists());
         fs::remove_dir_all(root).expect("fixture cleanup");

@@ -55,7 +55,10 @@ fn cli_linux_plan_rejects_invalid_inputs_and_never_invokes_tools() {
     let plan = String::from_utf8(good.stdout).expect("UTF-8");
     assert!(plan.contains("--locked --offline"));
     assert!(plan.contains("--target aarch64-unknown-linux-gnu"));
-    assert!(plan.contains("new target/aarch64-unknown-linux-gnu/debug/phone-app'"));
+    assert!(
+        plan.replace('\\', "/")
+            .contains("new target/aarch64-unknown-linux-gnu/debug/phone-app'")
+    );
     assert!(!output.exists());
     let bad = invoke("wasm32-unknown-unknown");
     assert_eq!(bad.status.code(), Some(2));

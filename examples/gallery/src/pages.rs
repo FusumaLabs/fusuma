@@ -9,9 +9,9 @@ use fusuma::{
     row, scroll, section, segmented, slider, snackbar, spacer, stat_card, stepper, steps, switch,
     tab, tab_bar, tag, text, text_field, text_fmt, toast, wrap,
 };
-use fusuma::{CrossAlign, Either, Elevation, Icon, Id, Length, Round, Surface, Swipe, SwipeDir};
+use fusuma::{CrossAlign, Elevation, Icon, Id, Length, Round, Surface, Swipe, SwipeDir};
 use fusuma::{Fade, Tone};
-use fusuma::{Style, View, styled};
+use fusuma::{Style, styled};
 use fusuma::{
     avatar_group, button_group, chip_group, fab, form_field, icon_badge, key_value, marks,
     navigation_bar, search_bar, split_button, toggle_group, toolbar, top_bar,

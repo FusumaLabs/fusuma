@@ -13,6 +13,7 @@ use fusuma_render::{shader::ShaderCx, shader_text::lowering::Program};
 mod bounds;
 
 /// An explicitly compiled text program. It is not automatically used by `draw_shader`.
+#[derive(Debug)]
 pub struct TextShaderCompute {
     program: Program,
     pipeline: wgpu::ComputePipeline,
