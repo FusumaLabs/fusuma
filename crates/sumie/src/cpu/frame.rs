@@ -320,6 +320,12 @@ impl<P: Pixel, S: AsRef<[P::Stored]>> Buffer<S, P> {
     }
 }
 
+impl<P: Pixel, S: AsRef<[P::Stored]> + AsMut<[P::Stored]>> Buffer<S, P> {
+    pub(super) fn pixels_mut(&mut self) -> &mut [P::Stored] {
+        self.pixels.as_mut()
+    }
+}
+
 impl<P: Pixel, S: AsRef<[P::Stored]>> PixelSource<P> for Buffer<S, P> {
     fn pixel_at(&self, x: i32, y: i32) -> Option<P> {
         let (x, y) = (usize::try_from(x).ok()?, usize::try_from(y).ok()?);

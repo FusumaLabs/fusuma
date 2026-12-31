@@ -51,6 +51,32 @@ atomicity for several offsets and short destination storage. These are unit-leve
 pixel controls, not `Embedded` integration, GPU parity or a performance result.
 The general off-surface filter-layer bug above **remains open**.
 
+## Explicit solid-rectangle renderer caller
+
+`Embedded<Frame32<_>>::draw_captured_rect_shadow` now explicitly captures a
+single opaque, unrounded solid rectangle in caller-supplied RGBA8 scratch and
+composites its zero-sigma shadow, followed by its foreground, directly to the
+framebuffer. Complete source pixels may lie outside the destination. The
+current rectangular output clip is preserved; no other existing drawing or
+filter-layer routing is changed. Unsupported state (including translation,
+transforms, masks, rounded clips and open layers), transparent foreground,
+unrepresentable or empty bounds, invisible output and short scratch return
+`false` before modifying either scratch or the framebuffer. This is not a
+fallback: callers must explicitly choose a suitable alternative when it rejects.
+
+The production `Embedded`/`Frame32` caller was built directly from this source
+with Rust 1.90 and 1.100, using freshly compiled locally cached dependency
+sources, and four named integration tests passed on both; the installed Rust
+1.100 build also passed all four with `alloc`. They compare every
+pixel against an independently padded scene drawn with ordinary `fill_rect`,
+covering all four off-surface edges, a corner, overlap, a clipped viewport and
+a translucent shadow. Real-source compiled mutants for offset, translation,
+rounded-clip and open-layer guards were caught. These direct Rust builds do not
+substitute for Cargo feature-matrix or hosted qualification; the cached source
+was not independently authenticated. GPU, RGB565, blur, translucent foreground,
+transforms, nested groups and arbitrary captured content remain unsupported.
+The ordinary off-surface filter-layer bug above **remains open**.
+
 ## Narrow, implementable next slice (not implemented)
 
 1. Introduce a separate, explicit **opt-in isolated RGBA8 capture operation**

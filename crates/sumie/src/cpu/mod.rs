@@ -6,6 +6,7 @@ mod color;
 #[cfg(feature = "alloc")]
 pub mod effect_bounds;
 pub mod effect_capture;
+mod effect_rect;
 #[cfg(feature = "alloc")]
 mod filter;
 #[cfg(feature = "gpu")]
@@ -751,6 +752,62 @@ impl<P: Pixel, S: AsRef<[P::Stored]>, L> Embedded<Buffer<S, P>, L> {
     #[must_use]
     pub fn framebuffer(&self) -> FrameView<'_, P> {
         FrameView::new(&self.target)
+    }
+}
+
+impl<S: AsRef<[u32]> + AsMut<[u32]>, L> Embedded<Frame32<S>, L> {
+    /// Explicitly draw one isolated opaque rectangle and its zero-blur shadow.
+    ///
+    /// `rect` is in device coordinates; this opt-in path rejects translation,
+    /// transforms, rounded or mask clips, open layers, transparent foreground,
+    /// empty or unrepresentable bounds, and insufficient caller scratch. It
+    /// preserves the current rectangular output clip and uses premultiplied
+    /// RGBA8 source-over. The complete foreground and its shifted shadow must
+    /// fit in `scratch` as one tightly packed rectangular plane. On rejection
+    /// neither target nor scratch is modified. Returns `false` for no visible
+    /// output as well as unsupported inputs. This does not change ordinary
+    /// filter layer routing or support blur, paths, RGB565, or nested groups.
+    pub fn draw_captured_rect_shadow(
+        &mut self,
+        rect: Rect,
+        foreground: Color,
+        offset: (i32, i32),
+        shadow: Color,
+        scratch: &mut [u32],
+    ) -> bool {
+        if self.state.tx != 0
+            || self.state.ty != 0
+            || self.state.xf.is_some()
+            || self.state.round.iter().any(Option::is_some)
+            || self.state.masks != 0
+            || self.layer_depth != 0
+            || foreground.a != 255
+        {
+            return false;
+        }
+        let clip = self.state.clip;
+        let request = effect_rect::Request {
+            ink: effect_capture::Rect {
+                x: rect.x,
+                y: rect.y,
+                width: rect.w,
+                height: rect.h,
+            },
+            clip: effect_capture::Rect {
+                x: clip.x,
+                y: clip.y,
+                width: clip.w,
+                height: clip.h,
+            },
+            size: (
+                u32::from(self.target.width()),
+                u32::from(self.target.height()),
+            ),
+            offset,
+            foreground: Rgba8::rgb(foreground.r, foreground.g, foreground.b).0,
+            shadow: [shadow.r, shadow.g, shadow.b, shadow.a],
+        };
+        effect_rect::draw(request, self.target.pixels_mut(), scratch)
     }
 }
 
