@@ -2266,8 +2266,9 @@ impl Gpu {
         self.atlas_room();
         // Lent out while the engine draws with what it holds.
         let mut kept = core::mem::take(&mut self.kept);
+        let key = kept.path_key(path, stroke);
         let ok =
-            match kept.get(path, stroke) {
+            match kept.get_key(key) {
                 Some(cut) => {
                     #[cfg(feature = "gpu-profile")]
                     self.trace_event(|t| t.path_hits += 1);
@@ -2317,7 +2318,7 @@ impl Gpu {
                     if ok {
                         #[cfg(all(feature = "gpu-profile", not(target_arch = "wasm32")))]
                         let begin = std::time::Instant::now();
-                        kept.keep(path, stroke, &cut);
+                        kept.keep_key(key, &cut);
                         #[cfg(all(feature = "gpu-profile", not(target_arch = "wasm32")))]
                         self.trace_event(|t| {
                             t.path_keep_ns = t.path_keep_ns.saturating_add(

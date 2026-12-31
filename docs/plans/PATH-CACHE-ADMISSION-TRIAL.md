@@ -28,3 +28,9 @@ On exact source `9d1aa514c451afc84151f2d3e577cd5230fa596b`, the locked profiled 
 | Large stream | 256 | 0 | 156 | 7 | 162 |
 
 Tiny cycle and large cycle differ materially in this short profiled window: evictions occurred in tiny cycle, not large cycle. This does not establish a general admission policy, a speedup, or behavior on another backend. No latency samples were taken.
+
+## Reusing the per-draw lookup key
+
+The GPU path now binds the borrowed path and stroke to one precomputed cache key for the duration of a draw. For a bounded path whose successful draw reaches a cache insertion attempt within the entry-size budget, the lookup and insertion use one path-hash computation instead of two. Retained hits still hash once; oversized or clipped paths have their existing handling. Admission still observes the same key, and a retained hit still checks the complete path and stroke, including hash collisions. No cache policy, atlas order or coverage algorithm changes.
+
+A standalone build of the actual cache and admission modules checked collision, short-path, hit and admission behavior with and without profiling; a test-only counter checks the number of key computations. These are structural checks, not a measured runtime improvement. The full GPU integration and pixel checks must run on the exact candidate before qualification. The existing `path_keep_ns` profiling interval no longer includes a second hash on these misses; it cannot be compared in isolation with older measurements as a complete path-cost change. Use matched end-to-end trials with pixel parity and a quiet host before making any speed claim.

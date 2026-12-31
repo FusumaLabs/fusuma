@@ -120,6 +120,14 @@ impl Entry {
     }
 }
 
+/// One draw's immutable identity and its already-computed lookup key.
+#[derive(Clone, Copy)]
+pub(super) struct PathKey<'a> {
+    path: &'a [PathCmd],
+    stroke: Option<u32>,
+    hash: u64,
+}
+
 /// The kept paths, by a hash of the path and its stroke; collisions are checked exactly.
 #[derive(Debug, Default)]
 pub(super) struct Kept {
@@ -134,6 +142,8 @@ pub(super) struct Kept {
     collide: bool,
     #[cfg(test)]
     pub hits: usize,
+    #[cfg(test)]
+    hashes: core::cell::Cell<usize>,
 }
 
 impl Kept {
@@ -155,13 +165,21 @@ impl Kept {
         (self.map.len(), self.bytes)
     }
 
-    /// The complete local coverage kept for `path` (stroked `stroke` wide, or filled).
-    pub fn get(&mut self, path: &[PathCmd], stroke: Option<u32>) -> Option<&mut Cut> {
-        let key = self.key(path, stroke);
+    /// Compute one key for the draw; the path and stroke cannot diverge from that key.
+    pub fn path_key<'a>(&self, path: &'a [PathCmd], stroke: Option<u32>) -> PathKey<'a> {
+        PathKey {
+            path,
+            stroke,
+            hash: self.key(path, stroke),
+        }
+    }
+
+    /// The complete local coverage kept for the exact path and stroke.
+    pub fn get_key(&mut self, key: PathKey<'_>) -> Option<&mut Cut> {
         let found = self
             .map
-            .get_mut(&key)
-            .filter(|e| e.stroke == stroke && e.path == path)
+            .get_mut(&key.hash)
+            .filter(|e| e.stroke == key.stroke && e.path == key.path)
             .map(|e| {
                 e.recent = true;
                 &mut e.cut
@@ -175,12 +193,16 @@ impl Kept {
 
     /// Keeps `cut` for `path`, replacing any hash collision. On budget pressure,
     /// give recently used entries a second chance and evict incrementally.
-    pub fn keep(&mut self, path: &[PathCmd], stroke: Option<u32>, cut: &Cut) {
+    pub fn keep_key(&mut self, identity: PathKey<'_>, cut: &Cut) {
+        let PathKey {
+            path,
+            stroke,
+            hash: key,
+        } = identity;
         let more = Entry::size(path.len(), cut);
         if more > MOST {
             return;
         }
-        let key = self.key(path, stroke);
         #[cfg(feature = "gpu-admission-trial")]
         if self.admission.as_mut().is_some_and(|a| !a.repeat(key)) {
             return;
@@ -229,7 +251,21 @@ impl Kept {
 }
 
 impl Kept {
+    #[cfg(test)]
+    pub fn get(&mut self, path: &[PathCmd], stroke: Option<u32>) -> Option<&mut Cut> {
+        let key = self.path_key(path, stroke);
+        self.get_key(key)
+    }
+
+    #[cfg(test)]
+    pub fn keep(&mut self, path: &[PathCmd], stroke: Option<u32>, cut: &Cut) {
+        let key = self.path_key(path, stroke);
+        self.keep_key(key, cut);
+    }
+
     fn key(&self, path: &[PathCmd], stroke: Option<u32>) -> u64 {
+        #[cfg(test)]
+        self.hashes.set(self.hashes.get() + 1);
         #[cfg(test)]
         if self.collide {
             return 0;
@@ -442,6 +478,65 @@ mod tests {
             PathCmd::LineTo(Point::new(1020, 1019)),
         ];
         assert!(local_box(&over, None, (0, 0)).is_none());
+    }
+
+    #[test]
+    fn regression_one_hash_per_streaming_miss_and_exact_collision_identity() {
+        let mut k = Kept {
+            collide: true,
+            ..Kept::default()
+        };
+        let short = [PathCmd::MoveTo(Point::new(0, 0))];
+        let first = k.path_key(&short, None);
+        assert_eq!(k.hashes.get(), 1);
+        assert!(k.get_key(first).is_none());
+        k.keep_key(first, &cut(4));
+        assert_eq!(k.hashes.get(), 1, "miss and insertion reuse one key");
+        let hit = k.path_key(&short, None);
+        assert_eq!(
+            k.get_key(hit).map(|c| c.bytes.clone()),
+            Some(alloc::vec![7; 4])
+        );
+        assert_eq!(k.hashes.get(), 2, "hit hashes once");
+
+        let other = tri(3);
+        let mismatch = k.path_key(&other, Some(2));
+        assert!(
+            k.get_key(mismatch).is_none(),
+            "same hash is not same geometry"
+        );
+        k.keep_key(mismatch, &cut(6));
+        assert!(
+            k.get_key(first).is_none(),
+            "collision replacement does not return stale coverage"
+        );
+        assert_eq!(
+            k.get_key(mismatch).map(|c| c.bytes.clone()),
+            Some(alloc::vec![7; 6])
+        );
+        assert_eq!(k.hashes.get(), 3);
+    }
+
+    #[cfg(feature = "gpu-admission-trial")]
+    #[test]
+    fn regression_single_hash_admission_preserves_repeat_and_stroke_identity() {
+        let mut k = Kept::default();
+        k.set_admission_trial(true);
+        let path = tri(0);
+        let one = k.path_key(&path, None);
+        assert!(k.get_key(one).is_none());
+        k.keep_key(one, &cut(4));
+        assert!(k.get_key(one).is_none());
+        let two = k.path_key(&path, None);
+        assert!(k.get_key(two).is_none());
+        k.keep_key(two, &cut(4));
+        assert!(k.get_key(two).is_some());
+        let stroke = k.path_key(&path, Some(1));
+        assert!(k.get_key(stroke).is_none());
+        k.keep_key(stroke, &cut(6));
+        assert!(k.get_key(stroke).is_none());
+        assert!(k.get_key(two).is_some());
+        assert_eq!(k.hashes.get(), 3);
     }
 
     #[test]
