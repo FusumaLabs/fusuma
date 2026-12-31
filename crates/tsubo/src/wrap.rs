@@ -1639,6 +1639,60 @@ impl Wrap {
                 limited[col as usize] |= n.outer_w() > 0;
             }
         });
+        // With only single-track items, every auto track's max-content
+        // contribution is already known. Finite growth limits are maximized
+        // before expanding flex tracks; each flex track then supplies its own
+        // hypothetical fraction, and the largest fraction applies to all.
+        // Spanning items require a different contribution algorithm.
+        if natural && separate_items && (1..=8).contains(&cols) {
+            let active = &tracks[..usize::from(cols)];
+            if active.iter().all(|track| {
+                matches!(
+                    track.size(),
+                    TrackSize::Auto
+                        | TrackSize::Fixed(_)
+                        | TrackSize::MinMax(_, _)
+                        | TrackSize::Fill(_)
+                )
+            }) && active
+                .iter()
+                .filter(|track| matches!(track.size(), TrackSize::Fill(_)))
+                .count()
+                > 1
+            {
+                let (mut numerator, mut denominator) = (0u64, 1u64);
+                for (i, track) in active.iter().enumerate() {
+                    if let TrackSize::Fill(fr) = track.size() {
+                        let (need, weight) = (u64::from(widest[i]), u64::from(fr));
+                        if need * denominator > numerator * weight {
+                            (numerator, denominator) = (need, weight);
+                        }
+                    }
+                }
+                let (mut cumulative, mut previous) = (0u64, 0u64);
+                let mut w = [0u32; 8];
+                for (i, track) in active.iter().enumerate() {
+                    match track.size() {
+                        TrackSize::Auto => w[i] = widest[i],
+                        TrackSize::Fixed(px) | TrackSize::MinMax(_, px) => w[i] = u32::from(px),
+                        TrackSize::Fill(fr) => {
+                            cumulative += u64::from(fr);
+                            let boundary = (numerator * cumulative + denominator / 2) / denominator;
+                            w[i] =
+                                boundary.saturating_sub(previous).min(u64::from(u32::MAX)) as u32;
+                            previous = boundary;
+                        }
+                        _ => unreachable!(),
+                    }
+                }
+                return Cols {
+                    n: cols,
+                    w,
+                    tracks: true,
+                    ..Cols::NONE
+                };
+            }
+        }
         // On the general Auto/MinMax path only a single Fill currently has an
         // intrinsic span contribution; multiple Fill tracks retain the fallback.
         let single_fill = if natural {
@@ -4567,7 +4621,7 @@ mod tests {
         ];
         let cols = wrap.cols(&Kids(&spanning), 1000, true, None);
         assert_eq!(cols.width(1), 20);
-        // Multiple flexible tracks retain the general path as well.
+        // Multiple separate flexible tracks use the maximal fraction.
         let mut tracks = [Track::AUTO; 8];
         tracks[..4].copy_from_slice(&[
             Track::AUTO,
@@ -4580,6 +4634,45 @@ mod tests {
             ..Wrap::grid(4, 0)
         };
         let cols = multiple.cols(&Kids(&[]), 1000, true, None);
+        assert_eq!(cols.width(1), 100);
+        let cells = [cell(80, 10), cell(0, 10), cell(10, 10), cell(30, 10)];
+        let cols = multiple.cols(&Kids(&cells), 1000, true, None);
+        assert_eq!(
+            [cols.width(0), cols.width(1), cols.width(2), cols.width(3)],
+            [80, 100, 15, 30]
+        );
+        // A different item sets the common fraction; gaps do not enter a
+        // single-track contribution and remain outside the track widths.
+        let with_gap = Wrap { gap: 7, ..multiple };
+        let other = [cell(80, 10), cell(0, 10), cell(20, 10), cell(10, 10)];
+        let cols = with_gap.cols(&Kids(&other), 5, true, None);
+        assert_eq!(
+            [cols.width(0), cols.width(1), cols.width(2), cols.width(3)],
+            [80, 100, 20, 40]
+        );
+        let huge = [cell(0, 10), cell(0, 10), cell(u32::MAX, 10), cell(0, 10)];
+        let cols = multiple.cols(&Kids(&huge), u32::MAX, true, None);
+        assert_eq!(cols.width(2), u32::MAX);
+        assert_eq!(cols.width(3), u32::MAX);
+        let definite = multiple.cols(&Kids(&cells), 110, false, None);
+        assert_eq!(
+            [
+                definite.width(0),
+                definite.width(1),
+                definite.width(2),
+                definite.width(3)
+            ],
+            [80, 30, 0, 0]
+        );
+        // The extra flex track must not send a spanning item down the new path.
+        let spanning = [
+            Cell {
+                span: 2,
+                ..cell(150, 10)
+            },
+            cell(10, 10),
+        ];
+        let cols = multiple.cols(&Kids(&spanning), 1000, true, None);
         assert_eq!(cols.width(1), 20);
     }
 

@@ -42,14 +42,36 @@ fn main() {
         Cell::new(Size::new(10, 10)),
     ];
     let c = wrap.cols(&Kids(&cells), 1000, true, None);
+    let mut tracks = [Track::AUTO; 8];
+    tracks[..4].copy_from_slice(&[
+        Track::AUTO,
+        Track::minmax(20, 100).unwrap(),
+        Track::fill(1),
+        Track::fill(2),
+    ]);
+    let multi = Wrap {
+        tracks,
+        ..Wrap::grid(4, 0)
+    };
+    let cells = [
+        Cell::new(Size::new(80, 10)),
+        Cell::new(Size::new(0, 10)),
+        Cell::new(Size::new(10, 10)),
+        Cell::new(Size::new(30, 10)),
+    ];
+    let d = multi.cols(&Kids(&cells), 1000, true, None);
     println!(
-        "{{\"separate\":[{},{}],\"spanning\":[{},{}],\"auto-separate\":[{},{},{}]}}",
+        "{{\"separate\":[{},{}],\"spanning\":[{},{}],\"auto-separate\":[{},{},{}],\"auto-multi\":[{},{},{},{}]}}",
         a.width(0),
         a.width(1),
         b.width(0),
         b.width(1),
         c.width(0),
         c.width(1),
-        c.width(2)
+        c.width(2),
+        d.width(0),
+        d.width(1),
+        d.width(2),
+        d.width(3)
     );
 }
