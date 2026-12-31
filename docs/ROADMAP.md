@@ -19,6 +19,8 @@ Waveshare ESP32-S3-Touch-AMOLED-2.06 (410x502), the P4 the Waveshare ESP32-P4 7"
 
 0.4.0 is published. This is the 0.5.0 implementation queue, not a release sign-off.
 
+- [ ] **PureOS / Librem 5 reproducibility:** `scripts/linux-mobile/librem_build_run.nu` adds a single controlled unsigned package invocation with checked source commit, selected tool bytes and a fresh output directory. Synthetic fake-tool tests exercise separate output directories and failure controls only; source archive-to-vendor binding, real PureOS builds, independent byte-identical rebuilds, image construction and hardware acceptance remain open. See `examples/showcase-mobile/linux/packaging/README.md` for assumptions.
+
 - [x] **Disjoint toast ink (`cc7b2ab7`):** preserve overhanging label ink outside the active toast's travel and shadow bounds. Retained/fresh rendering and toast-exit damage have targeted regressions. Hosted CI, Chromium, seed-7 oracle and Security passed.
 - [x] **Fixed wrapped-column percentages (`748d5a2b`):** both walks resolve child percentage heights against the fixed parent's inner height. Intrinsic parents with merely a finite maximum keep the indefinite fallback. Folded, inherited and other sources of definiteness are not covered by this fix.
 - [x] **Dense overflow oracle (`ef90cc7a`):** three alloc row-dense overflow and backfill cases match Chrome within 1 px in the toolkit and both Tsubo walks. [Scope and reproduction](plans/DENSE-OVERFLOW-BROWSER.md). This is not coverage of spans, explicit placement, no-alloc dense or column-dense flow.
