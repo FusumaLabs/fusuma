@@ -11,6 +11,8 @@ use fusuma_render::{shader::ShaderCx, shader_text::lowering::Program};
 
 #[path = "text_shader_bounds.rs"]
 mod bounds;
+#[path = "text_shader_composite.rs"]
+pub mod composite;
 
 /// An explicitly compiled text program. It is not automatically used by `draw_shader`.
 #[derive(Debug)]

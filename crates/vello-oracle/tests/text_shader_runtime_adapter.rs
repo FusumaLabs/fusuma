@@ -3,10 +3,20 @@
 #![allow(clippy::expect_used, clippy::unwrap_used)]
 
 use fusuma_render::{
-    Shader, ShaderCx, TextShader,
+    Color, Probe, Rect, Renderer, Shader, ShaderCx, TextShader, Uniforms,
     shader_text::lowering::{Domain, Program},
 };
-use sumie::gpu::{Gpu, text_shader::TextShaderCompute, wgpu};
+use sumie::{
+    Embedded, Frame32,
+    gpu::{
+        Gpu,
+        text_shader::{
+            TextShaderCompute,
+            composite::{CompositeRect, CompositeSource, composite_rgba8},
+        },
+        wgpu,
+    },
+};
 
 #[test]
 fn checked_adapter_dispatches_clipped_local_coordinates_and_declines_bad_frames() {
@@ -20,7 +30,7 @@ fn checked_adapter_dispatches_clipped_local_coordinates_and_declines_bad_frames(
             return;
         }
     };
-    let shader = TextShader::parse("x+p0,y+1,x+y,255").expect("shader");
+    let shader = TextShader::parse("x+p0,y+1,x+y,127").expect("shader");
     let domain = Domain::new([
         (0, 7),
         (0, 5),
@@ -93,6 +103,46 @@ fn checked_adapter_dispatches_clipped_local_coordinates_and_declines_bad_frames(
         let expected =
             u32::from(c.a) << 24 | u32::from(c.r) << 16 | u32::from(c.g) << 8 | u32::from(c.b);
         assert_eq!(u32::from_le_bytes(*word), expected, "local {x},{y}");
+    }
+    let rect = CompositeRect {
+        local: [2, 1],
+        destination: [3, 2],
+        size: [4, 3],
+    };
+    for (cx, mapped, expected_route) in [
+        (frame, Some(&bytes[..]), CompositeSource::Compute),
+        (outside, None, CompositeSource::CpuFallback),
+    ] {
+        let mut composed = [0xff20_4060; 70];
+        let result = composite_rgba8(
+            &mut composed,
+            [10, 7],
+            [cx.w, cx.h],
+            rect,
+            mapped,
+            |x, y| {
+                let c = shader.shade(x, y, &cx);
+                u32::from(c.a) << 24 | u32::from(c.r) << 16 | u32::from(c.g) << 8 | u32::from(c.b)
+            },
+        );
+        assert_eq!(result, Some(expected_route));
+        let mut reference = Embedded::new(Frame32::new(10, 7, [0u32; 70]).unwrap());
+        reference.clear(Color::rgb(32, 64, 96)).unwrap();
+        reference.save().unwrap();
+        reference.clip(Rect::new(3, 2, 4, 3)).unwrap();
+        let uniforms = Uniforms::at(cx.time_ms).param(0, cx.params[0]);
+        reference
+            .draw_shader(Rect::new(1, 1, cx.w, cx.h), 0, &shader, uniforms)
+            .unwrap();
+        for (index, word) in composed.iter().enumerate() {
+            let actual = Color::rgb((word >> 16) as u8, (word >> 8) as u8, *word as u8);
+            assert_eq!(
+                Some(actual),
+                reference.pixel((index % 10) as i32, (index / 10) as i32),
+                "{expected_route:?} pixel {index}"
+            );
+        }
+        reference.restore().unwrap();
     }
     drop(bytes);
     read.unmap();
