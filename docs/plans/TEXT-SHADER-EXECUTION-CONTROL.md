@@ -17,3 +17,42 @@ SUMIE_GPU_REQUIRED=1 cargo test --offline --locked -p vello-oracle --features gp
 ```
 
 Without `SUMIE_GPU_REQUIRED`, a missing adapter is reported and skipped, not GPU evidence. On the `bad6b5b3` parent with the added fixture (source and binary hashes in the local operator receipt), the CPU fixture and required GPU compute control both passed on Apple M4 Pro / Metal. A separately compiled emitter mutant that changed addition to subtraction failed the exact GPU/CPU comparison; restored source passed. This single backend and fixed domain sample are not cross-device qualification.
+
+## Production paint admission fixture (not yet executed)
+
+`crates/vello-oracle/tests/shader_paint_receipt.rs` defines an offline,
+exact opaque-RGBA receipt for a prospective production `draw_shader` test.
+It does **not** capture pixels, authenticate the reported route or enable
+routing. It accepts synthetic inputs in its own tests only. A passing checker
+is not an actual runtime verdict.
+
+The fixture is a 6×4 surface cleared to `[2,3,4,255]`, with an unrounded
+shader rectangle `(1,1,4,2)`, intersected with clip `(2,1,2,2)`. The shader
+is `x*10+p0, y*20+7, w+h, 255`, using box-local coordinates. Use time 0,
+`p1..p3=0`, `w=4`, `h=2`, and a lowering domain with x=0..3, y=0..1,
+w=4, h=2, t=0, p0=3, p1..p3=0 (all inclusive). The first frame has `p0=3`
+and is in domain; the second changes only p0 to 7, making the **entire frame**
+outside that domain. Expected colors are hand-specified independently of both
+the parser/interpreter and emitted WGSL; the whole 24-pixel image is checked,
+including the unchanged background on all sides of the clip.
+
+Before enabling native TextShader routing, a real integration must generate
+four separate, source/binary/backend-bound captures: CPU reference and
+production GPU **native route** for the in-domain frame, then CPU reference
+and production GPU **fallback route** for the out-of-domain frame. Assert the
+actual route with a production-path observation, not a caller-supplied label;
+check all pixels against the literal fixture, and check `contains_frame` on
+both contexts. An isolated compute pass cannot stand in for `draw_shader`, and
+missing/unsupported captures cannot qualify. Record adapter, exact pixel format,
+completion boundary, route instrumentation, and any backend-specific precision
+policy separately. The existing checked compute test exercises different code.
+Current receipt labels are caller assertions, not authentication or proof of
+independence, and this one opaque rectangular case does not qualify blending,
+AA, transforms, unsupported expressions, other shaders, devices, or performance.
+
+Standalone checker tests (no production renderer is invoked):
+
+```text
+rustc +1.90.0 --edition 2024 --test -D warnings crates/vello-oracle/tests/shader_paint_receipt.rs -o /tmp/shader-paint-receipt-tests
+/tmp/shader-paint-receipt-tests
+```
