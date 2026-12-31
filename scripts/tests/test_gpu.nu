@@ -21,7 +21,7 @@ def "test gpu: the engine tests run one at a time, then the gallery" [] {
     let trial_features = "gpu-profile,gpu-admission-trial,gpu-compact-path-trial,gpu-shadow-cache-trial"
     assert equal $c.8 [cargo test --release --locked -p sumie --features $trial_features --test gpu --test compact_mixed_runs -- --test-threads "1"]
     assert equal $c.9 [cargo test --release --locked -p sumie --features $trial_features --lib]
-    assert equal $c.10 [cargo test --release --locked -p vello-oracle --features gpu --test text_shader_gpu -- --test-threads "1"]
+    assert equal $c.10 [cargo test --release --locked -p vello-oracle --features gpu --test text_shader_gpu --test text_shader_runtime_adapter -- --test-threads "1"]
     assert ($c | all {|l| ($l | first 2) == [cargo test] and ("--release" in $l) })
 }
 
@@ -48,9 +48,10 @@ def "test gpu: trial gate requires all exact successful named tests" [] {
 def "test gpu: text shader gate requires CPU control and actual GPU test" [] {
     let gpu = 'test checked_text_shader_compute_matches_cpu_integer_channels ... ok'
     let cpu = 'test text_shader_fixtures_are_domain_checked_and_have_expected_cpu_edges ... ok'
-    let good = {exit_code: 0, stdout: ($gpu + "\n" + $cpu + "\n")}
+    let adapter = 'test checked_adapter_dispatches_clipped_local_coordinates_and_declines_bad_frames ... ok'
+    let good = {exit_code: 0, stdout: (([$gpu $cpu $adapter] | str join "\n") + "\n")}
     require-text-shader-result $good
-    for stdout in [$gpu $cpu ($good.stdout + $gpu) 'running 0 tests'] {
+    for stdout in [$gpu $cpu ($gpu + "\n" + $cpu) ($good.stdout + $gpu) 'running 0 tests'] {
         assert error {|| require-text-shader-result ($good | upsert stdout $stdout) }
     }
     assert error {|| require-text-shader-result ($good | upsert exit_code 1) }

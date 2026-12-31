@@ -959,6 +959,7 @@ impl HomePreference<'_> {
         if self.look.compact {
             Style::DEFAULT
         } else {
+            // px: reserve four large spacing units for the wide preference caption column
             Style::new().width(Length::Fixed(self.look.lg.saturating_mul(4)))
         }
     }
