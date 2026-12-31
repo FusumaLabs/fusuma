@@ -1645,6 +1645,36 @@ impl Wrap {
         // tracks. All other spans retain the general path below.
         if natural && (1..=8).contains(&cols) {
             let active = &tracks[..usize::from(cols)];
+            // One isolated span over auto + fixed-minmax has exactly one
+            // intrinsic track that can absorb its minimum contribution. Keep
+            // all other spans on the existing path: distributing over several
+            // intrinsic tracks requires the full CSS sizing algorithm.
+            let mut mixed_span_count = 0u32;
+            let mut mixed_span_need = 0u32;
+            let mut mixed_span_eligible = active.len() == 4
+                && active[0].size() == TrackSize::Auto
+                && matches!(active[1].size(), TrackSize::MinMax(_, _))
+                && active[2..]
+                    .iter()
+                    .all(|t| matches!(t.size(), TrackSize::Fill(_)));
+            if mixed_span_eligible && !separate_items {
+                self.each(kids, |n, col, span, _| {
+                    if span > 1 {
+                        mixed_span_count = mixed_span_count.saturating_add(1);
+                        if col != 0 || span != 2 {
+                            mixed_span_eligible = false;
+                        } else if let TrackSize::MinMax(min, _) = active[1].size() {
+                            mixed_span_need = n
+                                .outer_w()
+                                .saturating_sub(u32::from(min).saturating_add(gap));
+                        }
+                    }
+                });
+            }
+            let mixed_span = mixed_span_eligible && mixed_span_count == 1;
+            if mixed_span {
+                widest[0] = widest[0].max(mixed_span_need);
+            }
             let mut flex_only_spans = true;
             if !separate_items {
                 self.each(kids, |_, col, span, _| {
@@ -1665,7 +1695,7 @@ impl Wrap {
                         | TrackSize::MinMax(_, _)
                         | TrackSize::Fill(_)
                 )
-            }) && flex_only_spans
+            }) && (flex_only_spans || mixed_span)
                 && (separate_items
                     || (active.iter().any(|track| track.size() == TrackSize::Auto)
                         && active
@@ -4701,8 +4731,9 @@ mod tests {
             ],
             [80, 30, 0, 0]
         );
-        // The extra flex track must not send a spanning item down the new path.
+        // A span crossing minmax and flex remains on the general path.
         let spanning = [
+            cell(0, 10),
             Cell {
                 span: 2,
                 ..cell(150, 10)
@@ -4774,9 +4805,10 @@ mod tests {
             span(90),
         ];
         assert_eq!(widths(&wrap, &competing, true, 1000), [80, 100, 40, 80]);
-        // A span touching an auto or bounded track remains on the existing
+        // A span crossing the bounded track and flex remains on the existing
         // general path. Definite-basis sizing also remains unchanged.
         let unsupported = [
+            cell(0, 10),
             Cell {
                 span: 2,
                 ..cell(150, 10)
@@ -4785,6 +4817,80 @@ mod tests {
         ];
         assert_eq!(widths(&wrap, &unsupported, true, 1000)[1], 20);
         assert_eq!(widths(&wrap, &cells, false, 110), [80, 30, 0, 0]);
+    }
+
+    #[test]
+    fn regression_intrinsic_auto_minmax_span_with_separate_flex_items() {
+        let mut tracks = [Track::AUTO; 8];
+        tracks[..4].copy_from_slice(&[
+            Track::AUTO,
+            Track::minmax(20, 100).unwrap(),
+            Track::fill(1),
+            Track::fill(2),
+        ]);
+        let wrap = Wrap {
+            tracks,
+            ..Wrap::grid(4, 0)
+        };
+        let spanning = Cell {
+            span: 2,
+            ..cell(150, 10)
+        };
+        let cells = [
+            cell(80, 10),
+            cell(0, 10),
+            cell(10, 10),
+            cell(30, 10),
+            spanning,
+        ];
+        let c = wrap.cols(&Kids(&cells), 1000, true, None);
+        assert_eq!(
+            [c.width(0), c.width(1), c.width(2), c.width(3)],
+            [130, 100, 15, 30]
+        );
+        let gapped = Wrap { gap: 5, ..wrap };
+        let mut margin_span = spanning;
+        margin_span.size.w = 145;
+        margin_span.margin = [5, 0, 5, 0];
+        let gapped_cells = [
+            cell(80, 10),
+            cell(0, 10),
+            cell(10, 10),
+            cell(30, 10),
+            margin_span,
+        ];
+        let c = gapped.cols(&Kids(&gapped_cells), 1000, true, None);
+        assert_eq!(
+            [c.width(0), c.width(1), c.width(2), c.width(3)],
+            [130, 100, 15, 30]
+        );
+        let smaller = [
+            cell(150, 10),
+            cell(0, 10),
+            cell(10, 10),
+            cell(30, 10),
+            spanning,
+        ];
+        let c = wrap.cols(&Kids(&smaller), 1000, true, None);
+        assert_eq!(c.width(0), 150);
+        let c = wrap.cols(&Kids(&cells), 110, false, None);
+        assert_eq!(
+            [c.width(0), c.width(1), c.width(2), c.width(3)],
+            [130, 20, 0, 0]
+        );
+        // Two spanning items are deliberately excluded.
+        let twice = [
+            cell(80, 10),
+            cell(0, 10),
+            cell(10, 10),
+            cell(30, 10),
+            spanning,
+            cell(0, 10),
+            cell(0, 10),
+            spanning,
+        ];
+        let c = wrap.cols(&Kids(&twice), 1000, true, None);
+        assert_eq!(c.width(1), 20);
     }
 
     #[test]

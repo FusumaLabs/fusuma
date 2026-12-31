@@ -69,8 +69,19 @@ fn main() {
         },
     ];
     let e = multi.cols(&Kids(&spanning), 1000, true, None);
+    let mixed = [
+        Cell::new(Size::new(80, 10)),
+        Cell::new(Size::new(0, 10)),
+        Cell::new(Size::new(10, 10)),
+        Cell::new(Size::new(30, 10)),
+        Cell {
+            span: 2,
+            ..Cell::new(Size::new(150, 10))
+        },
+    ];
+    let f = multi.cols(&Kids(&mixed), 1000, true, None);
     println!(
-        "{{\"separate\":[{},{}],\"spanning\":[{},{}],\"auto-separate\":[{},{},{}],\"auto-multi\":[{},{},{},{}],\"auto-flex-span\":[{},{},{},{}]}}",
+        "{{\"separate\":[{},{}],\"spanning\":[{},{}],\"auto-separate\":[{},{},{}],\"auto-multi\":[{},{},{},{}],\"auto-flex-span\":[{},{},{},{}],\"auto-nonflex-span\":[{},{},{},{}]}}",
         a.width(0),
         a.width(1),
         b.width(0),
@@ -85,6 +96,10 @@ fn main() {
         e.width(0),
         e.width(1),
         e.width(2),
-        e.width(3)
+        e.width(3),
+        f.width(0),
+        f.width(1),
+        f.width(2),
+        f.width(3)
     );
 }

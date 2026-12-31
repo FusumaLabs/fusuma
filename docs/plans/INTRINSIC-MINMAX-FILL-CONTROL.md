@@ -92,7 +92,7 @@ spanning intrinsic sizing, fractional-pixel CSS or toolkit/whole-tree parity.
 
 ## Independent browser check to run
 
-`chromium-grid.yml` now runs `intrinsic-minmax-capture.nu` on the exact dispatched SHA. It captures the five DOM fixtures under `host-browser/`, builds the checkout's actual `tsubo` library and a standalone `Wrap::cols` reporter with `rustc`, and fails unless the browser track lists, grid border widths and child widths equal the stated geometry and the actual Tsubo track sizes. It saves DOM, Tsubo output and provenance on success or failure. A synthetic verifier test rejects mismatched tracks, widths, identities, missing or duplicated results, and non-headless or scaled browser data. Gitea has no qualified Chromium runner. This is a compact sizing check, not a toolkit/whole-tree parity gate.
+`chromium-grid.yml` now runs `intrinsic-minmax-capture.nu` on the exact dispatched SHA. It captures the six DOM fixtures under `host-browser/`, builds the checkout's actual `tsubo` library and a standalone `Wrap::cols` reporter with `rustc`, and fails unless the browser track lists, grid border widths and child widths equal the stated geometry and the actual Tsubo track sizes. It saves DOM, Tsubo output and provenance on success or failure. A synthetic verifier test rejects mismatched tracks, widths, identities, missing or duplicated results, and non-headless or scaled browser data. Gitea has no qualified Chromium runner. This is a compact sizing check, not a toolkit/whole-tree parity gate.
 
 No browser was run for this change. Render this standalone HTML without adding
 body styles that constrain its width, then inspect computed track sizes and each
@@ -115,3 +115,30 @@ corresponds to Tsubo `Track::fill(1)`; CSS's bare `1fr` has an automatic
 minimum and is not the same contract. A mismatch requires investigation, not a
 widened tolerance. This fixture does not establish nested layouts or the toolkit
 walk.
+
+## Isolated auto / minmax span with two flex tracks
+
+A candidate extends only the four-track natural template `auto
+minmax(a,b) minmax(0,1fr) minmax(0,2fr)` to one two-column item
+spanning the first two tracks, with all other items single-track. The auto
+track receives the span's outer contribution less its internal gap and the
+minmax track's fixed minimum; then the minmax reaches its growth limit and
+the two flex tracks use the largest fraction from their separate items. The
+bounded track's maximum cannot absorb an intrinsic contribution during the
+preceding base-size step. No other span, definite-width sizing, wider template,
+or non-matching track order uses this branch.
+
+For the fixture with separate 80/0/10/30px items and a 150px item spanning
+the first two tracks, the independently specified expectation is
+`[130,100,15,30]`; the baseline Tsubo returned `[130,20,10,30]`.
+The sixth exact-SHA Chromium fixture compares those tracks, the grid width,
+and child widths; **Chromium has not run the new fixture**. This rule must
+not be treated as browser-confirmed until the new exact-SHA run passes. It is
+not a general spanning algorithm or toolkit/whole-tree parity result. Gap,
+margin, competing auto contribution, two-spans fallback, and definite-basis
+controls are included in the unit regression. Standalone suites passed 251/251
+on Rust 1.90 and 1.100, Thumb compiled on 1.100, and strict standalone Clippy
+passed. Four compiled mutants covering count, auto maximum, gap, and span
+position were caught; the position mutant was caught by a separate fallback
+control. Cargo, Taffy, toolkit, Kani, timing, and browser qualification did not
+run.

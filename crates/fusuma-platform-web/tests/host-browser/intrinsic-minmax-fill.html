@@ -11,5 +11,6 @@ html, body { margin: 0; }
 <div id="auto-separate" class="grid" style="grid-template-columns: auto minmax(20px, 100px) minmax(0, 1fr)"><div class="item" style="width:80px"></div><div class="item" style="width:0"></div><div class="item" style="width:10px"></div></div>
 <div id="auto-multi" class="grid" style="grid-template-columns: auto minmax(20px, 100px) minmax(0, 1fr) minmax(0, 2fr)"><div class="item" style="width:80px"></div><div class="item" style="width:0"></div><div class="item" style="width:10px"></div><div class="item" style="width:30px"></div></div>
 <div id="auto-flex-span" class="grid" style="grid-template-columns: auto minmax(20px, 100px) minmax(0, 1fr) minmax(0, 2fr)"><div class="item" style="width:80px"></div><div class="item" style="width:0"></div><div class="item" style="width:90px; grid-column:3 / span 2"></div></div>
+<div id="auto-nonflex-span" class="grid" style="grid-template-columns: auto minmax(20px, 100px) minmax(0, 1fr) minmax(0, 2fr)"><div class="item" style="width:80px"></div><div class="item" style="width:0"></div><div class="item" style="width:10px"></div><div class="item" style="width:30px"></div><div class="item" style="width:150px; grid-column:1 / span 2"></div></div>
 <pre id="result" data-state="waiting"></pre>
 <script src="intrinsic-minmax-fill.js"></script>
