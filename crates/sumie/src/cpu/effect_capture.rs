@@ -168,6 +168,103 @@ pub fn plan(geometry: Geometry, limits: Limits) -> Option<Capture> {
     })
 }
 
+/// Caller-owned tightly packed premultiplied RGBA8 capture plane.
+///
+/// This is only a row-storage primitive. It neither renders nor blends and is
+/// not connected to `Embedded` or its filter layers. The caller must provide
+/// valid premultiplied pixel words in Sumie's `Rgba8` representation and prove
+/// that the supplied geometry and budget cover the complete operation.
+#[derive(Debug)]
+pub struct Scratch<'a> {
+    capture: Capture,
+    pixels: &'a mut [u32],
+}
+
+impl<'a> Scratch<'a> {
+    /// Validates one RGBA8 plane and clears only its active pixels to transparent.
+    ///
+    /// Rejection leaves the entire caller buffer unchanged. The byte limit covers
+    /// this one plane only, not filter scratch, other planes or metadata.
+    #[must_use]
+    pub fn new(geometry: Geometry, limits: Limits, pixels: &'a mut [u32]) -> Option<Self> {
+        if limits.bytes_per_pixel != 4 || limits.planes != 1 {
+            return None;
+        }
+        let capture = plan(geometry, limits)?;
+        let len = capture.total_bytes.checked_div(4)?;
+        let active = pixels.get_mut(..len)?;
+        active.fill(0);
+        Some(Self {
+            capture,
+            pixels: active,
+        })
+    }
+
+    /// Validated working and output rectangles for this plane.
+    #[must_use]
+    pub fn capture(&self) -> Capture {
+        self.capture
+    }
+
+    /// Replaces one nonempty, fully contained global-coordinate span.
+    ///
+    /// Returns false without writing for an empty or out-of-bounds span. This
+    /// copies raw premultiplied pixels; it does not apply clips or source-over.
+    pub fn replace_span(&mut self, x: i32, y: i32, pixels: &[u32]) -> bool {
+        let work = self.capture.work;
+        let dx = i64::from(x) - i64::from(work.x);
+        let dy = i64::from(y) - i64::from(work.y);
+        let Ok(len) = i64::try_from(pixels.len()) else {
+            return false;
+        };
+        if len == 0
+            || dx < 0
+            || dy < 0
+            || dy >= i64::from(work.height)
+            || dx > i64::from(work.width)
+            || len > i64::from(work.width) - dx
+        {
+            return false;
+        }
+        let (Ok(dx), Ok(dy), Ok(width)) = (
+            usize::try_from(dx),
+            usize::try_from(dy),
+            usize::try_from(work.width),
+        ) else {
+            return false;
+        };
+        let Some(start) = dy.checked_mul(width).and_then(|v| v.checked_add(dx)) else {
+            return false;
+        };
+        let Some(end) = start.checked_add(pixels.len()) else {
+            return false;
+        };
+        let Some(row) = self.pixels.get_mut(start..end) else {
+            return false;
+        };
+        row.copy_from_slice(pixels);
+        true
+    }
+
+    /// Returns the output-clipped portion of a global row, without compositing.
+    #[must_use]
+    pub fn visible_row(&self, y: i32) -> Option<&[u32]> {
+        let visible = self.capture.visible;
+        let dy = i64::from(y) - i64::from(visible.y);
+        if dy < 0 || dy >= i64::from(visible.height) {
+            return None;
+        }
+        let (x, y0) = self.capture.visible_in_work;
+        let width = usize::try_from(self.capture.work.width).ok()?;
+        let row = usize::try_from(i64::from(y0) + dy).ok()?;
+        let start = row
+            .checked_mul(width)?
+            .checked_add(usize::try_from(x).ok()?)?;
+        let end = start.checked_add(usize::try_from(visible.width).ok()?)?;
+        self.pixels.get(start..end)
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -197,6 +294,91 @@ mod tests {
             },
         )
     }
+    #[test]
+    fn scratch_replaces_global_rows_and_exposes_only_clipped_output() {
+        let (g, mut limits) = example();
+        limits.planes = 1;
+        let mut pixels = [0xfeed_beef; 170];
+        {
+            let mut plane = Scratch::new(g, limits, &mut pixels).unwrap();
+            assert_eq!(plane.capture().visible, r(2, 1, 5, 5));
+            assert!(plane.replace_span(
+                -4,
+                1,
+                &[10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23]
+            ));
+            assert_eq!(plane.visible_row(1), Some(&[16, 17, 18, 19, 20][..]));
+            assert_eq!(plane.visible_row(2), Some(&[0; 5][..]));
+            assert_eq!(plane.visible_row(0), None);
+            assert_eq!(plane.visible_row(6), None);
+            assert!(plane.replace_span(-4, -3, &[77]));
+            assert!(plane.replace_span(9, 8, &[88]));
+        }
+        assert_eq!(pixels[0], 77);
+        assert_eq!(pixels[167], 88);
+        assert_eq!(&pixels[168..], &[0xfeed_beef; 2]);
+    }
+
+    #[test]
+    fn scratch_rejects_bad_geometry_format_budget_and_size_without_mutation() {
+        let (g, mut limits) = example();
+        limits.planes = 1;
+        let sentinel = 0xaabb_ccdd;
+        // Enough room for two planes so rejection cannot rely on buffer length.
+        let mut pixels = [sentinel; 336];
+        for bad in [
+            Limits {
+                bytes_per_pixel: 3,
+                ..limits
+            },
+            Limits {
+                planes: 2,
+                ..limits
+            },
+            Limits {
+                bytes: 671,
+                ..limits
+            },
+        ] {
+            assert!(Scratch::new(g, bad, &mut pixels).is_none());
+            assert!(pixels.iter().all(|&p| p == sentinel));
+        }
+        assert!(
+            Scratch::new(
+                Geometry {
+                    clip: r(100, 100, 1, 1),
+                    ..g
+                },
+                limits,
+                &mut pixels
+            )
+            .is_none()
+        );
+        assert!(pixels.iter().all(|&p| p == sentinel));
+        assert!(Scratch::new(g, limits, &mut pixels[..167]).is_none());
+        assert!(pixels.iter().all(|&p| p == sentinel));
+    }
+
+    #[test]
+    fn scratch_rejects_each_outside_span_atomically() {
+        let (g, mut limits) = example();
+        limits.planes = 1;
+        let mut pixels = [1; 168];
+        let mut plane = Scratch::new(g, limits, &mut pixels).unwrap();
+        for (x, y, data) in [
+            (-5, -3, &[7][..]),
+            (-4, -4, &[7][..]),
+            (9, 8, &[7, 8][..]),
+            (9, 9, &[7][..]),
+            (i32::MIN, 0, &[7][..]),
+            (i32::MAX, 0, &[7][..]),
+            (0, 0, &[][..]),
+        ] {
+            assert!(!plane.replace_span(x, y, data), "{x},{y}");
+        }
+        assert_eq!(pixels, [0; 168]);
+    }
+
     #[test]
     fn outside_ink_remains_captured_and_output_clip_is_independent() {
         let (g, limits) = example();
