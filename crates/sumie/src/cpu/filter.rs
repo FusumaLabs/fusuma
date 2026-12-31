@@ -74,7 +74,7 @@ pub(super) fn reach(filter: Filter) -> u32 {
 }
 
 /// Blurs `w` by `h` pixels by `sigma`, in place: the box passes of [`gauss_boxes`], rows then columns.
-fn blur<P: Pixel>(pixels: &mut [P::Stored], w: usize, h: usize, sigma: u32) {
+pub(super) fn blur<P: Pixel>(pixels: &mut [P::Stored], w: usize, h: usize, sigma: u32) {
     if sigma == 0 {
         return;
     }

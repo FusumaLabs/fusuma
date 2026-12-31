@@ -96,6 +96,131 @@ pub(super) fn draw(r: Request, destination: &mut [u32], pixels: &mut [u32]) -> b
     scratch.composite_shifted_shadow(destination, r.offset, r.shadow)
 }
 
+/// Draw an opaque rectangular capture with a bounded production-kernel shadow.
+#[cfg(feature = "alloc")]
+pub(super) fn draw_blurred(
+    r: Request,
+    sigma: u32,
+    destination: &mut [u32],
+    pixels: &mut [u32],
+) -> bool {
+    use super::effect_capture::mix_rgba8;
+    use super::{
+        filter::{self, Boxes},
+        pixel::Rgba8,
+    };
+
+    // A hard, explicit resource bound; larger requests may use the ordinary path.
+    if !(1..=16).contains(&sigma)
+        || r.ink.width == 0
+        || r.ink.height == 0
+        || r.foreground >> 24 != 255
+    {
+        return false;
+    }
+    let reach = i64::from(Boxes::of(sigma).reach());
+    let x = i64::from(r.ink.x);
+    let y = i64::from(r.ink.y);
+    let right = x + i64::from(r.ink.width);
+    let bottom = y + i64::from(r.ink.height);
+    let sx = x + i64::from(r.offset.0);
+    let sy = y + i64::from(r.offset.1);
+    let sr = right + i64::from(r.offset.0);
+    let sb = bottom + i64::from(r.offset.1);
+    let (left, top, end_x, end_y) = (
+        x.min(sx - reach),
+        y.min(sy - reach),
+        right.max(sr + reach),
+        bottom.max(sb + reach),
+    );
+    let (Ok(left), Ok(top), Ok(end_x), Ok(end_y)) = (
+        i32::try_from(left),
+        i32::try_from(top),
+        i32::try_from(end_x),
+        i32::try_from(end_y),
+    ) else {
+        return false;
+    };
+    let (Ok(width), Ok(height)) = (
+        u32::try_from(i64::from(end_x) - i64::from(left)),
+        u32::try_from(i64::from(end_y) - i64::from(top)),
+    ) else {
+        return false;
+    };
+    let work = Rect {
+        x: left,
+        y: top,
+        width,
+        height,
+    };
+    let geometry = Geometry {
+        work,
+        ink: r.ink,
+        output: work,
+        clip: r.clip,
+        surface: r.size,
+    };
+    let Some(bytes) = pixels.len().checked_mul(4) else {
+        return false;
+    };
+    let limits = Limits {
+        width,
+        height,
+        bytes_per_pixel: 4,
+        planes: 1,
+        bytes,
+    };
+    let Some(capture) = plan(geometry, limits) else {
+        return false;
+    };
+    let (Ok(w), Ok(h), Ok(dst_w), Ok(dst_h)) = (
+        usize::try_from(width),
+        usize::try_from(height),
+        usize::try_from(r.size.0),
+        usize::try_from(r.size.1),
+    ) else {
+        return false;
+    };
+    let Some(required) = dst_w.checked_mul(dst_h) else {
+        return false;
+    };
+    if destination.len() < required || pixels.len() < capture.total_bytes / 4 {
+        return false;
+    }
+    // All bounds, row products and output spans have been validated above.
+    let plane = &mut pixels[..capture.total_bytes / 4];
+    plane.fill(0);
+    let ca = u32::from(r.shadow[3]);
+    let tint = |c: u8| (u32::from(c) * ca + 127) / 255;
+    let shade =
+        (ca << 24) | (tint(r.shadow[0]) << 16) | (tint(r.shadow[1]) << 8) | tint(r.shadow[2]);
+    let (start_x, start_y) = (
+        (sx - i64::from(left)) as usize,
+        (sy - i64::from(top)) as usize,
+    );
+    for row in start_y..start_y + r.ink.height as usize {
+        plane[row * w + start_x..row * w + start_x + r.ink.width as usize].fill(shade);
+    }
+    filter::blur::<Rgba8>(plane, w, h, sigma);
+    let visible = capture.visible;
+    for yy in visible.y as usize..visible.y as usize + visible.height as usize {
+        for xx in visible.x as usize..visible.x as usize + visible.width as usize {
+            let px = xx as i64;
+            let py = yy as i64;
+            let shadow =
+                plane[(py - i64::from(top)) as usize * w + (px - i64::from(left)) as usize];
+            let i = yy * dst_w + xx;
+            let over = mix_rgba8(destination[i], shadow, 255);
+            destination[i] = if px >= x && px < right && py >= y && py < bottom {
+                r.foreground
+            } else {
+                over
+            };
+        }
+    }
+    true
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

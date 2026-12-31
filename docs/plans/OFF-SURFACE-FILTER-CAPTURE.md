@@ -77,6 +77,27 @@ was not independently authenticated. GPU, RGB565, blur, translucent foreground,
 transforms, nested groups and arbitrary captured content remain unsupported.
 The ordinary off-surface filter-layer bug above **remains open**.
 
+## Explicit blurred opaque-rectangle caller (local controls)
+
+`Embedded<Frame32<_>>::draw_captured_rect_blurred_shadow` is a separate,
+`alloc`-gated caller for an opaque, axis-aligned rectangle and sigma 1–16.
+It synthesizes the isolated shifted rectangle into one caller-owned RGBA8
+plane, expands the working bounds by the production box kernel's complete
+reach, blurs with that same CPU kernel, then composites shadow and foreground
+through the original rectangular output clip. Bounds, supported renderer state,
+and scratch capacity are checked before either buffer changes. This is not a
+general drawing callback or the ordinary filter-layer path.
+
+Four direct-build tests compare the real target with an ordinary padded CPU
+filter layer for sigma 1, 3, 8 and 16, all four edges, a corner, translucent
+shadow, nonopaque background, offsets and clipped output. They also check
+exact scratch capacity and rejection of unsupported state. The code and the
+locked locally cached dependency sources were rebuilt directly for Rust 1.90
+and the installed Rust 1.100, not through Cargo. Hosted Cargo and feature gates,
+RGB565 and GPU parity, timing, arbitrary translucent foreground, masks,
+transforms and nested groups are not qualified. The ordinary off-surface
+filter-layer bug remains open.
+
 ## Narrow, implementable next slice (not implemented)
 
 1. Introduce a separate, explicit **opt-in isolated RGBA8 capture operation**

@@ -809,6 +809,59 @@ impl<S: AsRef<[u32]> + AsMut<[u32]>, L> Embedded<Frame32<S>, L> {
         };
         effect_rect::draw(request, self.target.pixels_mut(), scratch)
     }
+    /// Draw an opaque rectangle and its bounded nonzero blurred shadow using caller scratch.
+    ///
+    /// Available with `alloc`; `sigma` must be 1 through 16. The blur uses the
+    /// same box passes as CPU filter layers, over the complete off-surface input.
+    /// This explicitly invoked path only supports an untransformed rectangular
+    /// clip and no open layer or masks. It checks scratch and geometry before
+    /// writing either buffer. False also means no visible output. The scratch
+    /// must hold the bounding rectangle of foreground and the shifted shadow's
+    /// complete blur reach. This does not route ordinary filter layers.
+    #[cfg(feature = "alloc")]
+    pub fn draw_captured_rect_blurred_shadow(
+        &mut self,
+        rect: Rect,
+        foreground: Color,
+        offset: (i32, i32),
+        sigma: u32,
+        shadow: Color,
+        scratch: &mut [u32],
+    ) -> bool {
+        if self.state.tx != 0
+            || self.state.ty != 0
+            || self.state.xf.is_some()
+            || self.state.round.iter().any(Option::is_some)
+            || self.state.masks != 0
+            || self.layer_depth != 0
+            || foreground.a != 255
+        {
+            return false;
+        }
+        let clip = self.state.clip;
+        let request = effect_rect::Request {
+            ink: effect_capture::Rect {
+                x: rect.x,
+                y: rect.y,
+                width: rect.w,
+                height: rect.h,
+            },
+            clip: effect_capture::Rect {
+                x: clip.x,
+                y: clip.y,
+                width: clip.w,
+                height: clip.h,
+            },
+            size: (
+                u32::from(self.target.width()),
+                u32::from(self.target.height()),
+            ),
+            offset,
+            foreground: Rgba8::rgb(foreground.r, foreground.g, foreground.b).0,
+            shadow: [shadow.r, shadow.g, shadow.b, shadow.a],
+        };
+        effect_rect::draw_blurred(request, sigma, self.target.pixels_mut(), scratch)
+    }
 }
 
 impl<P: Pixel, T: DrawTarget<Color = P>> Embedded<T, [P::Stored; 0]> {
