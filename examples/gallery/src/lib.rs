@@ -1584,7 +1584,7 @@ fn screen<'a>(m: &'a Model, env: Env) -> impl Children<Msg> + 'a {
     let header = (!embed).then(|| {
         row((
             (watch && m.open).then(|| named(wid::BACK, button("<").on_press(Msg::Back))),
-            short.then(|| named(wid::PREV, button("<").on_press(Msg::Prev))),
+            short.then(|| named(wid::PREV, button("Prev").on_press(Msg::Prev))),
             short.then(|| named(wid::NAV_LABEL, text(m.page.name()).title())),
             (!short).then(|| {
                 if watch && m.open {
@@ -1597,7 +1597,7 @@ fn screen<'a>(m: &'a Model, env: Env) -> impl Children<Msg> + 'a {
                 }
             }),
             styled(Style::new().width(Length::Fill(1)), spacer()),
-            short.then(|| named(wid::NEXT, button(">").on_press(Msg::Next))),
+            short.then(|| named(wid::NEXT, button("Next").on_press(Msg::Next))),
             (split && !micro).then(|| {
                 named(
                     wid::DESIGN_BUTTON,
@@ -2054,10 +2054,10 @@ fn screen<'a>(m: &'a Model, env: Env) -> impl Children<Msg> + 'a {
                                 .on_press(Msg::SideToggle),
                         )
                     }),
-                    named(wid::PREV, button("<").on_press(Msg::Prev)),
+                    named(wid::PREV, button("Prev").on_press(Msg::Prev)),
                     named(wid::NAV_LABEL, text(m.page.name())),
                     styled(Style::new().width(Length::Fill(1)), spacer()),
-                    named(wid::NEXT, button(">").on_press(Msg::Next)),
+                    named(wid::NEXT, button("Next").on_press(Msg::Next)),
                 ))
                 .gap(sp.sm)
                 .align(CrossAlign::Center)
@@ -6007,6 +6007,64 @@ mod tests {
                     Page::ALL[(index + 1) % Page::COUNT],
                     "{profile}: tapping Next from {page:?}"
                 );
+            }
+        }
+    }
+
+    /// Compact page controls name their direction and remain keyboard-operable in both designs.
+    #[test]
+    fn compact_page_navigation_has_named_visible_keyboard_actions() {
+        for (width, height) in [(320, 640), (360, 780), (844, 390)] {
+            for design in [0_u8, 1] {
+                let mut s = Showcase::new(width, height);
+                s.send(Msg::Sliding(false));
+                s.set_design(design);
+                App::screen(
+                    &mut s,
+                    fusuma::Screen::new(width, height).with_form_factor(fusuma::FormFactor::Phone),
+                );
+                let mut r = fusuma::sumie::new(width, height).unwrap();
+                for page in Page::ALL {
+                    s.set_page(page);
+                    s.frame(&mut r).unwrap();
+                    let (prev, next) = s.nav_buttons().expect("compact navigation");
+                    for (id, name) in [(prev, "Prev"), (next, "Next")] {
+                        let semantic = s.tree().semantic(id).expect("button semantic");
+                        assert_eq!(semantic.name, name, "{width}x{height}, design {design}");
+                        let rect = s.rect_of(id).expect("button bounds");
+                        assert!(
+                            rect.w > 0
+                                && rect.h > 0
+                                && rect.x >= 0
+                                && rect.y >= 0
+                                && rect.right() <= width as i32
+                                && rect.bottom() <= height as i32,
+                            "{width}x{height}, design {design}, {page:?}, {name}: {rect:?}"
+                        );
+                    }
+                    let title = s.find(wid::NAV_LABEL).expect("page title");
+                    let (prev, title, next) = (
+                        s.rect_of(prev).unwrap(),
+                        s.rect_of(title).unwrap(),
+                        s.rect_of(next).unwrap(),
+                    );
+                    assert!(
+                        prev.right() <= title.x && title.right() <= next.x,
+                        "{width}x{height}, design {design}, {page:?}: {prev:?} {title:?} {next:?}"
+                    );
+                }
+                s.set_page(Page::Buttons);
+                s.frame(&mut r).unwrap();
+                let (_, next) = s.nav_buttons().expect("compact navigation");
+                assert!(s.app.tree_mut().focus(next));
+                assert_eq!(s.tree().focused(), Some(next));
+                s.key(Key::Activate);
+                assert_eq!(s.page(), Page::List);
+                s.frame(&mut r).unwrap();
+                let (prev, _) = s.nav_buttons().expect("navigation after rebuild");
+                assert!(s.app.tree_mut().focus(prev));
+                s.key(Key::Activate);
+                assert_eq!(s.page(), Page::Buttons);
             }
         }
     }
