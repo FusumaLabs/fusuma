@@ -66,9 +66,33 @@ passed. Three compiled mutants removing the span guard, finite growth or maximal
 fraction were caught. No Cargo, Taffy, toolkit, GPU, performance or Kani verdict
 is claimed.
 
+## Flex-only spans in an auto/minmax template
+
+The natural-width solver now admits a narrower spanning case: the compact
+(maximum eight-column) template contains both auto and fixed/fixed minmax,
+at least two fill tracks, and every spanning item covers **only** fill
+tracks. Single-track auto contributions are known; finite minmax tracks
+maximize before flex expansion. For each item over flexible tracks, divide
+its outer width less internal gaps by the sum of those tracks' flex factors;
+the largest resulting hypothetical fraction sizes all fill tracks, with
+existing cumulative integer-boundary rounding. A span touching an auto,
+fixed or minmax track falls back to the previous general path, as does a
+span-only template without both auto and minmax. Definite-basis sizing stays
+on its existing path.
+
+For `auto minmax(20px,100px) minmax(0,1fr) minmax(0,2fr)`, a separate
+80px auto item and a 90px item spanning the last two tracks give a fraction
+of 90/3 = 30 and `[80,100,30,60]`. The prior standalone result was
+`[80,20,0,0]`. Controls cover competing single-track contributions, gap and
+margin subtraction, integer rounding, `u32::MAX`, an unsupported mixed span,
+and definite sizing. Exact-SHA browser comparison is **pending**: the
+fifth fixture checks actual Chromium tracks, grid width and child widths;
+synthetic verifier success is not a browser verdict. This is not general
+spanning intrinsic sizing, fractional-pixel CSS or toolkit/whole-tree parity.
+
 ## Independent browser check to run
 
-`chromium-grid.yml` now runs `intrinsic-minmax-capture.nu` on the exact dispatched SHA. It captures the four DOM fixtures under `host-browser/`, builds the checkout's actual `tsubo` library and a standalone `Wrap::cols` reporter with `rustc`, and fails unless the browser track lists, grid border widths and child widths equal the stated geometry and the actual Tsubo track sizes. It saves DOM, Tsubo output and provenance on success or failure. A synthetic verifier test rejects mismatched tracks, widths, identities, missing or duplicated results, and non-headless or scaled browser data. Gitea has no qualified Chromium runner. This is a compact sizing check, not a toolkit/whole-tree parity gate.
+`chromium-grid.yml` now runs `intrinsic-minmax-capture.nu` on the exact dispatched SHA. It captures the five DOM fixtures under `host-browser/`, builds the checkout's actual `tsubo` library and a standalone `Wrap::cols` reporter with `rustc`, and fails unless the browser track lists, grid border widths and child widths equal the stated geometry and the actual Tsubo track sizes. It saves DOM, Tsubo output and provenance on success or failure. A synthetic verifier test rejects mismatched tracks, widths, identities, missing or duplicated results, and non-headless or scaled browser data. Gitea has no qualified Chromium runner. This is a compact sizing check, not a toolkit/whole-tree parity gate.
 
 No browser was run for this change. Render this standalone HTML without adding
 body styles that constrain its width, then inspect computed track sizes and each

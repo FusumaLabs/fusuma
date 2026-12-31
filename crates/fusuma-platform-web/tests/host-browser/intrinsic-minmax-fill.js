@@ -1,5 +1,5 @@
 // Computed tracks and border widths, in unscaled CSS pixels.
-const cases = ['separate', 'spanning', 'auto-separate', 'auto-multi'].map(id => {
+const cases = ['separate', 'spanning', 'auto-separate', 'auto-multi', 'auto-flex-span'].map(id => {
   const grid = document.getElementById(id);
   return {
     id,

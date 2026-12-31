@@ -1639,13 +1639,24 @@ impl Wrap {
                 limited[col as usize] |= n.outer_w() > 0;
             }
         });
-        // With only single-track items, every auto track's max-content
-        // contribution is already known. Finite growth limits are maximized
-        // before expanding flex tracks; each flex track then supplies its own
-        // hypothetical fraction, and the largest fraction applies to all.
-        // Spanning items require a different contribution algorithm.
-        if natural && separate_items && (1..=8).contains(&cols) {
+        // Auto tracks are resolved from single-track contributions only.
+        // Spans exclusively over flexible tracks can then contribute their
+        // hypothetical fraction without distributing intrinsic sizes to auto
+        // tracks. All other spans retain the general path below.
+        if natural && (1..=8).contains(&cols) {
             let active = &tracks[..usize::from(cols)];
+            let mut flex_only_spans = true;
+            if !separate_items {
+                self.each(kids, |_, col, span, _| {
+                    if span > 1 {
+                        flex_only_spans &= col < u32::from(cols)
+                            && span <= u32::from(cols) - col
+                            && active[col as usize..(col + span) as usize]
+                                .iter()
+                                .all(|track| matches!(track.size(), TrackSize::Fill(_)));
+                    }
+                });
+            }
             if active.iter().all(|track| {
                 matches!(
                     track.size(),
@@ -1654,20 +1665,46 @@ impl Wrap {
                         | TrackSize::MinMax(_, _)
                         | TrackSize::Fill(_)
                 )
-            }) && active
-                .iter()
-                .filter(|track| matches!(track.size(), TrackSize::Fill(_)))
-                .count()
-                > 1
+            }) && flex_only_spans
+                && (separate_items
+                    || (active.iter().any(|track| track.size() == TrackSize::Auto)
+                        && active
+                            .iter()
+                            .any(|track| matches!(track.size(), TrackSize::MinMax(_, _)))))
+                && active
+                    .iter()
+                    .filter(|track| matches!(track.size(), TrackSize::Fill(_)))
+                    .count()
+                    > 1
             {
                 let (mut numerator, mut denominator) = (0u64, 1u64);
-                for (i, track) in active.iter().enumerate() {
-                    if let TrackSize::Fill(fr) = track.size() {
-                        let (need, weight) = (u64::from(widest[i]), u64::from(fr));
-                        if need * denominator > numerator * weight {
-                            (numerator, denominator) = (need, weight);
+                if separate_items {
+                    for (i, track) in active.iter().enumerate() {
+                        if let TrackSize::Fill(fr) = track.size() {
+                            let (need, weight) = (u64::from(widest[i]), u64::from(fr));
+                            if need * denominator > numerator * weight {
+                                (numerator, denominator) = (need, weight);
+                            }
                         }
                     }
+                } else {
+                    self.each(kids, |n, col, span, _| {
+                        if col >= u32::from(cols) || span > u32::from(cols) - col {
+                            return;
+                        }
+                        let weight = active[col as usize..(col + span) as usize]
+                            .iter()
+                            .map(|track| match track.size() {
+                                TrackSize::Fill(fr) => u64::from(fr),
+                                _ => 0,
+                            })
+                            .sum::<u64>();
+                        let need =
+                            u64::from(n.outer_w().saturating_sub(gap.saturating_mul(span - 1)));
+                        if weight > 0 && need * denominator > numerator * weight {
+                            (numerator, denominator) = (need, weight);
+                        }
+                    });
                 }
                 let (mut cumulative, mut previous) = (0u64, 0u64);
                 let mut w = [0u32; 8];
@@ -4674,6 +4711,80 @@ mod tests {
         ];
         let cols = multiple.cols(&Kids(&spanning), 1000, true, None);
         assert_eq!(cols.width(1), 20);
+    }
+
+    #[test]
+    fn regression_intrinsic_auto_with_span_only_over_flex_tracks() {
+        let mut tracks = [Track::AUTO; 8];
+        tracks[..4].copy_from_slice(&[
+            Track::AUTO,
+            Track::minmax(20, 100).unwrap(),
+            Track::fill(1),
+            Track::fill(2),
+        ]);
+        let wrap = Wrap {
+            tracks,
+            ..Wrap::grid(4, 0)
+        };
+        let span = |width| Cell {
+            span: 2,
+            ..cell(width, 10)
+        };
+        let cells = [cell(80, 10), cell(0, 10), span(90)];
+        let widths = |wrap: &Wrap, cells: &[Cell], natural, avail| {
+            let cols = wrap.cols(&Kids(cells), avail, natural, None);
+            [cols.width(0), cols.width(1), cols.width(2), cols.width(3)]
+        };
+        // Auto contributes 80, the bounded track maximizes to 100, and the
+        // 90-wide span over weights 1:2 requires fraction 30.
+        assert_eq!(widths(&wrap, &cells, true, 1000), [80, 100, 30, 60]);
+        assert_eq!(
+            widths(&wrap, &[cell(80, 10), cell(0, 10), span(91)], true, 1000),
+            [80, 100, 30, 61]
+        );
+        assert_eq!(
+            widths(
+                &wrap,
+                &[cell(0, 10), cell(0, 10), span(u32::MAX)],
+                true,
+                u32::MAX
+            ),
+            [0, 100, 1_431_655_765, 2_863_311_530]
+        );
+        let gap_wrap = Wrap { gap: 6, ..wrap };
+        let mut with_margin = span(86);
+        with_margin.margin = [5, 0, 5, 0];
+        assert_eq!(
+            widths(
+                &gap_wrap,
+                &[cell(80, 10), cell(0, 10), with_margin],
+                true,
+                1000
+            ),
+            [80, 100, 30, 60]
+        );
+        // Individual flex contributions may dominate a later spanning item.
+        let competing = [
+            cell(80, 10),
+            cell(0, 10),
+            cell(40, 10),
+            cell(0, 10),
+            cell(0, 10),
+            cell(0, 10),
+            span(90),
+        ];
+        assert_eq!(widths(&wrap, &competing, true, 1000), [80, 100, 40, 80]);
+        // A span touching an auto or bounded track remains on the existing
+        // general path. Definite-basis sizing also remains unchanged.
+        let unsupported = [
+            Cell {
+                span: 2,
+                ..cell(150, 10)
+            },
+            cell(10, 10),
+        ];
+        assert_eq!(widths(&wrap, &unsupported, true, 1000)[1], 20);
+        assert_eq!(widths(&wrap, &cells, false, 110), [80, 30, 0, 0]);
     }
 
     #[test]

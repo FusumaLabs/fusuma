@@ -60,8 +60,17 @@ fn main() {
         Cell::new(Size::new(30, 10)),
     ];
     let d = multi.cols(&Kids(&cells), 1000, true, None);
+    let spanning = [
+        Cell::new(Size::new(80, 10)),
+        Cell::new(Size::new(0, 10)),
+        Cell {
+            span: 2,
+            ..Cell::new(Size::new(90, 10))
+        },
+    ];
+    let e = multi.cols(&Kids(&spanning), 1000, true, None);
     println!(
-        "{{\"separate\":[{},{}],\"spanning\":[{},{}],\"auto-separate\":[{},{},{}],\"auto-multi\":[{},{},{},{}]}}",
+        "{{\"separate\":[{},{}],\"spanning\":[{},{}],\"auto-separate\":[{},{},{}],\"auto-multi\":[{},{},{},{}],\"auto-flex-span\":[{},{},{},{}]}}",
         a.width(0),
         a.width(1),
         b.width(0),
@@ -72,6 +81,10 @@ fn main() {
         d.width(0),
         d.width(1),
         d.width(2),
-        d.width(3)
+        d.width(3),
+        e.width(0),
+        e.width(1),
+        e.width(2),
+        e.width(3)
     );
 }

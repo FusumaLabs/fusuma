@@ -10,10 +10,11 @@ def sample [] {
         {id: spanning, width: 150, tracks: '100px 50px', children: [150]}
         {id: auto-separate, width: 190, tracks: '80px 100px 10px', children: [80 0 10]}
         {id: auto-multi, width: 225, tracks: '80px 100px 15px 30px', children: [80 0 10 30]}
+        {id: auto-flex-span, width: 270, tracks: '80px 100px 30px 60px', children: [80 0 90]}
     ]}
 }
 def dom [value: record] { $'<pre id="result" data-state="done">($value | to json -r)</pre>' }
-def tsubo [] { {separate: [100 10], spanning: [100 50], auto-separate: [80 100 10], auto-multi: [80 100 15 30]} }
+def tsubo [] { {separate: [100 10], spanning: [100 50], auto-separate: [80 100 10], auto-multi: [80 100 15 30], auto-flex-span: [80 100 30 60]} }
 
 def 'test intrinsic minmax: compares real track data and fails closed' [] {
     let good = (sample)
@@ -35,6 +36,8 @@ def 'test intrinsic minmax: compares real track data and fails closed' [] {
     assert error {|| verify (dom $good) ($rust | update auto-separate [80 20 10]) }
     assert error {|| verify (dom ($good | update cases.3.tracks '80px 100px 10px 30px')) $rust }
     assert error {|| verify (dom $good) ($rust | update auto-multi [80 20 10 30]) }
+    assert error {|| verify (dom ($good | update cases.4.tracks '80px 20px 30px 60px')) $rust }
+    assert error {|| verify (dom $good) ($rust | update auto-flex-span [80 20 0 0]) }
 }
 
 def 'test intrinsic minmax: wrong revision fails before browser access' [] {
