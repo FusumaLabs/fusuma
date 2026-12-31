@@ -2438,6 +2438,8 @@ fn layout_compatibility_scoreboard() {
 
 #[path = "support/lay04_construction.rs"]
 mod lay04_construction;
+#[path = "support/lay04_matched.rs"]
+mod lay04_matched;
 
 /// The same retained flat tree with dirty state, so a style edit is not an unconditional full walk.
 struct BenchFlat {
@@ -2552,6 +2554,14 @@ fn grid_bench_fixture() -> FlexFixture {
     }
 }
 
+/// Reject Taffy geometry that cannot be represented exactly by the matched integer fixture.
+fn lay04_checked_taffy_rect(r: &taffy::Layout) -> Rect {
+    let (x, y, w, h) =
+        lay04_matched::exact_rect(r.location.x, r.location.y, r.size.width, r.size.height)
+            .expect("Taffy benchmark geometry must be finite exact integers");
+    Rect::new(x, y, w, h)
+}
+
 /// Every retained edit is checked against an independently rebuilt tree for each walk.
 fn grid_scratch_rects(width: u32) -> (Vec<Rect>, Vec<Rect>, Vec<Rect>) {
     use taffy::prelude as t;
@@ -2584,12 +2594,7 @@ fn grid_scratch_rects(width: u32) -> (Vec<Rect>, Vec<Rect>, Vec<Rect>) {
         .chain(f.children.iter().copied())
         .map(|id| {
             let r = f.oracle.layout(id).unwrap();
-            Rect::new(
-                r.location.x as i32,
-                r.location.y as i32,
-                r.size.width as u32,
-                r.size.height as u32,
-            )
+            lay04_checked_taffy_rect(r)
         })
         .collect();
     (ours(&f.specs), theirs(&f.specs), reference)
@@ -2673,28 +2678,35 @@ fn regression_column_shrink_retained_matches_fresh_and_taffy() {
 #[ignore = "a benchmark: run by hand"]
 #[allow(clippy::needless_range_loop)] // Sample-major iteration alternates engine order.
 fn lay04_retained_flex_samples() {
-    lay04_retained_samples(false);
+    lay04_retained_samples(false, false);
 }
 
 #[test]
 #[ignore = "a benchmark: run by hand"]
 fn lay04_retained_grid_samples() {
-    lay04_retained_samples(true);
+    lay04_retained_samples(true, false);
+}
+
+#[test]
+fn lay04_matched_geometry_preflight() {
+    lay04_retained_samples(false, true);
+    lay04_retained_samples(true, true);
 }
 
 #[allow(clippy::needless_range_loop)]
-fn lay04_retained_samples(grid_only: bool) {
+fn lay04_retained_samples(grid_only: bool, geometry_only: bool) {
     use std::{fmt::Write as _, hint::black_box, time::Instant};
     use taffy::prelude as t;
     use taffy::prelude::{FromLength as _, TaffyMaxContent as _};
     let mut json = format!(
-        "{{\"schema_version\":2,\"toolkit_alloc_feature\":{},\"fixture_set\":\"{}\",\"scope\":\"setup_first_layout_retained_edit\",\"unit\":\"nanoseconds_per_operation\",\"timing_allocator_instrumented\":true,\"samples_per_engine\":7,\"edits_per_sample\":200,\"standalone_row_scratch_bytes\":128,\"standalone_index_entries\":0,\"cases\":[",
+        "{{\"schema_version\":3,\"toolkit_alloc_feature\":{},\"fixture_set\":\"{}\",\"scope\":\"setup_first_layout_retained_edit\",\"unit\":\"nanoseconds_per_operation\",\"timing_allocator_instrumented\":true,\"samples_per_engine\":12,\"edits_per_sample\":200,\"retained_raw_unit\":\"nanoseconds_per_batch\",\"retained_engine_order\":{:?},\"standalone_row_scratch_bytes\":128,\"standalone_index_entries\":0,\"cases\":[",
         cfg!(feature = "alloc"),
         if grid_only {
             "lay04-grid-v1"
         } else {
             "lay04-flex-v1"
-        }
+        },
+        lay04_matched::ORDER
     );
     let names: &[&str] = if grid_only {
         &["grid-equal-four"]
@@ -2784,12 +2796,7 @@ fn lay04_retained_samples(grid_only: bool) {
                 .chain(fixture.children.iter().copied())
                 .map(|id| {
                     let r = fixture.oracle.layout(id).unwrap();
-                    Rect::new(
-                        r.location.x as i32,
-                        r.location.y as i32,
-                        r.size.width as u32,
-                        r.size.height as u32,
-                    )
+                    lay04_checked_taffy_rect(r)
                 })
                 .collect();
         }
@@ -2848,6 +2855,9 @@ fn lay04_retained_samples(grid_only: bool) {
                 widths[i]
             );
         }
+        if geometry_only {
+            continue;
+        }
         let dimension = if edit_height { "height" } else { "width" };
         let construction = lay04_construction::sample(&fixture, dimension, widths, &reference);
         // Start every timed batch at the second value so all 200 edits change it.
@@ -2856,13 +2866,9 @@ fn lay04_retained_samples(grid_only: bool) {
         set_plain(&mut standalone.flat.style[1], widths[1]);
         tsubo::tree::mark(&mut standalone, 1);
         layout(&mut standalone, 0, bounds);
-        let mut times = [[0u128; 7]; 3];
-        for sample in 0..7 {
-            let order = if sample % 2 == 0 {
-                [0, 1, 2]
-            } else {
-                [2, 1, 0]
-            };
+        let mut times = [[0u128; 12]; 3];
+        let mut raw = [[0u128; 12]; 3];
+        for (sample, order) in lay04_matched::ORDER.iter().copied().enumerate() {
             for engine in order {
                 let start = Instant::now();
                 match engine {
@@ -2897,7 +2903,8 @@ fn lay04_retained_samples(grid_only: bool) {
                     }
                     _ => unreachable!(),
                 }
-                times[engine][sample] = start.elapsed().as_nanos() / 200;
+                raw[engine][sample] = start.elapsed().as_nanos();
+                times[engine][sample] = raw[engine][sample] / 200;
                 let actual: Vec<Rect> = match engine {
                     0 => ids.iter().map(|&id| tree.rect(id).unwrap()).collect(),
                     1 => standalone.flat.rect[..]
@@ -2909,12 +2916,7 @@ fn lay04_retained_samples(grid_only: bool) {
                         .chain(fixture.children.iter().copied())
                         .map(|id| {
                             let r = fixture.oracle.layout(id).unwrap();
-                            Rect::new(
-                                r.location.x as i32,
-                                r.location.y as i32,
-                                r.size.width as u32,
-                                r.size.height as u32,
-                            )
+                            lay04_checked_taffy_rect(r)
                         })
                         .collect(),
                     _ => unreachable!(),
@@ -2951,10 +2953,13 @@ fn lay04_retained_samples(grid_only: bool) {
         }
         write!(
             json,
-            "],\"toolkit\":{:?},\"standalone\":{:?},\"taffy\":{:?},\"construction\":{construction}}}",
-            times[0], times[1], times[2]
+            "],\"toolkit\":{:?},\"standalone\":{:?},\"taffy\":{:?},\"retained_raw_ns\":{{\"toolkit\":{:?},\"standalone\":{:?},\"taffy\":{:?}}},\"construction\":{construction}}}",
+            times[0], times[1], times[2], raw[0], raw[1], raw[2]
         )
         .unwrap();
+    }
+    if geometry_only {
+        return;
     }
     json.push_str("]}");
     if let Some(path) = std::env::var_os("LAY04_BENCH_JSON") {
