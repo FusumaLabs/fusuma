@@ -48,12 +48,6 @@ pub trait Pixel: PixelColor + Copy + Debug + 'static {
     fn join(parts: [u32; 4]) -> Self::Stored;
 }
 
-/// `t / 255` to the nearest, for `t` up to 255 x 255 with the 128 that rounds already added.
-#[inline(always)]
-const fn div255(t: u32) -> u32 {
-    (t + (t >> 8)) >> 8
-}
-
 impl Pixel for Rgb565 {
     type Stored = u16;
     const BITS: [u32; 4] = [5, 6, 5, 0];
@@ -163,13 +157,7 @@ impl Pixel for Rgba8 {
     /// straight mix and a translucent one adds what it covers.
     #[inline(always)]
     fn mix(dst: u32, src: u32, a: u8) -> u32 {
-        let a = u32::from(a);
-        let keep = 255 - div255((src >> 24) * a + 128);
-        let ch = |shift: u32| {
-            let (s, d) = ((src >> shift) & 0xff, (dst >> shift) & 0xff);
-            div255(s * a + d * keep + 128).min(255)
-        };
-        (ch(24) << 24) | (ch(16) << 16) | (ch(8) << 8) | ch(0)
+        super::effect_capture::mix_rgba8(dst, src, a)
     }
 
     #[inline(always)]

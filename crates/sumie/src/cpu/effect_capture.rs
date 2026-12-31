@@ -3,6 +3,23 @@
 //! This arithmetic seam neither allocates nor renders. Callers must derive complete
 //! ink and filter-output bounds independently; it does not calculate filter reach.
 
+// Shared with Rgba8::mix, so full-coverage composition has exactly the same
+// premultiplied rounding as the production CPU framebuffer.
+#[inline(always)]
+pub(crate) fn mix_rgba8(dst: u32, src: u32, coverage: u8) -> u32 {
+    #[inline(always)]
+    const fn div255(t: u32) -> u32 {
+        (t + (t >> 8)) >> 8
+    }
+    let a = u32::from(coverage);
+    let keep = 255 - div255((src >> 24) * a + 128);
+    let ch = |shift: u32| {
+        let (s, d) = ((src >> shift) & 0xff, (dst >> shift) & 0xff);
+        div255(s * a + d * keep + 128).min(255)
+    };
+    (ch(24) << 24) | (ch(16) << 16) | (ch(8) << 8) | ch(0)
+}
+
 /// A nonempty, half-open rectangle in signed global coordinates.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Rect {
@@ -170,7 +187,7 @@ pub fn plan(geometry: Geometry, limits: Limits) -> Option<Capture> {
 
 /// Caller-owned tightly packed premultiplied RGBA8 capture plane.
 ///
-/// This is only a row-storage primitive. It neither renders nor blends and is
+/// This stores rows and can composite them into a caller-supplied row. It is
 /// not connected to `Embedded` or its filter layers. The caller must provide
 /// valid premultiplied pixel words in Sumie's `Rgba8` representation and prove
 /// that the supplied geometry and budget cover the complete operation.
@@ -246,6 +263,34 @@ impl<'a> Scratch<'a> {
         true
     }
 
+    /// Composites one visible global row over an origin-zero destination row.
+    ///
+    /// Both source and destination must contain valid premultiplied `0xAARRGGBB`
+    /// pixels. `destination[0]` is global x=0 and the caller must supply the
+    /// row corresponding to `y`. Only the planned visible span is written, at
+    /// full coverage using the same source-over rounding as `Rgba8::mix`.
+    /// Returns false without writing when `y` is not visible or the destination
+    /// row does not contain the whole visible span. Does not support masks,
+    /// additional coverage, filtering, or readback from a renderer target.
+    pub fn composite_row(&self, y: i32, destination: &mut [u32]) -> bool {
+        let Some(source) = self.visible_row(y) else {
+            return false;
+        };
+        let Ok(start) = usize::try_from(self.capture.visible.x) else {
+            return false;
+        };
+        let Some(end) = start.checked_add(source.len()) else {
+            return false;
+        };
+        let Some(output) = destination.get_mut(start..end) else {
+            return false;
+        };
+        for (dst, &src) in output.iter_mut().zip(source) {
+            *dst = mix_rgba8(*dst, src, 255);
+        }
+        true
+    }
+
     /// Returns the output-clipped portion of a global row, without compositing.
     #[must_use]
     pub fn visible_row(&self, y: i32) -> Option<&[u32]> {
@@ -317,6 +362,104 @@ mod tests {
         assert_eq!(pixels[0], 77);
         assert_eq!(pixels[167], 88);
         assert_eq!(&pixels[168..], &[0xfeed_beef; 2]);
+    }
+
+    // Independent integer source-over reference for valid premultiplied values.
+    fn reference_over(dst: u32, src: u32) -> u32 {
+        let keep = 255 - (src >> 24);
+        let mut result = 0;
+        for shift in [0, 8, 16, 24] {
+            let s = (src >> shift) & 255;
+            let d = (dst >> shift) & 255;
+            result |= (s + (d * keep + 127) / 255).min(255) << shift;
+        }
+        result
+    }
+
+    #[test]
+    fn composite_visible_global_rows_only_and_rejects_atomically() {
+        let (g, mut limits) = example();
+        limits.planes = 1;
+        let mut pixels = [0; 168];
+        let mut plane = Scratch::new(g, limits, &mut pixels).unwrap();
+        let source = [0, 0xffff_0000, 0x8080_0000, 0x4000_4000, 0x8000_0040];
+        assert!(plane.replace_span(2, 1, &source));
+        let background = [
+            0xff12_3456,
+            0xff12_3456,
+            0x8040_2010,
+            0x8080_8080,
+            0x8000_8000,
+            0x4000_0040,
+            0,
+            0xff12_3456,
+        ];
+        let mut row = background;
+        assert!(plane.composite_row(1, &mut row));
+        assert_eq!(&row[..2], &background[..2]);
+        assert_eq!(&row[7..], &background[7..]);
+        for i in 0..5 {
+            assert_eq!(row[2 + i], reference_over(background[2 + i], source[i]));
+        }
+        assert_eq!(row[2], background[2]); // transparent source
+        assert_eq!(row[3], 0xffff_0000); // opaque source
+        assert_eq!(row[6], source[4]); // transparent destination
+        for y in [i32::MIN, 0, 6, i32::MAX] {
+            let mut row = background;
+            assert!(!plane.composite_row(y, &mut row));
+            assert_eq!(row, background);
+        }
+        let mut short = [0x8080_0000; 6];
+        assert!(!plane.composite_row(1, &mut short));
+        assert_eq!(short, [0x8080_0000; 6]);
+        let mut next = background;
+        assert!(plane.composite_row(2, &mut next)); // cleared transparent row
+        assert_eq!(next, background);
+    }
+
+    #[test]
+    fn compositing_matches_independent_reference_for_all_alpha_pairs() {
+        let mut state = 0x8c36_49abu32;
+        for sa in 0..=255u32 {
+            for da in 0..=255u32 {
+                // Deterministic varied channels always bounded by their alpha.
+                let mut color = |a| {
+                    state = state.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
+                    state % (a + 1)
+                };
+                let s = (sa << 24) | (color(sa) << 16) | (color(sa) << 8) | color(sa);
+                let d = (da << 24) | (color(da) << 16) | (color(da) << 8) | color(da);
+                assert_eq!(
+                    mix_rgba8(d, s, 255),
+                    reference_over(d, s),
+                    "src={s:08x}, dst={d:08x}"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn shared_blend_preserves_partial_coverage_rounding() {
+        // Independent formula also covers Rgba8::mix callers with partial coverage.
+        for sa in 0..=255u32 {
+            for coverage in 0..=255u32 {
+                let src = (sa << 24) | (sa << 16) | ((sa / 2) << 8);
+                let dst = 0xc060_3010u32;
+                let keep = 255 - (sa * coverage + 127) / 255;
+                let mut expected = 0;
+                for shift in [0, 8, 16, 24] {
+                    let source = (src >> shift) & 255;
+                    let destination = (dst >> shift) & 255;
+                    let value = (source * coverage + destination * keep + 127) / 255;
+                    expected |= value.min(255) << shift;
+                }
+                assert_eq!(
+                    mix_rgba8(dst, src, coverage as u8),
+                    expected,
+                    "alpha={sa}, coverage={coverage}"
+                );
+            }
+        }
     }
 
     #[test]
