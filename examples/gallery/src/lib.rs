@@ -4732,6 +4732,82 @@ mod tests {
     }
 
     #[test]
+    fn landing_preferences_stack_on_compact_and_align_on_wide() {
+        let names: [&[&str]; 4] = [
+            &["Off", "On"],
+            &["0.5x", "1x", "2x", "4x"],
+            &["LTR", "RTL"],
+            &["Design", "Off", "On"],
+        ];
+        for (width, height, compact) in [
+            (320, 640, true),
+            (350, 700, true),
+            (390, 844, true),
+            (600, 800, true),
+            (1024, 600, false),
+        ] {
+            let mut s = Showcase::new(width, height);
+            s.send(Msg::Sliding(false));
+            let form = if compact {
+                fusuma::FormFactor::Phone
+            } else {
+                fusuma::FormFactor::Desktop
+            };
+            App::screen(
+                &mut s,
+                fusuma::Screen::new(width, height).with_form_factor(form),
+            );
+            s.send(Msg::Go(Page::Home));
+            let mut r = fusuma::sumie::new(width, height).unwrap();
+            s.frame(&mut r).unwrap();
+            assert_eq!(s.is_compact(), compact);
+            let mut first_control_x = None;
+            for (i, expected) in names.iter().enumerate() {
+                let i = i as u16;
+                let label_id = s.find(Id::new(wid::HOME_PREF_LABEL0.0 + i)).unwrap();
+                let control_id = s.find(Id::new(wid::HOME_PREF_CONTROL0.0 + i)).unwrap();
+                let label = s.tree().rect(label_id).unwrap();
+                let control = s.tree().rect(control_id).unwrap();
+                assert!(label.w > 0 && label.h > 0 && control.w > 0 && control.h > 0);
+                assert!(label.x >= 0 && control.x >= 0, "{width}px preference {i}");
+                assert!(i64::from(label.x) + i64::from(label.w) <= i64::from(width));
+                assert!(i64::from(control.x) + i64::from(control.w) <= i64::from(width));
+                let options: std::vec::Vec<_> = s.tree().children(control_id).collect();
+                let names: std::vec::Vec<_> = options
+                    .iter()
+                    .map(|child| s.tree().semantic(*child).unwrap().name)
+                    .collect();
+                assert_eq!(names.as_slice(), *expected, "{width}px preference {i}");
+                if compact {
+                    for child in options {
+                        let option = s.tree().rect(child).unwrap();
+                        assert!(option.w > 0 && option.h > 0);
+                        assert!(option.x >= control.x, "{width}px preference {i}");
+                        assert!(
+                            i64::from(option.x) + i64::from(option.w)
+                                <= i64::from(control.x) + i64::from(control.w),
+                            "{width}px preference {i}"
+                        );
+                    }
+                    assert_eq!(label.x, control.x, "preference {i}");
+                    assert!(i64::from(control.y) >= i64::from(label.y) + i64::from(label.h));
+                } else {
+                    assert!(i64::from(control.x) >= i64::from(label.x) + i64::from(label.w));
+                    assert!(
+                        i64::from(control.y) < i64::from(label.y) + i64::from(label.h)
+                            && i64::from(label.y) < i64::from(control.y) + i64::from(control.h)
+                    );
+                    if let Some(x) = first_control_x {
+                        assert_eq!(control.x, x, "preference {i}");
+                    } else {
+                        first_control_x = Some(control.x);
+                    }
+                }
+            }
+        }
+    }
+
+    #[test]
     fn the_app_opens_on_the_landing_page_and_its_cards_open_the_sections() {
         let (mut s, mut r) = app();
         assert_eq!(Showcase::new(1024, 600).page(), Page::Home);
@@ -4740,6 +4816,7 @@ mod tests {
         assert_eq!(pages::ICONS, std::format!("{}", fusuma::Icon::ALL.len()));
         for (i, name) in Page::SECTIONS.iter().enumerate() {
             let id = s.find(Id::new(wid::HOME0.0 + i as u16)).expect(name);
+            assert_eq!(s.tree().semantic(id).unwrap().name, *name);
             s.app.tree_mut().focus(id);
             tap(&mut s, id);
             assert_eq!(s.page().section(), *name);

@@ -9,7 +9,7 @@ use fusuma::{
     row, scroll, section, segmented, slider, snackbar, spacer, stat_card, stepper, steps, switch,
     tab, tab_bar, tag, text, text_field, text_fmt, toast, wrap,
 };
-use fusuma::{CrossAlign, Elevation, Icon, Id, Length, Round, Surface, Swipe, SwipeDir};
+use fusuma::{CrossAlign, Either, Elevation, Icon, Id, Length, Round, Surface, Swipe, SwipeDir};
 use fusuma::{Fade, Tone};
 use fusuma::{Style, styled};
 use fusuma::{
@@ -113,8 +113,11 @@ pub mod wid {
     pub const CODE_PART0: Id = Id::new(401);
     #[cfg(feature = "code")]
     pub const CODE_TAB0: Id = Id::new(420);
-    /// The "Open" button of the first of the landing page's category cards (nine).
+    /// The section button of the first of the landing page's category cards (nine).
     pub const HOME0: Id = Id::new(440);
+    /// Landing-page preference labels and controls, four consecutive IDs each.
+    pub const HOME_PREF_LABEL0: Id = Id::new(500);
+    pub const HOME_PREF_CONTROL0: Id = Id::new(504);
     /// The sidebar's collapse button, and the rail's buttons (the landing page and nine sections) when it is collapsed.
     /// The phone's menu button, which opens the drawer.
     pub const SIDE_OPEN: Id = Id::new(449);
@@ -925,6 +928,39 @@ pub const WIDGETS: &str = "123";
 /// How many Lucide icons are linked.
 pub const ICONS: &str = "2431";
 
+/// Align labels beside their controls on a wide page and above them on a compact page.
+fn home_preference<'a, V: fusuma::View<PageMsg> + 'a>(
+    look: Look,
+    index: u16,
+    label: &'static str,
+    control: V,
+) -> impl fusuma::View<PageMsg> + 'a {
+    let label_id = Id::new(wid::HOME_PREF_LABEL0.0 + index);
+    let control = named(Id::new(wid::HOME_PREF_CONTROL0.0 + index), control);
+    if look.compact {
+        Either::First(
+            column((named(label_id, text(label).caption()), control))
+                .width(Length::Fill(1))
+                .gap(look.xs),
+        )
+    } else {
+        Either::Second(
+            row((
+                named(
+                    label_id,
+                    styled(
+                        Style::new().width(Length::Fixed(look.lg.saturating_mul(4))),
+                        text(label).caption(),
+                    ),
+                ),
+                control,
+            ))
+            .gap(look.md)
+            .align(CrossAlign::Center),
+        )
+    }
+}
+
 /// The landing page: the hero, the numbers, and a card for each section that opens its first page.
 pub fn home<'a>(look: Look, s: State<'a>) -> impl Children<PageMsg> + 'a {
     let stat = |n: &'static str, label: &'static str| {
@@ -955,46 +991,40 @@ pub fn home<'a>(look: Look, s: State<'a>) -> impl Children<PageMsg> + 'a {
     .padding(look.panel_padding)
     .gap(if look.fusuma_panels { look.panel_gap } else { look.md })
     .width(Length::Fill(1));
-    let label = |t: &'static str| {
-        styled(
-            Style::new().width(Length::Fixed(look.lg.saturating_mul(4))), // px: four token units, not a pixel literal
-            text(t).caption(),
-        )
-    };
     let prefs = card((
         text("Preferences").title(),
-        row((
-            label("Animate"),
+        home_preference(
+            look,
+            0,
+            "Animate",
             segmented(&["Off", "On"], usize::from(s.animate), |i| {
                 PageMsg::Animate(i == 1)
             }),
-        ))
-        .gap(look.md)
-        .align(CrossAlign::Center),
-        row((
-            label("Speed"),
+        ),
+        home_preference(
+            look,
+            1,
+            "Speed",
             segmented(&["0.5x", "1x", "2x", "4x"], usize::from(s.speed), |i| {
                 PageMsg::Speed(i as u8)
             }),
-        ))
-        .gap(look.md)
-        .align(CrossAlign::Center),
-        row((
-            label("Direction"),
+        ),
+        home_preference(
+            look,
+            2,
+            "Direction",
             segmented(&["LTR", "RTL"], usize::from(s.rtl), |i| {
                 PageMsg::Rtl(i == 1)
             }),
-        ))
-        .gap(look.md)
-        .align(CrossAlign::Center),
-        row((
-            label("Patterns"),
+        ),
+        home_preference(
+            look,
+            3,
+            "Patterns",
             segmented(&["Design", "Off", "On"], usize::from(s.patterns), |i| {
                 PageMsg::Patterns(i as u8)
             }),
-        ))
-        .gap(look.md)
-        .align(CrossAlign::Center),
+        ),
     ))
     .padding(look.panel_padding)
     .gap(look.panel_gap)
@@ -1019,7 +1049,7 @@ pub fn home<'a>(look: Look, s: State<'a>) -> impl Children<PageMsg> + 'a {
             paragraph(blurb).caption(),
             named(
                 Id::new(wid::HOME0.0 + i as u16),
-                button("Open")
+                button(name)
                     .icon(Icon::ChevronRight)
                     .on_press(PageMsg::Go(first)),
             ),
