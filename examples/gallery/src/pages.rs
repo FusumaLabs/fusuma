@@ -11,7 +11,7 @@ use fusuma::{
 };
 use fusuma::{CrossAlign, Either, Elevation, Icon, Id, Length, Round, Surface, Swipe, SwipeDir};
 use fusuma::{Fade, Tone};
-use fusuma::{Style, styled};
+use fusuma::{Style, View, styled};
 use fusuma::{
     avatar_group, button_group, chip_group, fab, form_field, icon_badge, key_value, marks,
     navigation_bar, search_bar, split_button, toggle_group, toolbar, top_bar,
@@ -928,36 +928,125 @@ pub const WIDGETS: &str = "123";
 /// How many Lucide icons are linked.
 pub const ICONS: &str = "2431";
 
-/// Align labels beside their controls on a wide page and above them on a compact page.
-fn home_preference<'a, V: fusuma::View<PageMsg> + 'a>(
+/// A visible preference label names the segmented control's root group.
+struct HomePreference<'a> {
     look: Look,
     index: u16,
     label: &'static str,
-    control: V,
-) -> impl fusuma::View<PageMsg> + 'a {
-    let label_id = Id::new(wid::HOME_PREF_LABEL0.0 + index);
-    let control = named(Id::new(wid::HOME_PREF_CONTROL0.0 + index), control);
-    if look.compact {
-        Either::First(
-            column((named(label_id, text(label).caption()), control))
-                .width(Length::Fill(1))
-                .gap(look.xs),
-        )
-    } else {
-        Either::Second(
-            row((
-                named(
-                    label_id,
-                    styled(
-                        Style::new().width(Length::Fixed(look.lg.saturating_mul(4))),
-                        text(label).caption(),
-                    ),
-                ),
-                control,
-            ))
-            .gap(look.md)
-            .align(CrossAlign::Center),
-        )
+    control: fusuma::Segmented<'a, PageMsg>,
+}
+
+impl fusuma::ViewMarker for HomePreference<'_> {}
+
+impl HomePreference<'_> {
+    fn axis(&self) -> fusuma::Axis {
+        if self.look.compact {
+            fusuma::Axis::Column
+        } else {
+            fusuma::Axis::Row
+        }
+    }
+
+    fn style(&self) -> Style {
+        if self.look.compact {
+            Style::new().width(Length::Fill(1)).gap(self.look.xs)
+        } else {
+            Style::new().gap(self.look.md).align(CrossAlign::Center)
+        }
+    }
+
+    fn label_style(&self) -> Style {
+        if self.look.compact {
+            Style::DEFAULT
+        } else {
+            Style::new().width(Length::Fixed(self.look.lg.saturating_mul(4)))
+        }
+    }
+
+    fn name_children<const N: usize>(
+        &self,
+        tree: &mut fusuma::Tree<N>,
+        label: fusuma::NodeId,
+        control: fusuma::NodeId,
+    ) {
+        tree.set_id(label, Id::new(wid::HOME_PREF_LABEL0.0 + self.index));
+        tree.set_id(control, Id::new(wid::HOME_PREF_CONTROL0.0 + self.index));
+    }
+}
+
+impl fusuma::View<PageMsg> for HomePreference<'_> {
+    fn build<const N: usize, const K: usize>(
+        &self,
+        cx: &mut fusuma::Cx<'_, PageMsg, N, K>,
+        parent: Option<fusuma::NodeId>,
+    ) -> Result<fusuma::NodeId, fusuma::BuildError> {
+        let pair = cx.tree.labelled_stack(parent, self.axis(), self.style())?;
+        let result = (|| {
+            let label = cx
+                .tree
+                .label(Some(pair), self.label, fusuma::TextRole::Caption)?;
+            cx.tree.set_style(label, self.label_style());
+            // Segmented installs handlers only after all of its children have mounted.
+            let control = self.control.build(cx, Some(pair))?;
+            self.name_children(cx.tree, label, control);
+            let associated = cx
+                .tree
+                .set_labelled_stack(pair, self.axis(), label, control);
+            debug_assert!(associated);
+            Ok(pair)
+        })();
+        if result.is_err() {
+            cx.tree.remove(pair);
+        }
+        result
+    }
+
+    fn rebuild<const N: usize, const K: usize>(
+        &self,
+        cx: &mut fusuma::Cx<'_, PageMsg, N, K>,
+        pair: fusuma::NodeId,
+    ) {
+        if !cx.tree.is_labelled_stack(pair) {
+            cx.replace(self, pair);
+            return;
+        }
+        let Some(label) = cx.tree.first_child(pair) else {
+            cx.replace(self, pair);
+            return;
+        };
+        let Some(control) = cx.tree.next_sibling(label) else {
+            cx.replace(self, pair);
+            return;
+        };
+        if !cx.tree.is_label(label) {
+            cx.replace(self, pair);
+            return;
+        }
+        cx.tree.set_style(pair, self.style());
+        cx.tree.set_text_role(label, fusuma::TextRole::Caption);
+        cx.tree.set_text(label, self.label);
+        cx.tree.set_style(label, self.label_style());
+        let control = cx.rebuild(&self.control, control);
+        self.name_children(cx.tree, label, control);
+        let associated = cx
+            .tree
+            .set_labelled_stack(pair, self.axis(), label, control);
+        debug_assert!(associated);
+    }
+}
+
+/// Align labels beside their controls on a wide page and above them on a compact page.
+fn home_preference<'a>(
+    look: Look,
+    index: u16,
+    label: &'static str,
+    control: fusuma::Segmented<'a, PageMsg>,
+) -> HomePreference<'a> {
+    HomePreference {
+        look,
+        index,
+        label,
+        control,
     }
 }
 

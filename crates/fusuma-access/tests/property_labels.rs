@@ -197,3 +197,38 @@ fn explicitly_labelled_image_is_not_hidden_from_html_or_accesskit() {
         .1;
     assert_eq!(node.label(), Some("Preview"));
 }
+
+#[test]
+fn a_labelled_segment_group_keeps_its_label_in_both_bridges() {
+    let mut tree = Tree::<12>::new();
+    let pair = tree.labelled_stack(None, Axis::Row, Style::new()).unwrap();
+    let label = tree
+        .label(Some(pair), "Animate", TextRole::Caption)
+        .unwrap();
+    let group = tree.row(Some(pair), Style::new()).unwrap();
+    tree.list_item(Some(group), "Off", true).unwrap();
+    tree.list_item(Some(group), "On", false).unwrap();
+    assert!(tree.set_labelled_stack(pair, Axis::Row, label, group));
+    assert_eq!(tree.semantic(group).unwrap().accessible_label, "Animate");
+
+    let update = tree_update(&tree, "Preferences");
+    let node = &update
+        .nodes
+        .iter()
+        .find(|(id, _)| *id == ak_id(group))
+        .unwrap()
+        .1;
+    assert_eq!(node.label(), Some("Animate"));
+    let page = fusuma_access::web::page_of(|visit| tree.semantics().for_each(|s| visit(&s)));
+    let marker = format!("id=\"fusuma-node-{}\"", group.to_raw());
+    let tag = page
+        .html
+        .split_once(&marker)
+        .unwrap()
+        .1
+        .split_once('>')
+        .unwrap()
+        .0;
+    assert!(tag.contains("aria-label=\"Animate\""));
+    assert!(tag.contains("role=\"listbox\""));
+}

@@ -4732,6 +4732,67 @@ mod tests {
     }
 
     #[test]
+    fn landing_preference_groups_keep_their_visible_labels_through_rebuild() {
+        let groups: [(&str, &[&str]); 4] = [
+            ("Animate", &["Off", "On"]),
+            ("Speed", &["0.5x", "1x", "2x", "4x"]),
+            ("Direction", &["LTR", "RTL"]),
+            ("Patterns", &["Design", "Off", "On"]),
+        ];
+        for (width, height, form) in [
+            (320, 640, fusuma::FormFactor::Phone),
+            (1024, 600, fusuma::FormFactor::Desktop),
+        ] {
+            let mut s = Showcase::new(width, height);
+            s.send(Msg::Sliding(false));
+            App::screen(
+                &mut s,
+                fusuma::Screen::new(width, height).with_form_factor(form),
+            );
+            s.send(Msg::Go(Page::Home));
+            let mut r = fusuma::sumie::new(width, height).unwrap();
+            for round in 0..2 {
+                if round == 1 {
+                    s.send(pages::PageMsg::Animate(false));
+                    s.send(pages::PageMsg::Speed(2));
+                    s.send(pages::PageMsg::Rtl(true));
+                    s.send(pages::PageMsg::Patterns(2));
+                }
+                s.frame(&mut r).unwrap();
+                for (i, (expected_label, expected_options)) in groups.iter().enumerate() {
+                    let label = s.find(Id::new(wid::HOME_PREF_LABEL0.0 + i as u16)).unwrap();
+                    let control = s
+                        .find(Id::new(wid::HOME_PREF_CONTROL0.0 + i as u16))
+                        .unwrap();
+                    let label_semantic = s.tree().semantic(label).unwrap();
+                    let group = s.tree().semantic(control).unwrap();
+                    assert_eq!(label_semantic.name, *expected_label);
+                    assert_eq!(group.role, fusuma::Role::Group);
+                    assert_eq!(
+                        group.accessible_label, *expected_label,
+                        "{width}px round {round}"
+                    );
+                    assert_eq!(s.tree().parent_of(label), s.tree().parent_of(control));
+                    let options: std::vec::Vec<_> = s
+                        .tree()
+                        .children(control)
+                        .map(|child| s.tree().semantic(child).unwrap())
+                        .collect();
+                    let names: std::vec::Vec<_> =
+                        options.iter().map(|option| option.name).collect();
+                    assert_eq!(names.as_slice(), *expected_options);
+                    if round == 1 {
+                        let selected = [0, 2, 1, 2][i];
+                        for (at, option) in options.iter().enumerate() {
+                            assert_eq!(option.selected, Some(at == selected));
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    #[test]
     fn landing_preferences_stack_on_compact_and_align_on_wide() {
         let names: [&[&str]; 4] = [
             &["Off", "On"],
