@@ -4724,6 +4724,112 @@ mod extended_tree_tests {
     }
 
     #[test]
+    fn wide_fixed_gap_multiple_spans_match_independent_cell_oracle() {
+        use crate::wrap::WideSpanSlot;
+
+        // This reference uses a literal cell matrix rather than the engine's
+        // cursor, span slots, row lookahead, or sizing helpers. The placement
+        // cursor advances in sibling order and never backfills earlier holes.
+        fn expected(tree: &WideLong, columns: usize) -> [Rect; 38] {
+            let mut cells = [[false; 20]; 6];
+            let mut rects = [Rect::new(0, 0, 0, 0); 38];
+            rects[0] = Rect::new(11, 13, (columns as u32) * 10 + (columns as u32 - 1) * 3, 70);
+            let (mut row, mut col) = (0, 0);
+            for (id, rect) in rects.iter_mut().enumerate().skip(1) {
+                let width = usize::from(tree.styles[id].span.max(1));
+                let height = usize::from(tree.styles[id].row_span.max(1));
+                loop {
+                    assert!(row + height <= cells.len(), "fixture exceeds declared rows");
+                    if col + width > columns {
+                        row += 1;
+                        col = 0;
+                        continue;
+                    }
+                    let free = cells[row..row + height]
+                        .iter()
+                        .all(|r| r[col..col + width].iter().all(|occupied| !occupied));
+                    if free {
+                        break;
+                    }
+                    col += 1;
+                }
+                for r in &mut cells[row..row + height] {
+                    r[col..col + width].fill(true);
+                }
+                *rect = Rect::new(
+                    11 + (col as i32) * 13,
+                    13 + (row as i32) * 12,
+                    width as u32 * 10 + (width as u32 - 1) * 3,
+                    height as u32 * 10 + (height as u32 - 1) * 2,
+                );
+                col += width;
+            }
+            rects
+        }
+
+        let mut tree = wide_long_crossing_span();
+        let mut output = [0; 26];
+        let mut scratch = [Scratch::default(); 26];
+        let mut spans = [WideSpanSlot::EMPTY; 20];
+        let mut ended = [None; 20];
+        let mut ahead_spans = [WideSpanSlot::EMPTY; 20];
+        let mut ahead_ended = [None; 20];
+        let columns = [Track::Fixed(10); 20];
+        let rows = [Track::Fixed(10); 6];
+        for (count, pattern) in [(17, 0), (20, 1), (17, 2), (20, 0)] {
+            let width = count as u32 * 10 + (count as u32 - 1) * 3;
+            tree.styles[0] = Style {
+                width: Length::Fixed(width),
+                height: Length::Fixed(70),
+                cols: count as u8,
+                gap: 3,
+                row_gap: Some(2),
+                align: CrossAlign::Stretch,
+                ..Style::DEFAULT
+            };
+            for (id, style) in tree.styles.iter_mut().enumerate().skip(1) {
+                style.span = if (id + pattern) % 9 == 0 { 2 } else { 1 };
+                style.row_span = if (id + pattern * 3) % 11 == 0 { 2 } else { 1 };
+            }
+            // Exercise the first wide-only columns, not just row spans in
+            // the compact prefix. Other spans are simultaneously live.
+            tree.styles[16].span = 2;
+            tree.styles[16].row_span = 2;
+            let oracle = expected(&tree, count);
+            if (count, pattern) == (20, 1) {
+                // A wide-only occupied cell forces this follower to column 18.
+                assert_eq!(oracle[31], Rect::new(245, 25, 10, 10));
+            }
+            super::layout_extended_wide(
+                &mut tree,
+                0,
+                Rect::new(11, 13, width, 70),
+                ExtendedTracks {
+                    columns: &columns[..count],
+                    rows: &rows,
+                },
+                ExtendedWorkspace {
+                    output: &mut output,
+                    scratch: &mut scratch,
+                },
+                super::WideWorkspace {
+                    columns: &mut spans,
+                    ended: &mut ended,
+                    ahead_columns: &mut ahead_spans,
+                    ahead_ended: &mut ahead_ended,
+                },
+            )
+            .unwrap();
+            for (id, expected) in oracle.iter().enumerate() {
+                assert_eq!(
+                    &tree.rects[id], expected,
+                    "columns={count} pattern={pattern} child={id}"
+                );
+            }
+        }
+    }
+
+    #[test]
     fn wide_root_with_nested_compact_grid_reuses_state_like_fresh() {
         use crate::wrap::WideSpanSlot;
 
