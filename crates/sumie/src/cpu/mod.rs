@@ -5,6 +5,7 @@
 mod color;
 #[cfg(feature = "alloc")]
 pub mod effect_bounds;
+pub mod effect_capture;
 #[cfg(feature = "alloc")]
 mod filter;
 #[cfg(feature = "gpu")]
