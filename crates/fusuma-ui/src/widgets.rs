@@ -5,8 +5,20 @@ use fusuma_icons::Icon;
 use fusuma_render::{Color, PathCmd, Point, Rect, Renderer, Size};
 
 use crate::paint::centred;
-use crate::theme::{TextRole, Theme};
+use crate::theme::{ButtonState, ItemStyle, TextRole, Theme};
 use crate::tree::{Action, ActionKind, Flags, Kind, NodeId, Tree};
+
+/// Keep a selected segment identifiable when disabled without replacing its disabled ink.
+/// A design that already supplies a disabled selection fill retains that fill.
+fn selected_segment_look(theme: &Theme, state: ButtonState, mut look: ItemStyle) -> ItemStyle {
+    if state != ButtonState::Disabled {
+        look.fill = Some(theme.colors.background);
+        look.text = theme.colors.text;
+    } else if look.fill.is_none() {
+        look.fill = Some(theme.colors.background);
+    }
+    look
+}
 
 /// The colours of a checkbox or a radio button right now.
 struct Mark {
@@ -857,10 +869,9 @@ impl<const N: usize> Tree<N> {
                 let state = self.widget_state(i);
                 let mut look = theme.item_in(n.class, state, selected);
                 let segment = n.class == crate::theme::SEGMENT;
-                if segment && selected && state != crate::theme::ButtonState::Disabled {
-                    // A raised sheet in the bar.
-                    look.fill = Some(theme.colors.background);
-                    look.text = theme.colors.text;
+                if segment && selected {
+                    // A selected sheet stays outlined even when it cannot be activated.
+                    look = selected_segment_look(theme, state, look);
                 }
                 if let Some(fill) = look.fill {
                     let corners = theme.corners(look.radius);
@@ -1692,6 +1703,67 @@ mod tests {
                     _ => crate::ButtonState::Idle,
                 };
                 assert_eq!(*color, theme.item(expected, selected).text, "{state}");
+            }
+        }
+    }
+
+    #[test]
+    fn regression_disabled_selected_segment_keeps_selection_without_enabling_it() {
+        for design in crate::Design::ALL {
+            let palette = design.palette();
+            for colors in [palette.dark, palette.light] {
+                let theme = design.theme().with_colors(colors);
+                let mut tree = Tree::<4>::new();
+                let root = tree.column(None, Style::new()).unwrap();
+                let choice = tree.list_item(Some(root), "Chosen", true).unwrap();
+                tree.set_class(choice, crate::SEGMENT);
+                tree.set_enabled(choice, false);
+                let mut screen = Ids(
+                    sumie::new(200, 80).unwrap(),
+                    Vec::new(),
+                    Vec::new(),
+                    Vec::new(),
+                );
+                let bounds = Rect::new(0, 0, 200, 80);
+                tree.update(&screen.0, &theme, bounds);
+                let item = tree.semantic(choice).unwrap();
+                assert_eq!(item.selected, Some(true), "{design:?}");
+                assert!(item.disabled, "{design:?}");
+                assert!(!tree.activate_node(choice), "{design:?}");
+                assert_eq!(tree.pop_action(), None, "{design:?}");
+                tree.paint(&mut screen, &theme).unwrap();
+                assert_eq!(
+                    screen
+                        .2
+                        .iter()
+                        .find(|(text, _, _)| text == "Chosen")
+                        .unwrap()
+                        .2,
+                    theme
+                        .item_in(crate::SEGMENT, ButtonState::Disabled, true)
+                        .text,
+                    "disabled text must not be replaced with enabled ink: {design:?}"
+                );
+                let look = selected_segment_look(
+                    &theme,
+                    ButtonState::Disabled,
+                    theme.item_in(crate::SEGMENT, ButtonState::Disabled, true),
+                );
+                assert!(
+                    look.fill.is_some(),
+                    "selected sheet must be outlined: {design:?}"
+                );
+                // Compare actual pixels, including the outline, with the same disabled
+                // row deselected. This does not rely on the text or accessible state.
+                let rect = tree.rect(choice).unwrap();
+                tree.set_checked(choice, false);
+                let mut other = sumie::new(200, 80).unwrap();
+                tree.update(&other, &theme, bounds);
+                tree.paint(&mut other, &theme).unwrap();
+                let changed = (rect.y..rect.bottom()).any(|y| {
+                    (rect.x..rect.right()).any(|x| screen.0.pixel(x, y) != other.pixel(x, y))
+                });
+                assert!(changed, "selected disabled pixels must differ: {design:?}");
             }
         }
     }
