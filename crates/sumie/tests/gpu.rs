@@ -5408,3 +5408,116 @@ fn regression_shadow_cache_trial_exact_replay_and_fallbacks() {
     assert_eq!(trial.shadow_cache_trial_hits(), 0);
     assert_eq!(full.read(), trial.read(), "runtime escape");
 }
+
+#[cfg(feature = "gpu-shadow-cache-trial")]
+#[test]
+fn regression_shadow_cache_mixed_eviction_clip_and_compositing_order() {
+    use fusuma_render::Shadow;
+
+    fn scene<R: Renderer>(
+        r: &mut R,
+        clip: bool,
+        overlay_last: bool,
+        mut after: impl FnMut(&R, usize),
+    ) where
+        R::Error: core::fmt::Debug,
+    {
+        let styles = [2, 3, 4, 5, 6].map(|blur| Shadow::drop(blur, 2, 137));
+        let mut step = 0;
+        let mut draw = |r: &mut R, index: usize, rect: Rect, color: Color| {
+            let mut shadow = styles[index];
+            shadow.color = color;
+            r.draw_shadow(rect, 6, shadow).unwrap();
+            after(r, step);
+            step += 1;
+        };
+        r.clear(Color::rgb(20, 50, 70)).unwrap();
+        let rect = Rect::new(44, 44, 18, 16);
+        for (index, color) in [
+            Color::rgba(230, 35, 40, 137),
+            Color::rgba(25, 210, 80, 137),
+            Color::rgba(45, 80, 235, 137),
+            Color::rgba(215, 160, 20, 137),
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            draw(r, index, rect, color);
+        }
+        // Refresh A, making B the least recently used of the four resident styles.
+        draw(
+            r,
+            0,
+            Rect::new(46, 45, 18, 16),
+            Color::rgba(220, 30, 180, 137),
+        );
+        r.save().unwrap();
+        if clip {
+            r.clip(Rect::new(52, 48, 8, 10)).unwrap();
+        }
+        // A preclipped draw must neither replay A nor alter the LRU order.
+        draw(r, 0, rect, Color::rgba(20, 220, 220, 137));
+        r.restore().unwrap();
+        // E evicts B; B's return evicts C; the promoted A must still hit.
+        draw(r, 4, rect, Color::rgba(240, 110, 30, 137));
+        draw(r, 1, rect, Color::rgba(40, 200, 80, 137));
+        let overlay = |r: &mut R| {
+            r.fill_rect(Rect::new(47, 46, 14, 14), 0, Color::rgba(250, 40, 20, 180))
+                .unwrap();
+        };
+        if !overlay_last {
+            overlay(r);
+        }
+        draw(
+            r,
+            0,
+            Rect::new(45, 46, 18, 16),
+            Color::rgba(30, 70, 235, 137),
+        );
+        if overlay_last {
+            overlay(r);
+        }
+    }
+
+    let Some(mut baseline) = gpu(128, 128) else {
+        return;
+    };
+    let Some(mut trial) = gpu(128, 128) else {
+        return;
+    };
+    trial.set_shadow_cache_trial(true);
+    scene(&mut baseline, true, true, |_, _| {});
+    scene(&mut trial, true, true, |gpu, step| {
+        assert_eq!(
+            gpu.shadow_cache_trial_hits(),
+            [0, 0, 0, 0, 1, 1, 1, 1, 2][step],
+            "shadow step {step}"
+        );
+    });
+    baseline.flush();
+    trial.flush();
+    assert_eq!(
+        baseline.read(),
+        trial.read(),
+        "eviction, clip and draw order"
+    );
+
+    let mut cpu = cpu_twin(128, 128);
+    let mut no_clip = cpu_twin(128, 128);
+    let mut reverse_order = cpu_twin(128, 128);
+    scene(&mut cpu, true, true, |_, _| {});
+    scene(&mut no_clip, false, true, |_, _| {});
+    scene(&mut reverse_order, true, false, |_, _| {});
+    assert_ne!(
+        apart(&cpu, &no_clip, 128, 128).1,
+        0,
+        "clip must affect the reference pixels"
+    );
+    assert_ne!(
+        apart(&cpu, &reverse_order, 128, 128).1,
+        0,
+        "order must affect the reference pixels"
+    );
+    let (mean, most, at) = apart(&trial, &cpu, 128, 128);
+    same(most, mean, at);
+}
