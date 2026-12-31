@@ -1,7 +1,8 @@
-//! Checked geometry and tightly packed image storage for a future capture target.
+//! Checked geometry, tightly packed storage, and an opt-in zero-blur shadow pilot.
 //!
-//! This arithmetic seam neither allocates nor renders. Callers must derive complete
-//! ink and filter-output bounds independently; it does not calculate filter reach.
+//! This module never allocates or redirects a renderer. Callers capture complete
+//! ink themselves and independently derive filter-output bounds; this module
+//! does not calculate blur reach or qualify generic filter-layer fallback.
 
 // Shared with Rgba8::mix, so full-coverage composition has exactly the same
 // premultiplied rounding as the production CPU framebuffer.
@@ -194,6 +195,7 @@ pub fn plan(geometry: Geometry, limits: Limits) -> Option<Capture> {
 #[derive(Debug)]
 pub struct Scratch<'a> {
     capture: Capture,
+    geometry: Geometry,
     pixels: &'a mut [u32],
 }
 
@@ -213,6 +215,7 @@ impl<'a> Scratch<'a> {
         active.fill(0);
         Some(Self {
             capture,
+            geometry,
             pixels: active,
         })
     }
@@ -287,6 +290,100 @@ impl<'a> Scratch<'a> {
         };
         for (dst, &src) in output.iter_mut().zip(source) {
             *dst = mix_rgba8(*dst, src, 255);
+        }
+        true
+    }
+
+    /// Composites an isolated zero-blur shifted shadow, then foreground, into
+    /// an origin-zero, tightly packed RGBA8 destination.
+    ///
+    /// The caller captures the complete isolated foreground in this plane
+    /// first, with no pixels outside `Geometry::ink`. The shadow colour is
+    /// straight `[red, green, blue, alpha]`; scratch and destination pixels
+    /// are premultiplied `0xAARRGGBB`. The caller must provide a complete
+    /// rectangular output clip, not a path or coverage mask. No transform,
+    /// nested layer, backdrop, or nonzero blur is supported by this primitive.
+    ///
+    /// Requires `Geometry::output` to contain both complete ink and the
+    /// shifted ink. The full destination buffer, coordinate bounds and
+    /// affected rectangle are checked before any destination write. `false`
+    /// leaves the destination unchanged. Scratch remains unchanged on success
+    /// and failure. This does not route any renderer or capture drawing calls.
+    pub fn composite_shifted_shadow(
+        &self,
+        destination: &mut [u32],
+        offset: (i32, i32),
+        color: [u8; 4],
+    ) -> bool {
+        let geometry = self.geometry;
+        let Some(ink) = edges(geometry.ink) else {
+            return false;
+        };
+        let Some(output) = edges(geometry.output) else {
+            return false;
+        };
+        let shifted = Edges {
+            left: ink.left + i64::from(offset.0),
+            right: ink.right + i64::from(offset.0),
+            top: ink.top + i64::from(offset.1),
+            bottom: ink.bottom + i64::from(offset.1),
+        };
+        if shifted.left < i64::from(i32::MIN)
+            || shifted.top < i64::from(i32::MIN)
+            || shifted.right > i64::from(i32::MAX)
+            || shifted.bottom > i64::from(i32::MAX)
+            || !contains(output, ink)
+            || !contains(output, shifted)
+        {
+            return false;
+        }
+        let (Ok(width), Ok(height), Ok(work_width)) = (
+            usize::try_from(geometry.surface.0),
+            usize::try_from(geometry.surface.1),
+            usize::try_from(geometry.work.width),
+        ) else {
+            return false;
+        };
+        let Some(required) = width.checked_mul(height) else {
+            return false;
+        };
+        if destination.len() < required {
+            return false;
+        }
+        let visible = self.capture.visible;
+        let left = visible.x as usize;
+        let top = visible.y as usize;
+        let right = left + visible.width as usize;
+        let bottom = top + visible.height as usize;
+        let work_left = i64::from(geometry.work.x);
+        let work_top = i64::from(geometry.work.y);
+        let sample = |x: i64, y: i64| {
+            if x < ink.left || x >= ink.right || y < ink.top || y >= ink.bottom {
+                0
+            } else {
+                let index = (y - work_top) as usize * work_width + (x - work_left) as usize;
+                self.pixels[index]
+            }
+        };
+        let ca = u32::from(color[3]);
+        for y in top..bottom {
+            for x in left..right {
+                let (gx, gy) = (x as i64, y as i64);
+                let alpha = sample(gx - i64::from(offset.0), gy - i64::from(offset.1)) >> 24;
+                // Match cpu::filter::apply's zero-sigma DropShadow tint.
+                let tint =
+                    |component: u8| (u32::from(component) * ca * alpha + 255 * 127) / (255 * 255);
+                let shadow = (tint(255) << 24)
+                    | (tint(color[0]) << 16)
+                    | (tint(color[1]) << 8)
+                    | tint(color[2]);
+                let index = y * width + x;
+                destination[index] = mix_rgba8(
+                    mix_rgba8(destination[index], shadow, 255),
+                    sample(gx, gy),
+                    255,
+                );
+            }
         }
         true
     }
@@ -374,6 +471,116 @@ mod tests {
             result |= (s + (d * keep + 127) / 255).min(255) << shift;
         }
         result
+    }
+
+    #[test]
+    fn shifted_shadow_matches_independent_padded_scene_at_each_surface_edge() {
+        let limits = Limits {
+            width: 24,
+            height: 24,
+            bytes_per_pixel: 4,
+            planes: 1,
+            bytes: 24 * 24 * 4,
+        };
+        let source = [0x8080_0000, 0x4000_4000, 0xff00_0080, 0x0000_0000];
+        let color = [47u8, 131, 203, 159];
+        for (x, y, dx, dy) in [
+            (-2, 2, 3, 0),
+            (8, 2, -3, 0),
+            (2, -2, 0, 3),
+            (2, 8, 0, -3),
+            (-1, -1, 2, 2),
+            (3, 3, -1, 1),
+        ] {
+            let geometry = Geometry {
+                work: r(-8, -8, 24, 24),
+                ink: r(x, y, 2, 2),
+                output: r(-8, -8, 24, 24),
+                clip: r(1, 1, 6, 6),
+                surface: (8, 8),
+            };
+            let mut storage = [0; 24 * 24];
+            let mut scratch = Scratch::new(geometry, limits, &mut storage).unwrap();
+            assert!(scratch.replace_span(x, y, &source[..2]));
+            assert!(scratch.replace_span(x, y + 1, &source[2..]));
+            let mut actual = [0xff12_3456; 64];
+            assert!(scratch.composite_shifted_shadow(&mut actual, (dx, dy), color));
+
+            // Independent padded scene, with global origin (-8,-8), separate
+            // shadow/foreground passes and final destination-clip intersection.
+            let mut padded = [0xff12_3456; 24 * 24];
+            for (i, &pixel) in source.iter().enumerate() {
+                let a = pixel >> 24;
+                let component = |c: u8| (u32::from(c) * u32::from(color[3]) * a + 32385) / 65025;
+                let shadow = (component(255) << 24)
+                    | (component(color[0]) << 16)
+                    | (component(color[1]) << 8)
+                    | component(color[2]);
+                let sx = x + (i % 2) as i32 + dx + 8;
+                let sy = y + (i / 2) as i32 + dy + 8;
+                let index = sy as usize * 24 + sx as usize;
+                padded[index] = reference_over(padded[index], shadow);
+            }
+            for (i, &pixel) in source.iter().enumerate() {
+                let sx = x + (i % 2) as i32 + 8;
+                let sy = y + (i / 2) as i32 + 8;
+                let index = sy as usize * 24 + sx as usize;
+                padded[index] = reference_over(padded[index], pixel);
+            }
+            for yy in 0..8 {
+                for xx in 0..8 {
+                    let expected = if (1..7).contains(&xx) && (1..7).contains(&yy) {
+                        padded[(yy + 8) * 24 + xx + 8]
+                    } else {
+                        0xff12_3456
+                    };
+                    assert_eq!(
+                        actual[yy * 8 + xx],
+                        expected,
+                        "source=({x},{y}) offset=({dx},{dy}) pixel=({xx},{yy})"
+                    );
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn shifted_shadow_rejects_invalid_destination_or_footprint_atomically() {
+        let geometry = Geometry {
+            work: r(-2, -2, 12, 12),
+            ink: r(0, 0, 2, 2),
+            output: r(0, 0, 4, 4),
+            clip: r(0, 0, 8, 8),
+            surface: (8, 8),
+        };
+        let limits = Limits {
+            width: 12,
+            height: 12,
+            bytes_per_pixel: 4,
+            planes: 1,
+            bytes: 12 * 12 * 4,
+        };
+        let mut pixels = [0; 144];
+        let mut scratch = Scratch::new(geometry, limits, &mut pixels).unwrap();
+        assert!(scratch.replace_span(0, 0, &[0xffff_0000, 0x8080_0000]));
+        let saved = scratch.pixels.to_vec();
+        for offset in [
+            (-1, 0),
+            (0, -1),
+            (3, 0),
+            (0, 3),
+            (i32::MAX, 0),
+            (0, i32::MIN),
+        ] {
+            let mut destination = [0xff12_3456; 64];
+            assert!(!scratch.composite_shifted_shadow(&mut destination, offset, [255, 0, 0, 255]));
+            assert_eq!(destination, [0xff12_3456; 64]);
+            assert_eq!(scratch.pixels, saved);
+        }
+        let mut short = [0xff12_3456; 63];
+        assert!(!scratch.composite_shifted_shadow(&mut short, (1, 1), [255, 0, 0, 255]));
+        assert_eq!(short, [0xff12_3456; 63]);
+        assert_eq!(scratch.pixels, saved);
     }
 
     #[test]

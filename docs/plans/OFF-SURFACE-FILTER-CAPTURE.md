@@ -30,6 +30,27 @@ reinterpreted in scratch coordinates. A generic `Embedded<T, L>` cannot simply
 replace its `T` with an unrelated framebuffer after `push_filter_layer`.
 Nested groups and callers' `save`/`restore` can interleave with layer lifetime.
 
+## Explicit zero-blur pixel pilot
+
+`effect_capture::Scratch::composite_shifted_shadow` is an explicit, caller-invoked
+CPU RGBA8 primitive, not a renderer integration. Given already captured complete
+premultiplied foreground pixels and a rectangular output clip, it composites the
+zero-sigma shifted shadow and then foreground into a caller-owned tightly packed
+surface. It uses the CPU filter's tint arithmetic and framebuffer blend rounding.
+The declared output must contain the complete foreground and shifted footprint;
+invalid coordinates, insufficient footprint or short destination reject before
+destination mutation. The scratch plane is unchanged. No allocation, callback,
+blur, transforms, nested layers, path masks, target redirection, RGB565, or
+fallback routing is provided. The caller must enforce these restrictions and
+capture all foreground first; this function cannot verify scene completeness.
+
+Standalone tests compare four off-surface edges, a corner and an overlapping
+in-surface case to an independently translated padded two-pass reference, with
+translucent input and shadow and a smaller output clip. They verify failure
+atomicity for several offsets and short destination storage. These are unit-level
+pixel controls, not `Embedded` integration, GPU parity or a performance result.
+The general off-surface filter-layer bug above **remains open**.
+
 ## Narrow, implementable next slice (not implemented)
 
 1. Introduce a separate, explicit **opt-in isolated RGBA8 capture operation**
