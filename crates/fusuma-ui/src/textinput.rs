@@ -2568,6 +2568,53 @@ mod tests {
     }
 
     #[test]
+    fn regression_keyboard_focus_has_inset_indicator_on_fields_and_areas() {
+        for (base, palette) in [
+            (Theme::FUSUMA, crate::Palette::WASHI),
+            (Theme::CYBERDECK, crate::Palette::CYBERDECK),
+            (Theme::GLASS, crate::Palette::GLASS),
+        ] {
+            for colors in [palette.dark, palette.light] {
+                let theme = base.with_colors(colors);
+                for area in [false, true] {
+                    let mut tree = Tree::<4>::new();
+                    let root = tree.column(None, Style::new().padding(8)).unwrap();
+                    let field = if area {
+                        tree.text_area(Some(root), "", 2).unwrap()
+                    } else {
+                        tree.text_input(Some(root), "").unwrap()
+                    };
+                    let mut screen = screen();
+                    tree.update(&screen, &theme, Rect::new(0, 0, 300, 120));
+                    let rect = tree.rect(field).unwrap();
+                    let inset = theme.border_width.saturating_mul(2).max(1);
+                    let point = (rect.x + (rect.w / 2) as i32, rect.y + inset as i32);
+                    let p = Point::new(rect.x + 5, rect.y + 5);
+                    tree.pointer(Pointer::Down(p));
+                    tree.pointer(Pointer::Up(p));
+                    assert!(tree.is_focused(field));
+                    tree.update(&screen, &theme, Rect::new(0, 0, 300, 120));
+                    screen.clear(colors.background).unwrap();
+                    tree.paint(&mut screen, &theme).unwrap();
+                    let pointer_pixel = screen.pixel(point.0, point.1);
+                    tree.key(crate::Key::Next);
+                    assert!(tree.is_focused(field));
+                    tree.update(&screen, &theme, Rect::new(0, 0, 300, 120));
+                    screen.clear(colors.background).unwrap();
+                    tree.paint(&mut screen, &theme).unwrap();
+                    assert_eq!(screen.pixel(point.0, point.1), Some(colors.text));
+                    assert_ne!(
+                        pointer_pixel,
+                        Some(colors.text),
+                        "pointer focus must not acquire the keyboard indicator"
+                    );
+                    assert_eq!(tree.rect(field), Some(rect), "focus must not alter layout");
+                }
+            }
+        }
+    }
+
+    #[test]
     fn a_disabled_field_takes_no_focus_no_text_and_no_edits() {
         let mut u = ui("abc");
         u.t.set_enabled(u.field, false);

@@ -972,7 +972,31 @@ impl<const N: usize> Tree<N> {
                 Self::in_clip(r, rect, |r| r.draw_text(text.as_str(), at, &style))?;
                 self.ring(i, r, theme, theme.radii.sm)
             }
-            Kind::TextInput { .. } => self.paint_text_input(i, r, theme),
+            Kind::TextInput { .. } => {
+                self.paint_text_input(i, r, theme)?;
+                // Keep the existing primary border for pointer focus, and add an inset
+                // keyboard-only indicator without changing the field's measured bounds.
+                let inset = theme.border_width.saturating_mul(2).max(1);
+                let twice = inset.saturating_mul(2);
+                if !n.disabled_eff && self.focus_ring_shown(i) && rect.w > twice && rect.h > twice {
+                    let radius = theme
+                        .m3
+                        .map_or(theme.radii.md, |m| theme.m3_px(m.shape.extra_small));
+                    let color = theme.m3.map_or(theme.colors.text, |_| {
+                        crate::material3::roles(theme).secondary
+                    });
+                    let inner = Rect::new(
+                        px(rect.x, inset),
+                        px(rect.y, inset),
+                        rect.w - twice,
+                        rect.h - twice,
+                    );
+                    theme
+                        .corners(radius.saturating_sub(inset))
+                        .stroke(r, inner, 1, color)?;
+                }
+                Ok(())
+            }
             Kind::Chart { data, len, style } => {
                 if !sane(rect) {
                     return Ok(());
