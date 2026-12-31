@@ -44,6 +44,8 @@ mod shade;
 #[cfg(feature = "gpu-shadow-cache-trial")]
 mod shadow_cache;
 mod split;
+#[cfg(not(target_arch = "wasm32"))]
+pub mod text_shader;
 mod tracked;
 
 use tracked::{Dirty, Tracked};

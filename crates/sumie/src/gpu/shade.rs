@@ -131,9 +131,14 @@ fn buffer(
 
 /// The shader's source: the prelude, the module, and the wrapper calling its function.
 pub(super) fn source(w: Wgsl) -> String {
+    source_parts(w.module, w.function)
+}
+
+/// The same wrapper for a source owned by an experimental caller.
+pub(super) fn source_parts(module: &str, function: &str) -> String {
     let mut s = String::from(PRELUDE);
-    s.push_str(w.module);
-    s.push_str(&WRAPPER.replace("FUNCTION", w.function));
+    s.push_str(module);
+    s.push_str(&WRAPPER.replace("FUNCTION", function));
     s
 }
 
