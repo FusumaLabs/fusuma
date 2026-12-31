@@ -112,3 +112,27 @@ logs independently; the helper does not establish full-matrix, CI, device,
 registry, release, or publication qualification. Windows and all other required
 jobs and release checks still require their own verification. Synthetic JSON
 used in tests is not official evidence.
+
+### Generated starter lock input control
+
+Before treating a generated Linux starter as a published-crate consumer, an
+owner can check its **unmodified** `Cargo.toml` and `Cargo.lock` offline with
+`nu scripts/ci/starter_lock_guard.nu <spec.json>`. The strict JSON spec contains
+`version`, `manifest` and `lock` paths, and an independently audited `allowed`
+array of `{name, version, checksum}` records for **all** Fusuma-family crates
+in the lock. The helper requires the starter's exact manifest shape and direct
+`=version` pins, a matching local root, and the complete named Fusuma inventory
+at the expected crates.io source, version and approved SHA-256. It emits hashes
+of the supplied manifest and lock. Changed starter manifests deliberately need a
+separate audit. This accepts the current 0.4.0 scaffold when supplied version
+`0.4.0`; it does not change the template or a 0.5.0 candidate.
+
+This is a **supplied input consistency check**, not a reproducible build or
+publication proof: it does not establish that the approved checksums are
+trusted or published, that lock dependency edges actually resolve, that all
+Cargo configurations and environment overrides are absent, or that package
+bytes, toolchain, native libraries and artifacts match. A real starter release
+qualification still requires independently authenticated published inputs,
+complete effective Cargo configuration, metadata/graph inspection and a fresh
+locked build on the selected Linux host. The helper does not invoke Cargo,
+fetch, create a lock, or verify a device.
