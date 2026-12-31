@@ -14,13 +14,38 @@ rounding policies are unchanged.
 The standalone regression also compares bounded tracks with fixed maximum tracks
 in each of three positions with unequal flex weights and competing spans, and
 checks that the definite-width path remains unchanged. This is a narrow maximum-
-content sizing rule, not implementation of general CSS intrinsic sizing. Auto +
-minmax + fill mixtures, minimum-content sizing, row minmax, and browser/whole-tree
-qualification remain open. No browser comparison is claimed by this control.
+content sizing rule, not implementation of general CSS intrinsic sizing. General auto +
+minmax + fill mixtures, minimum-content sizing, row minmax, and whole-tree
+qualification remain open.
+
+## Auto, fixed minmax, and one fill with separate items
+
+A narrow max-content case with only single-track items and exactly one flexible
+track now takes finite fixed-minmax tracks to their growth limits before flex
+expansion, even when the template also contains auto tracks. For `auto
+minmax(20px,100px) minmax(0,1fr)` and separate 80px, 0px, and 10px items,
+the prior standalone result was `[80,20,10]` and the candidate is
+`[80,100,10]`. This follows CSS Grid's maximize-tracks-before-expand-flexible-
+tracks ordering under a max-content constraint; the auto track's single-item
+max-content contribution is already known. The fixed-minmax empty-track
+control covers each track position. Definite sizing is unchanged. Templates
+with any spanning item or multiple flexible tracks deliberately retain the
+existing general path, whose intrinsic contribution algorithm remains open.
+The zero-width middle item is intentional. The minmax maximum is a track sizing
+limit, not the item's width.
+
+The exact-SHA Chromium fixture now includes this third case and checks all
+three computed tracks, grid width, and item widths against Tsubo; synthetic
+verifier negatives passed, but **no browser run is claimed for this extension**.
+The prior two-case Chromium pass cannot qualify the new third case. Standalone
+Rust 1.90 and 1.100 each passed 248 tests; a Thumb compile passed on 1.100.
+Three independently compiled mutants (span guard, single-fill guard, and
+bounded-track choice) were caught by the named regression. These controls do
+not establish general browser, Taffy, toolkit, or whole-tree parity.
 
 ## Independent browser check to run
 
-`chromium-grid.yml` now runs `intrinsic-minmax-capture.nu` on the exact dispatched SHA. It captures the two DOM fixtures under `host-browser/`, builds the checkout's actual `tsubo` library and a standalone `Wrap::cols` reporter with `rustc`, and fails unless the two browser track lists, grid border widths and child widths equal the stated geometry and the actual Tsubo track sizes. It saves DOM, Tsubo output and provenance on success or failure. A synthetic verifier test rejects mismatched tracks, widths, identities, missing or duplicated results, and non-headless or scaled browser data. Gitea has no qualified Chromium runner. This is a compact sizing check, not a toolkit/whole-tree parity gate.
+`chromium-grid.yml` now runs `intrinsic-minmax-capture.nu` on the exact dispatched SHA. It captures the three DOM fixtures under `host-browser/`, builds the checkout's actual `tsubo` library and a standalone `Wrap::cols` reporter with `rustc`, and fails unless the browser track lists, grid border widths and child widths equal the stated geometry and the actual Tsubo track sizes. It saves DOM, Tsubo output and provenance on success or failure. A synthetic verifier test rejects mismatched tracks, widths, identities, missing or duplicated results, and non-headless or scaled browser data. Gitea has no qualified Chromium runner. This is a compact sizing check, not a toolkit/whole-tree parity gate.
 
 No browser was run for this change. Render this standalone HTML without adding
 body styles that constrain its width, then inspect computed track sizes and each

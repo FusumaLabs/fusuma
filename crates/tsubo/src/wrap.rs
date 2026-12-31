@@ -1630,7 +1630,9 @@ impl Wrap {
             }
         }
         let (mut widest, mut limited) = ([0u32; 8], [false; 8]);
+        let mut separate_items = true;
         self.each(kids, |n, col, span, _| {
+            separate_items &= span == 1;
             if span == 1 && col < 8 {
                 widest[col as usize] = widest[col as usize].max(n.outer_w());
                 // A column that nothing asks for anything of (a percent, an empty box) has no limit to how far it may grow.
@@ -1697,13 +1699,18 @@ impl Wrap {
                 }
             });
         }
+        // With only single-track items, an auto track's max-content growth
+        // limit is already in `widest`. On this narrow path, finite minmax
+        // growth limits are reached before the single flexible track expands.
+        // Spanning items require a separate intrinsic contribution algorithm.
+        let grow_separate = separate_items && single_fill.is_some();
         let mut w = [0u32; 8];
         let (mut taken, mut weights, mut bounded, mut intrinsic_fill) = (0u32, 0u32, false, false);
         for k in 0..usize::from(cols.min(8)) {
             match tracks[k].size() {
                 TrackSize::Fixed(px) => w[k] = u32::from(px),
-                TrackSize::MinMax(px, _) => {
-                    w[k] = u32::from(px);
+                TrackSize::MinMax(px, max) => {
+                    w[k] = u32::from(if grow_separate { max } else { px });
                     bounded = true;
                 }
                 TrackSize::Fill(f) if !natural => {
@@ -4514,6 +4521,66 @@ mod tests {
         };
         let cols = wrap.cols(&Kids(&[child]), u32::MAX, true, None);
         assert_eq!(cols.width(0), u32::MAX / 2);
+    }
+
+    #[test]
+    fn regression_intrinsic_auto_minmax_and_fill_separate_items() {
+        let mut tracks = [Track::AUTO; 8];
+        tracks[..3].copy_from_slice(&[
+            Track::AUTO,
+            Track::minmax(20, 100).unwrap(),
+            Track::fill(1),
+        ]);
+        let wrap = Wrap {
+            tracks,
+            ..Wrap::grid(3, 0)
+        };
+        let cells = [cell(80, 10), cell(0, 10), cell(10, 10)];
+        let cols = wrap.cols(&Kids(&cells), 1000, true, None);
+        assert_eq!([cols.width(0), cols.width(1), cols.width(2)], [80, 100, 10]);
+        let cols = wrap.cols(&Kids(&cells), 110, false, None);
+        assert_eq!([cols.width(0), cols.width(1), cols.width(2)], [80, 30, 0]);
+
+        // The growth limit follows the bounded track in any position; gaps do
+        // not become part of the track and an empty flexible track stays zero.
+        for i in 0..3 {
+            let mut tracks = [Track::AUTO; 8];
+            tracks[..3].copy_from_slice(&[Track::AUTO, Track::AUTO, Track::fill(1)]);
+            tracks.swap(i, 1);
+            tracks[i] = Track::minmax(20, 100).unwrap();
+            let wrap = Wrap {
+                tracks,
+                ..Wrap::grid(3, 5)
+            };
+            let cols = wrap.cols(&Kids(&[]), 1000, true, None);
+            assert_eq!(cols.width(i as u32), 100);
+            assert_eq!((0..3).map(|k| cols.width(k)).sum::<u32>(), 100);
+        }
+        // Spanning items are deliberately excluded until their intrinsic
+        // contribution to auto and flex tracks has an independent oracle.
+        let spanning = [
+            Cell {
+                span: 2,
+                ..cell(150, 10)
+            },
+            cell(10, 10),
+        ];
+        let cols = wrap.cols(&Kids(&spanning), 1000, true, None);
+        assert_eq!(cols.width(1), 20);
+        // Multiple flexible tracks retain the general path as well.
+        let mut tracks = [Track::AUTO; 8];
+        tracks[..4].copy_from_slice(&[
+            Track::AUTO,
+            Track::minmax(20, 100).unwrap(),
+            Track::fill(1),
+            Track::fill(2),
+        ]);
+        let multiple = Wrap {
+            tracks,
+            ..Wrap::grid(4, 0)
+        };
+        let cols = multiple.cols(&Kids(&[]), 1000, true, None);
+        assert_eq!(cols.width(1), 20);
     }
 
     #[test]

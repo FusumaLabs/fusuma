@@ -8,10 +8,11 @@ def sample [] {
     {ua: 'Mozilla/5.0 HeadlessChrome/159', devicePixelRatio: 1, cases: [
         {id: separate, width: 110, tracks: '100px 10px', children: [80 10]}
         {id: spanning, width: 150, tracks: '100px 50px', children: [150]}
+        {id: auto-separate, width: 190, tracks: '80px 100px 10px', children: [80 0 10]}
     ]}
 }
 def dom [value: record] { $'<pre id="result" data-state="done">($value | to json -r)</pre>' }
-def tsubo [] { {separate: [100 10], spanning: [100 50]} }
+def tsubo [] { {separate: [100 10], spanning: [100 50], auto-separate: [80 100 10]} }
 
 def 'test intrinsic minmax: compares real track data and fails closed' [] {
     let good = (sample)
@@ -29,6 +30,8 @@ def 'test intrinsic minmax: compares real track data and fails closed' [] {
     assert error {|| verify (dom ($good | update cases.0.children [81 10])) $rust }
     assert error {|| verify (dom $good) ($rust | update separate [20 10]) }
     assert error {|| verify (dom $good) ($rust | reject spanning) }
+    assert error {|| verify (dom ($good | update cases.2.tracks '80px 20px 10px')) $rust }
+    assert error {|| verify (dom $good) ($rust | update auto-separate [80 20 10]) }
 }
 
 def 'test intrinsic minmax: wrong revision fails before browser access' [] {

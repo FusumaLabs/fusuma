@@ -30,11 +30,26 @@ fn main() {
     }];
     let a = wrap.cols(&Kids(&separate), 1000, true, None);
     let b = wrap.cols(&Kids(&spanning), 1000, true, None);
+    let mut tracks = [Track::AUTO; 8];
+    tracks[..3].copy_from_slice(&[Track::AUTO, Track::minmax(20, 100).unwrap(), Track::fill(1)]);
+    let wrap = Wrap {
+        tracks,
+        ..Wrap::grid(3, 0)
+    };
+    let cells = [
+        Cell::new(Size::new(80, 10)),
+        Cell::new(Size::new(0, 10)),
+        Cell::new(Size::new(10, 10)),
+    ];
+    let c = wrap.cols(&Kids(&cells), 1000, true, None);
     println!(
-        "{{\"separate\":[{},{}],\"spanning\":[{},{}]}}",
+        "{{\"separate\":[{},{}],\"spanning\":[{},{}],\"auto-separate\":[{},{},{}]}}",
         a.width(0),
         a.width(1),
         b.width(0),
-        b.width(1)
+        b.width(1),
+        c.width(0),
+        c.width(1),
+        c.width(2)
     );
 }

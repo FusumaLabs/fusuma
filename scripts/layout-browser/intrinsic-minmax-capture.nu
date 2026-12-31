@@ -11,18 +11,22 @@ export def verify [dom: string, tsubo: record] {
     if ($data | get -o devicePixelRatio) != 1 or (($data | get -o ua | default '') !~ 'HeadlessChrome/') {
         error make {msg: 'UNVERIFIED: browser identity or scale'}
     }
-    if (($data | get -o cases | default [] | describe) !~ '^(list|table)') or (($data.cases | length) != 2) {
+    if (($data | get -o cases | default [] | describe) !~ '^(list|table)') or (($data.cases | length) != 3) {
         error make {msg: 'UNVERIFIED: case count'}
     }
-    let expected = [{id: separate, tracks: [100 10], children: [80 10]} {id: spanning, tracks: [100 50], children: [150]}]
-    for i in 0..1 {
+    let expected = [{id: separate, tracks: [100 10], children: [80 10]} {id: spanning, tracks: [100 50], children: [150]} {id: auto-separate, tracks: [80 100 10], children: [80 0 10]}]
+    for i in 0..2 {
         let want = ($expected | get $i)
         let actual = ($data.cases | get $i)
         if ($actual | get -o id) != $want.id { error make {msg: 'UNVERIFIED: case identity/order'} }
         if ($tsubo | get -o $want.id) != $want.tracks { error make {msg: $'UNVERIFIED: Tsubo tracks for ($want.id)'} }
-        let parsed = (($actual | get -o tracks | default '') | parse -r '^(?P<first>[0-9]+(?:\.[0-9]+)?)px (?P<second>[0-9]+(?:\.[0-9]+)?)px$')
-        if ($parsed | length) != 1 { error make {msg: 'UNVERIFIED: computed track format'} }
-        let tracks = [($parsed.0.first | into float) ($parsed.0.second | into float)]
+        let parts = (($actual | get -o tracks | default '') | split row ' ')
+        if ($parts | length) != ($want.tracks | length) { error make {msg: 'UNVERIFIED: computed track count'} }
+        let tracks = ($parts | each {|part|
+            let parsed = ($part | parse -r '^(?P<value>[0-9]+(?:\.[0-9]+)?)px$')
+            if ($parsed | length) != 1 { error make {msg: 'UNVERIFIED: computed track format'} }
+            $parsed.0.value | into float
+        })
         if $tracks != $want.tracks { error make {msg: $'UNVERIFIED: browser tracks for ($want.id): ($tracks)'} }
         if ($actual | get -o width) != ($want.tracks | math sum) { error make {msg: $'UNVERIFIED: browser width for ($want.id)'} }
         if ($actual | get -o children) != $want.children { error make {msg: $'UNVERIFIED: child widths for ($want.id)'} }
@@ -65,6 +69,6 @@ def main [expected: string, output: path, browser: path, timer: path] {
     let data = (verify $r.stdout $measured)
     $data | to json --indent 2 | save ($target | path join 'browser.json')
     if (^git -C $ROOT rev-parse HEAD | str trim) != $expected or not (^git -C $ROOT status --porcelain --untracked-files=no | str trim | is-empty) { error make {msg: 'UNVERIFIED: checkout changed during capture'} }
-    {source_commit: $expected, html_sha256: (open --raw $html | hash sha256), js_sha256: (open --raw $js | hash sha256), helper_sha256: (open --raw $helper | hash sha256), tsubo_binary_sha256: (open --raw $binary | hash sha256), rustc: (^rustc -Vv), browser_sha256: $browser_hash, browser_version: ($version.stdout | str trim), scope: 'two max-content compact track fixtures; not whole-tree, toolkit, display or broad CSS conformity'} | to json --indent 2 | save ($target | path join 'provenance.json')
+    {source_commit: $expected, html_sha256: (open --raw $html | hash sha256), js_sha256: (open --raw $js | hash sha256), helper_sha256: (open --raw $helper | hash sha256), tsubo_binary_sha256: (open --raw $binary | hash sha256), rustc: (^rustc -Vv), browser_sha256: $browser_hash, browser_version: ($version.stdout | str trim), scope: 'three max-content compact track fixtures; not whole-tree, toolkit, display or broad CSS conformity'} | to json --indent 2 | save ($target | path join 'provenance.json')
     print 'PASS: Chromium tracks, grid and child widths agree with actual Tsubo tracks'
 }
