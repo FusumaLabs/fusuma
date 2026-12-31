@@ -134,6 +134,21 @@ impl Program {
             .all(|(&v, (lo, hi))| (i64::from(lo)..=i64::from(hi)).contains(&v))
     }
 
+    /// Whether a nonempty whole box is inside this program's proved domain.
+    ///
+    /// This checks the coordinate extrema and all frame values, not just one
+    /// pixel. The proof uses independent inclusive ranges, so the two corners
+    /// cover every pixel in `0..cx.w` by `0..cx.h`. Empty boxes return `false`.
+    /// Recheck for every frame and every change to uniforms or dimensions.
+    /// This does not select a GPU route or establish backend pixel equivalence.
+    #[must_use]
+    pub fn contains_frame(&self, cx: &ShaderCx) -> bool {
+        if cx.w == 0 || cx.h == 0 {
+            return false;
+        }
+        self.contains(0, 0, cx) && self.contains(cx.w - 1, cx.h - 1, cx)
+    }
+
     /// Writes a WGSL function named `text_shader`, in the form expected by the
     /// `ShaderCx` prelude of [`Wgsl`](crate::Wgsl). The source is not executed here.
     ///
@@ -325,6 +340,121 @@ mod tests {
             &ShaderCx::new(100, 100, &Uniforms::at(3).param(0, -21))
         ));
         assert!(shader.wgsl().is_none());
+    }
+
+    #[test]
+    fn frame_eligibility_matches_all_pixels_in_small_boxes() {
+        let shader = TextShader::parse("x+y,p0,p1").expect("shader");
+        for xmin in 0..=2 {
+            for xmax in xmin..=3 {
+                for ymin in 0..=2 {
+                    for ymax in ymin..=3 {
+                        let d = Domain::new([
+                            (xmin, xmax),
+                            (ymin, ymax),
+                            (0, 4),
+                            (0, 4),
+                            (1, 2),
+                            (-1, 1),
+                            (-1, 1),
+                            (0, 0),
+                            (0, 0),
+                        ])
+                        .expect("domain");
+                        let p = Program::new(shader, d).expect("eligible");
+                        for w in 0..=4 {
+                            for h in 0..=4 {
+                                for time in 0..=3 {
+                                    for param in -2..=2 {
+                                        let cx = ShaderCx::new(
+                                            w,
+                                            h,
+                                            &Uniforms::at(time).param(0, param),
+                                        );
+                                        let all = w != 0
+                                            && h != 0
+                                            && (0..w)
+                                                .all(|x| (0..h).all(|y| p.contains(x, y, &cx)));
+                                        assert_eq!(p.contains_frame(&cx), all, "{d:?} {cx:?}");
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        assert!(shader.wgsl().is_none());
+    }
+
+    #[test]
+    fn frame_eligibility_rechecks_every_uniform_and_large_unsigned_values() {
+        let p =
+            Program::new(TextShader::parse("x,y,0").expect("shader"), domain()).expect("eligible");
+        let cx = ShaderCx::new(1, 1, &Uniforms::at(100).param(0, 20));
+        assert!(p.contains_frame(&cx));
+        for i in 0..4 {
+            let mut changed = cx;
+            changed.params[i] = if i == 0 { 21 } else { 1 };
+            assert!(!p.contains_frame(&changed), "parameter {i}");
+        }
+        for changed in [
+            ShaderCx { w: 0, ..cx },
+            ShaderCx { h: 0, ..cx },
+            ShaderCx { w: u32::MAX, ..cx },
+            ShaderCx { h: u32::MAX, ..cx },
+            ShaderCx { time_ms: 101, ..cx },
+            ShaderCx {
+                time_ms: u32::MAX,
+                ..cx
+            },
+        ] {
+            assert!(!p.contains_frame(&changed), "{changed:?}");
+        }
+    }
+
+    #[test]
+    fn frame_eligibility_handles_i32_and_u32_edges() {
+        let d = Domain::new([
+            (0, i32::MAX),
+            (0, i32::MAX),
+            (1, i32::MAX),
+            (1, i32::MAX),
+            (0, i32::MAX),
+            (i32::MIN, i32::MAX),
+            (0, 0),
+            (0, 0),
+            (0, 0),
+        ])
+        .expect("domain");
+        let p = Program::new(TextShader::parse("x,y,p0").expect("shader"), d).expect("eligible");
+        let cx = ShaderCx {
+            w: i32::MAX as u32,
+            h: i32::MAX as u32,
+            time_ms: i32::MAX as u32,
+            params: [i32::MIN, 0, 0, 0],
+        };
+        assert!(p.contains_frame(&cx));
+        for changed in [
+            ShaderCx {
+                w: i32::MAX as u32 + 1,
+                ..cx
+            },
+            ShaderCx {
+                h: i32::MAX as u32 + 1,
+                ..cx
+            },
+            ShaderCx {
+                time_ms: i32::MAX as u32 + 1,
+                ..cx
+            },
+        ] {
+            assert!(!p.contains_frame(&changed), "{changed:?}");
+        }
+        assert!(p.contains_frame(&ShaderCx {
+            params: [i32::MAX, 0, 0, 0],
+            ..cx
+        }));
     }
 
     #[test]

@@ -4,6 +4,12 @@
 
 The API takes `x` and `y` as `u32` and the proof domain rejects negative coordinate bounds; negative **coordinates** cannot be represented here. The control checks their nonnegative domain endpoints and negative signed parameters/intermediates instead. The fixed fixtures are not a proof over all input values and do not test unsupported operators, production shader compilation/fallback, per-frame domain enforcement, clipping, presentation, or performance.
 
+## Whole-box domain check (not routing)
+
+`Program::contains_frame` accepts a nonempty `ShaderCx` only when both coordinate extrema and all fixed frame values satisfy the program's immutable, inclusive domain. Independent ranges make those two corners sufficient for every pixel of the whole box. It deliberately rejects empty boxes; a caller must recheck after each size, time or parameter change, and must never invoke coordinates outside the checked box. A per-pixel check remains available for other regions. This helper is not used by a renderer, does not prove workgroup bounds or correct fallback, and does not change `Shader::wgsl()`.
+
+Rust 1.90 standalone tests compare the helper with every pixel across 40,500 small domain/frame combinations, and separately exercise empty dimensions, large unsigned values and each parameter. Compiled mutants removing either upper coordinate, the lower corner or the empty-box guard were caught. These are control tests rather than a GPU or production-routing verdict.
+
 With the exclusive Cargo/GPU slot and a required backend:
 
 ```text
