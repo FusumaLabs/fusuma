@@ -1585,7 +1585,16 @@ fn screen<'a>(m: &'a Model, env: Env) -> impl Children<Msg> + 'a {
         row((
             (watch && m.open).then(|| named(wid::BACK, button("<").on_press(Msg::Back))),
             short.then(|| named(wid::PREV, button("Prev").on_press(Msg::Prev))),
-            short.then(|| named(wid::NAV_LABEL, text(m.page.name()).title())),
+            // Share only the space left by the buttons with the page name. Labels ellipsize at their assigned width.
+            short.then(|| {
+                named(
+                    wid::NAV_LABEL,
+                    styled(
+                        Style::new().width(Length::Fill(1)),
+                        text(m.page.name()).title(),
+                    ),
+                )
+            }),
             (!short).then(|| {
                 if watch && m.open {
                     let name = text(m.page.name());
@@ -1596,7 +1605,7 @@ fn screen<'a>(m: &'a Model, env: Env) -> impl Children<Msg> + 'a {
                     text("Fusuma components").title()
                 }
             }),
-            styled(Style::new().width(Length::Fill(1)), spacer()),
+            (!short).then(|| styled(Style::new().width(Length::Fill(1)), spacer())),
             short.then(|| named(wid::NEXT, button("Next").on_press(Msg::Next))),
             (split && !micro).then(|| {
                 named(
@@ -2055,8 +2064,10 @@ fn screen<'a>(m: &'a Model, env: Env) -> impl Children<Msg> + 'a {
                         )
                     }),
                     named(wid::PREV, button("Prev").on_press(Msg::Prev)),
-                    named(wid::NAV_LABEL, text(m.page.name())),
-                    styled(Style::new().width(Length::Fill(1)), spacer()),
+                    named(
+                        wid::NAV_LABEL,
+                        styled(Style::new().width(Length::Fill(1)), text(m.page.name())),
+                    ),
                     named(wid::NEXT, button("Next").on_press(Msg::Next)),
                 ))
                 .gap(sp.sm)
@@ -6014,11 +6025,12 @@ mod tests {
     /// Compact page controls name their direction and remain keyboard-operable in both designs.
     #[test]
     fn compact_page_navigation_has_named_visible_keyboard_actions() {
-        for (width, height) in [(320, 640), (360, 780), (844, 390)] {
-            for design in [0_u8, 1] {
+        for (width, height) in [(320, 640), (360, 780), (320, 240), (844, 390)] {
+            for (design, dark) in [(0_u8, false), (0, true), (1, false), (1, true)] {
                 let mut s = Showcase::new(width, height);
                 s.send(Msg::Sliding(false));
                 s.set_design(design);
+                s.set_start(None, Some(dark), None, true, false);
                 App::screen(
                     &mut s,
                     fusuma::Screen::new(width, height).with_form_factor(fusuma::FormFactor::Phone),
@@ -6043,6 +6055,7 @@ mod tests {
                         );
                     }
                     let title = s.find(wid::NAV_LABEL).expect("page title");
+                    assert_eq!(s.tree().semantic(title).unwrap().name, page.name());
                     let (prev, title, next) = (
                         s.rect_of(prev).unwrap(),
                         s.rect_of(title).unwrap(),
