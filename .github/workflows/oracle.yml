@@ -44,3 +44,5 @@ jobs:
         env:
           SEED_INPUT: ${{ github.event.inputs.seed }}
         run: nu scripts/ci/oracle.nu --seed "$SEED_INPUT"
+      - name: LAY-04 exact retained geometry (non-timed)
+        run: nu scripts/ci/lay04_geometry.nu '${{ github.sha }}'

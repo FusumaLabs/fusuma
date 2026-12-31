@@ -2592,10 +2592,7 @@ fn grid_scratch_rects(width: u32) -> (Vec<Rect>, Vec<Rect>, Vec<Rect>) {
     let reference = std::iter::once(viewport)
         .chain(std::iter::once(f.root))
         .chain(f.children.iter().copied())
-        .map(|id| {
-            let r = f.oracle.layout(id).unwrap();
-            lay04_checked_taffy_rect(r)
-        })
+        .map(|id| lay04_checked_taffy_rect(f.oracle.unrounded_layout(id)))
         .collect();
     (ours(&f.specs), theirs(&f.specs), reference)
 }
@@ -2689,6 +2686,36 @@ fn lay04_retained_grid_samples() {
 
 #[test]
 fn lay04_matched_geometry_preflight() {
+    use taffy::prelude as t;
+    use taffy::prelude::{FromLength as _, TaffyMaxContent as _};
+
+    // Separate the harness's `test ...` prefix from standalone receipt lines.
+    println!();
+    // Taffy normally returns rounded layouts. A real half pixel must be
+    // rejected from an exact comparison, not hidden by that rounding.
+    for (name, width, expected) in [
+        ("fractional-column-half", 196, 24.5),
+        ("fractional-column-half", 212, 26.5),
+    ] {
+        let mut fixture = flex_fixture(name);
+        let mut style = fixture.oracle.style(fixture.root).unwrap().clone();
+        style.size.width = t::Dimension::from_length(width as f32);
+        fixture.oracle.set_style(fixture.root, style).unwrap();
+        fixture
+            .oracle
+            .compute_layout(fixture.root, t::Size::MAX_CONTENT)
+            .unwrap();
+        let r = fixture.oracle.unrounded_layout(fixture.children[0]);
+        assert_eq!(
+            r.size.width, expected,
+            "fractional rejection control {name}"
+        );
+        assert_eq!(
+            lay04_matched::exact_rect(r.location.x, r.location.y, r.size.width, r.size.height),
+            None
+        );
+        println!("LAY04_REJECT case={name} width={width}");
+    }
     lay04_retained_samples(false, true);
     lay04_retained_samples(true, true);
 }
@@ -2699,12 +2726,12 @@ fn lay04_retained_samples(grid_only: bool, geometry_only: bool) {
     use taffy::prelude as t;
     use taffy::prelude::{FromLength as _, TaffyMaxContent as _};
     let mut json = format!(
-        "{{\"schema_version\":3,\"toolkit_alloc_feature\":{},\"fixture_set\":\"{}\",\"scope\":\"setup_first_layout_retained_edit\",\"unit\":\"nanoseconds_per_operation\",\"timing_allocator_instrumented\":true,\"samples_per_engine\":12,\"edits_per_sample\":200,\"retained_raw_unit\":\"nanoseconds_per_batch\",\"retained_engine_order\":{:?},\"standalone_row_scratch_bytes\":128,\"standalone_index_entries\":0,\"cases\":[",
+        "{{\"schema_version\":4,\"toolkit_alloc_feature\":{},\"fixture_set\":\"{}\",\"scope\":\"setup_first_layout_retained_edit\",\"unit\":\"nanoseconds_per_operation\",\"timing_allocator_instrumented\":true,\"samples_per_engine\":12,\"edits_per_sample\":200,\"retained_raw_unit\":\"nanoseconds_per_batch\",\"retained_engine_order\":{:?},\"standalone_row_scratch_bytes\":128,\"standalone_index_entries\":0,\"cases\":[",
         cfg!(feature = "alloc"),
         if grid_only {
-            "lay04-grid-v1"
+            "lay04-grid-exact-v2"
         } else {
-            "lay04-flex-v1"
+            "lay04-flex-exact-v2"
         },
         lay04_matched::ORDER
     );
@@ -2713,7 +2740,6 @@ fn lay04_retained_samples(grid_only: bool, geometry_only: bool) {
     } else {
         &[
             "fractional-column-wrap",
-            "fractional-column-half",
             "row-wrap-flex-grow",
             "row-wrap-flex-shrink",
             "column-wrap-flex-grow",
@@ -2794,11 +2820,11 @@ fn lay04_retained_samples(grid_only: bool, geometry_only: bool) {
             reference[i] = std::iter::once(viewport)
                 .chain(std::iter::once(fixture.root))
                 .chain(fixture.children.iter().copied())
-                .map(|id| {
-                    let r = fixture.oracle.layout(id).unwrap();
-                    lay04_checked_taffy_rect(r)
-                })
+                .map(|id| lay04_checked_taffy_rect(fixture.oracle.unrounded_layout(id)))
                 .collect();
+            assert_eq!(reference[i].len(), fixture.specs.len());
+            assert_eq!(reference[i].len(), fixture.children.len() + 2);
+            assert!(reference[i].len() >= 3);
         }
         let (mut tree, ids) = build_toolkit(&fixture.specs);
         let mut pixels = [0u16; 1];
@@ -2819,7 +2845,7 @@ fn lay04_retained_samples(grid_only: bool, geometry_only: bool) {
             ui_style(&flow_spec)
         });
         // Both styles are checked against Taffy before timing, including a return to the first value.
-        for i in [0, 1, 0] {
+        for (edit, i) in [0, 1, 0].into_iter().enumerate() {
             tree.set_style(ids[1], width_styles[i]);
             tree.update(&screen, &Theme::CYBERDECK, bounds);
             set_plain(&mut standalone.flat.style[1], widths[i]);
@@ -2854,6 +2880,12 @@ fn lay04_retained_samples(grid_only: bool, geometry_only: bool) {
                 "standalone value {} case {name}",
                 widths[i]
             );
+            if geometry_only {
+                println!(
+                    "LAY04_MATCH case={name} edit={edit} nodes={}",
+                    reference[i].len()
+                );
+            }
         }
         if geometry_only {
             continue;
@@ -2914,10 +2946,7 @@ fn lay04_retained_samples(grid_only: bool, geometry_only: bool) {
                     2 => std::iter::once(viewport)
                         .chain(std::iter::once(fixture.root))
                         .chain(fixture.children.iter().copied())
-                        .map(|id| {
-                            let r = fixture.oracle.layout(id).unwrap();
-                            lay04_checked_taffy_rect(r)
-                        })
+                        .map(|id| lay04_checked_taffy_rect(fixture.oracle.unrounded_layout(id)))
                         .collect(),
                     _ => unreachable!(),
                 };

@@ -64,15 +64,7 @@ fn oracle_rects(tree: &OracleTree) -> Vec<Rect> {
     std::iter::once(tree.viewport)
         .chain(std::iter::once(tree.flow))
         .chain(tree.leaves.iter().copied())
-        .map(|id| {
-            let r = tree.tree.layout(id).unwrap();
-            Rect::new(
-                r.location.x as i32,
-                r.location.y as i32,
-                r.size.width as u32,
-                r.size.height as u32,
-            )
-        })
+        .map(|id| lay04_checked_taffy_rect(tree.tree.unrounded_layout(id)))
         .collect()
 }
 fn flat_rects(tree: &BenchFlat) -> Vec<Rect> {
@@ -135,6 +127,17 @@ fn allocation_counter_detects_real_allocation_and_empty_scope() {
         allocated.count_total >= 1 && allocated.bytes_total >= 8,
         "{allocated:?}"
     );
+}
+
+#[test]
+fn oracle_rects_reject_unrounded_fractional_geometry() {
+    let mut fractional = build_oracle(&oracle_input(&flex_fixture("fractional-column-half")));
+    oracle_layout(&mut fractional);
+    assert!(std::panic::catch_unwind(|| oracle_rects(&fractional)).is_err());
+
+    let mut integral = build_oracle(&oracle_input(&flex_fixture("fractional-column-wrap")));
+    oracle_layout(&mut integral);
+    assert_eq!(oracle_rects(&integral).len(), 3);
 }
 
 #[test]
