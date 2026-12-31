@@ -8,6 +8,8 @@ use sumie::{Embedded, Frame32};
 #[path = "support/vector_trial.rs"]
 mod vector_trial;
 
+#[path = "support/path_samples.rs"]
+mod path_samples;
 #[path = "support/path_work.rs"]
 mod path_work;
 
@@ -244,6 +246,22 @@ fn regression_dynamic_fixture_changes_geometry_and_keeps_counts() {
     }
 }
 
+fn polygon_commands(scene: &[Vec<PathCmd>]) -> Vec<Vec<path_work::Command>> {
+    scene
+        .iter()
+        .map(|path| {
+            path.iter()
+                .map(|cmd| match cmd {
+                    PathCmd::MoveTo(p) => path_work::Command::Move(p.x, p.y),
+                    PathCmd::LineTo(p) => path_work::Command::Line(p.x, p.y),
+                    PathCmd::Close => path_work::Command::Close,
+                    _ => panic!("unsupported curve or path command"),
+                })
+                .collect()
+        })
+        .collect()
+}
+
 // Offline geometry diagnostic only: no renderer, adapter, timing, cache or frame completion.
 // This benchmark's paths are single closed integer polygons, so nonzero straight edges
 // are their exact flattened fill-edge count. Unsupported commands reject immediately.
@@ -253,19 +271,7 @@ fn classify_dynamic_path_work() {
     for case in CASES {
         for frame in 0..PHASES + 2 {
             let scene = paths(case, frame);
-            let commands: Vec<Vec<path_work::Command>> = scene
-                .iter()
-                .map(|path| {
-                    path.iter()
-                        .map(|cmd| match cmd {
-                            PathCmd::MoveTo(p) => path_work::Command::Move(p.x, p.y),
-                            PathCmd::LineTo(p) => path_work::Command::Line(p.x, p.y),
-                            PathCmd::Close => path_work::Command::Close,
-                            _ => panic!("unsupported curve or path command"),
-                        })
-                        .collect()
-                })
-                .collect();
+            let commands = polygon_commands(&scene);
             let work =
                 path_work::classify(&commands, W, H, 16).expect("invalid or unbounded geometry");
             println!(
@@ -279,6 +285,33 @@ fn classify_dynamic_path_work() {
                 work.unique_bbox_tiles
             );
         }
+    }
+}
+
+#[test]
+#[ignore = "manual pixel-center geometry diagnostic; not renderer or GPU coverage"]
+fn sample_dynamic_path_centers() {
+    let frame = PHASES + 1;
+    for case in CASES {
+        let scene = paths(case, frame);
+        let commands = polygon_commands(&scene);
+        let bbox = path_work::classify(&commands, W, H, 16).expect("invalid polygon");
+        let samples =
+            path_samples::sample(&commands, W, H, 16).expect("invalid or excessive sample work");
+        assert!(samples.path_sample_tiles <= bbox.path_bbox_tiles);
+        assert!(samples.unique_sample_tiles <= bbox.unique_bbox_tiles);
+        println!(
+            "PATH_SAMPLES case={} frame={} geometry={:016x} path_centers={} unique_centers={} path_sample_tiles={} unique_sample_tiles={} path_bbox_tiles={} unique_bbox_tiles={}",
+            case.name(),
+            frame,
+            geometry_hash(&scene),
+            samples.path_hits,
+            samples.unique_hits,
+            samples.path_sample_tiles,
+            samples.unique_sample_tiles,
+            bbox.path_bbox_tiles,
+            bbox.unique_bbox_tiles
+        );
     }
 }
 

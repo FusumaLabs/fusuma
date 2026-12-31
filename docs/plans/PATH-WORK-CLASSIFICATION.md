@@ -56,3 +56,40 @@ unique candidates; large streaming has 140 edges, 200 summed and 190 unique
 at both frames. Raw rows, binary/source hashes and the frame-33-only wrap mutant
 are in `/tmp/sumie/vector-divergence.Iahq1z/`. This bounded window does not
 establish coverage of subsequent frames or actual GPU tile work.
+
+## Pixel-center occupancy control
+
+`sample_dynamic_path_centers` evaluates frame 33 of the same six scenes using a
+separate bounded integer **even-odd** point-in-polygon diagnostic. Each pixel
+center is sampled once, in doubled integer coordinates. The ray test treats y
+intervals as half-open and crossing equality as outside that crossing. Results
+report the sum and union of pixel-center hits, and the sum and union of 16×16
+tiles containing at least one such hit; the test also requires each count of
+sample tiles not to exceed the corresponding bounding-box count. The surface,
+geometry hash and candidate counts identify each row. The diagnostic rejects
+unsupported or unrepresentable input via the existing line-path validator,
+limits the surface to one million pixels, and limits pixel/edge checks to 100
+million. This is diagnostic work only; those bounds are not renderer limits.
+
+The standalone control independently computes winding parity for every pixel of
+all 15,625 triangles whose vertices lie in `[-1,3]²` (including degenerate and
+boundary-tie cases), plus overlapping clipped rectangles and invalid/oversized
+cases. It does not depend on either renderer. Center hits and sampled tiles are
+**not raster coverage**: they exclude anti-aliasing, fill-rule differences,
+subpixel sampling, curves, strokes, nested contours, transforms and non-surface
+clips. They are not Vello compute dispatches, Hybrid work, GPU timing or proof
+of visual parity. Distinguish sum from union and do not infer an engine speedup.
+
+In a locked-offline debug run based on `bf3a5f63`, this exact test selected
+**1/1** and emitted six rows. At frame 33, respectively stable / cycle /
+stream, tiny geometry had 22,016 / 21,944 / 20,960 unique sampled centers and
+190 / 190 / 189 unique sampled tiles (the bbox union was 190 in each); large
+geometry had 35,268 / 35,164 / 34,658 unique centers and 190 sampled tiles
+in each (bbox union also 190). Source/binary hashes and raw rows are in
+`/tmp/sumie/path-sample-check.15PGSS/`. These are a single bounded window of
+geometry samples, not a comparison of engine speed or pixel output. Run in an
+already-built workspace with:
+
+```text
+cargo test --locked --offline -p vello-oracle --features gpu --test dynamic_vector_bench sample_dynamic_path_centers -- --ignored --exact --nocapture
+```
