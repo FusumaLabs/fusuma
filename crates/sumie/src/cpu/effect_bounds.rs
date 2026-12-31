@@ -30,7 +30,9 @@ pub struct Plan {
 ///
 /// The result covers the current group only: it does not calculate previous
 /// position damage, backdrop input, nesting, scratch memory or retry behavior.
-/// RGB565 and other targets that cannot filter may use a different fallback.
+/// It does not check whether foreground pixels are outside the target surface;
+/// for that narrower check, use [`plan_inside_surface`]. RGB565 and other
+/// targets that cannot filter may use a different fallback.
 #[must_use]
 pub fn plan(input: Rect, filter: Filter, scope: Scope) -> Option<Plan> {
     if scope != Scope::Isolated || input.is_empty() {
@@ -56,6 +58,32 @@ pub fn plan(input: Rect, filter: Filter, scope: Scope) -> Option<Plan> {
         input,
         output: Rect::new(left, top, width, height),
     })
+}
+
+/// Plans only when complete foreground ink is contained by the origin-zero
+/// destination surface. The caller must pass the *actual* target dimensions.
+///
+/// Current Sumie filter groups capture pixels only inside the surface. Ink
+/// outside it can still contribute to an on-surface shadow or blur in an
+/// unbounded scene, so [`plan`] alone cannot certify that case. `None` here
+/// declines the plan; falling back to another Sumie layer does not repair that
+/// renderer limitation. This is not a nested-filter, clip, damage, scratch or
+/// fallback qualification, and the complete-ink and scope promises still apply.
+#[must_use]
+pub fn plan_inside_surface(
+    input: Rect,
+    filter: Filter,
+    scope: Scope,
+    surface: (u32, u32),
+) -> Option<Plan> {
+    if input.x < 0
+        || input.y < 0
+        || i64::from(input.x) + i64::from(input.w) > i64::from(surface.0)
+        || i64::from(input.y) + i64::from(input.h) > i64::from(surface.1)
+    {
+        return None;
+    }
+    plan(input, filter, scope)
 }
 
 #[cfg(test)]
@@ -88,6 +116,33 @@ mod tests {
                 )
             );
         }
+    }
+
+    #[test]
+    fn surface_fence_checks_each_edge_and_retains_existing_scope_guards() {
+        let surface = (32, 24);
+        let filter = Filter::Blur(2);
+        let plan_inside = |rect| plan_inside_surface(rect, filter, Scope::Isolated, surface);
+        let inside = Rect::new(0, 0, 32, 24);
+        assert_eq!(plan_inside(inside), plan(inside, filter, Scope::Isolated));
+        for rect in [
+            Rect::new(-1, 0, 1, 1),
+            Rect::new(0, -1, 1, 1),
+            Rect::new(31, 0, 2, 1),
+            Rect::new(0, 23, 1, 2),
+            Rect::new(i32::MAX, 0, u32::MAX, 1),
+        ] {
+            assert_eq!(plan_inside(rect), None, "{rect:?}");
+        }
+        assert_eq!(plan_inside(Rect::new(0, 0, 0, 1)), None);
+        assert_eq!(
+            plan_inside_surface(inside, filter, Scope::Unsupported, surface),
+            None
+        );
+        assert_eq!(
+            plan_inside_surface(inside, Filter::Opacity(500), Scope::Isolated, surface),
+            None
+        );
     }
 
     #[test]
