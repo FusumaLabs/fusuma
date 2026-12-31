@@ -15,6 +15,55 @@ fn fixture() -> std::path::PathBuf {
 }
 
 #[test]
+fn cli_linux_plan_rejects_invalid_inputs_and_never_invokes_tools() {
+    let root = fixture();
+    let project = root.join("phone");
+    let doctor = env!("CARGO_BIN_EXE_fusuma-doctor");
+    assert!(
+        Command::new(doctor)
+            .args(["scaffold-linux"])
+            .arg(&project)
+            .args([
+                "--package",
+                "phone-app",
+                "--app-id",
+                "org.example.Phone",
+                "--title",
+                "Phone",
+            ])
+            .status()
+            .expect("scaffold")
+            .success()
+    );
+    let output = root.join("new target");
+    let invoke = |target: &str| {
+        Command::new(doctor)
+            .args(["plan-linux"])
+            .arg(&project)
+            .args(["--target", target, "--target-dir"])
+            .arg(&output)
+            .env("PATH", "")
+            .output()
+            .expect("doctor runs")
+    };
+    let missing = invoke("aarch64-unknown-linux-gnu");
+    assert_eq!(missing.status.code(), Some(2));
+    assert!(missing.stdout.is_empty());
+    fs::write(project.join("Cargo.lock"), "synthetic lock\n").expect("lock");
+    let good = invoke("aarch64-unknown-linux-gnu");
+    assert!(good.status.success());
+    let plan = String::from_utf8(good.stdout).expect("UTF-8");
+    assert!(plan.contains("--locked --offline"));
+    assert!(plan.contains("--target aarch64-unknown-linux-gnu"));
+    assert!(plan.contains("new target/aarch64-unknown-linux-gnu/debug/phone-app'"));
+    assert!(!output.exists());
+    let bad = invoke("wasm32-unknown-unknown");
+    assert_eq!(bad.status.code(), Some(2));
+    assert!(bad.stdout.is_empty());
+    fs::remove_dir_all(root).expect("remove our fixture");
+}
+
+#[test]
 fn cli_creates_only_new_destination_and_rejects_bad_inputs() {
     let root = fixture();
     let dest = root.join("phone");

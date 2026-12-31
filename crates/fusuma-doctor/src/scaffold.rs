@@ -4,7 +4,7 @@ use std::fs::{self, OpenOptions};
 use std::io::Write;
 use std::path::Path;
 
-fn package_ok(s: &str) -> bool {
+pub(crate) fn package_ok(s: &str) -> bool {
     !s.is_empty()
         && s.len() <= 63
         && s.as_bytes()[0].is_ascii_lowercase()
@@ -79,7 +79,7 @@ fn package_ok(s: &str) -> bool {
         .contains(&s)
 }
 
-fn app_id_ok(s: &str) -> bool {
+pub(crate) fn app_id_ok(s: &str) -> bool {
     s.len() <= 255
         && s.split('.').count() >= 3
         && s.split('.').all(|part| {
@@ -138,7 +138,7 @@ pub(crate) fn create(
         "schema = 1\nprofile = \"linux-wayland\"\napp_id = \"{app_id}\"\npackage = \"{package}\"\n"
     );
     let readme = format!(
-        "# {title}\n\nA small Fusuma 0.4.0 Wayland-host starter. Profile: `linux-wayland`; app ID: `{app_id}`. `fusuma.project.toml` is starter metadata, not yet an SDK resolver; `.fusuma/targets.toml` selects Doctor prerequisite areas.\n\nRun `cargo generate-lockfile`, inspect and commit Cargo.lock, then `cargo build --locked` or `cargo run --locked` on your selected Linux host. To install, copy the built `{package}` executable to a directory on PATH and `{app_id}.desktop` to an appropriate applications directory. The desktop entry, Wayland app ID and executable name must stay in sync.\n\nThis starter does not package, install, sign, select a device, or prove an OS, shell, IME, accessibility, or physical-device capability. Phosh, Plasma Mobile and Sxmo need separate qualification; confined Ubuntu Touch requires a different host. Dependencies are published versions, not paths into a Fusuma checkout. Network and toolchain access are needed for initial lockfile generation.\n"
+        "# {title}\n\nA small Fusuma 0.4.0 Wayland-host starter. Profile: `linux-wayland`; app ID: `{app_id}`. `fusuma.project.toml` is starter metadata, not yet an SDK resolver; `.fusuma/targets.toml` selects Doctor prerequisite areas.\n\nRun `cargo generate-lockfile`, inspect and commit Cargo.lock. For an explicit offline build and artifact plan, run `fusuma-doctor plan-linux . --target aarch64-unknown-linux-gnu --target-dir /absolute/path/to/new-target`; the parent must exist and the target directory must be new. Select the target matching your toolchain and compatible runtime host. The plan does not execute commands. To install, copy the built `{package}` executable to a directory on PATH and `{app_id}.desktop` to an appropriate applications directory. The desktop entry, Wayland app ID and executable name must stay in sync.\n\nThis starter does not package, install, sign, select a device, or prove an OS, shell, IME, accessibility, or physical-device capability. Phosh, Plasma Mobile and Sxmo need separate qualification; confined Ubuntu Touch requires a different host. Dependencies are published versions, not paths into a Fusuma checkout. Network and toolchain access are needed for initial lockfile generation.\n"
     );
     for (name, contents) in [
         ("Cargo.toml".to_string(), manifest),
