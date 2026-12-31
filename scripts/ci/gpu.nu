@@ -32,7 +32,7 @@ def require-named-results [result: record, names: list<string>] {
 }
 
 export def require-trial-result [result: record] {
-    require-named-results $result [regression_planned_filter_bounds_match_full_gpu_pixels mixed_path_and_full_quads_count_ordered_runs_and_actual_uploads]
+    require-named-results $result [regression_planned_filter_bounds_match_full_gpu_pixels mixed_path_and_full_quads_count_ordered_runs_and_actual_uploads regression_streaming_path_keys_insert_and_retain_fresh_gpu_pixels]
 }
 
 export def require-text-shader-result [result: record] {

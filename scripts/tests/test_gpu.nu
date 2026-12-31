@@ -33,12 +33,13 @@ def "test gpu: github and gitea use the shared gate" [] {
     }
 }
 
-def "test gpu: trial gate requires both exact successful named tests" [] {
-    let good = {exit_code: 0, stdout: "running 1 test\ntest regression_planned_filter_bounds_match_full_gpu_pixels ... ok\nrunning 1 test\ntest mixed_path_and_full_quads_count_ordered_runs_and_actual_uploads ... ok\n"}
+def "test gpu: trial gate requires all exact successful named tests" [] {
+    let good = {exit_code: 0, stdout: "running 1 test\ntest regression_planned_filter_bounds_match_full_gpu_pixels ... ok\nrunning 1 test\ntest mixed_path_and_full_quads_count_ordered_runs_and_actual_uploads ... ok\ntest regression_streaming_path_keys_insert_and_retain_fresh_gpu_pixels ... ok\n"}
     require-trial-result $good
     assert error {|| require-trial-result ($good | upsert exit_code 1) }
     assert error {|| require-trial-result ($good | update stdout { str replace 'test regression_planned_filter_bounds_match_full_gpu_pixels ... ok' 'running 0 tests' }) }
     assert error {|| require-trial-result ($good | update stdout { str replace 'test mixed_path_and_full_quads_count_ordered_runs_and_actual_uploads ... ok' 'running 0 tests' }) }
+    assert error {|| require-trial-result ($good | update stdout { str replace 'test regression_streaming_path_keys_insert_and_retain_fresh_gpu_pixels ... ok' 'running 0 tests' }) }
     assert error {|| require-trial-result ($good | update stdout { str replace '... ok' '... ignored' }) }
     assert error {|| require-trial-result ($good | update stdout { $in + "test regression_planned_filter_bounds_match_full_gpu_pixels ... ok\n" }) }
     assert error {|| require-trial-result ($good | update stdout { str replace 'test regression_planned_filter_bounds_match_full_gpu_pixels ... ok' 'test unrelated_regression_planned_filter_bounds_match_full_gpu_pixels ... ok' }) }

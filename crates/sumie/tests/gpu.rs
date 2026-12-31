@@ -4781,6 +4781,72 @@ fn regression_trial_admission_translation_rotation_and_cpu_pixels() {
     assert!(after.atlas_rotations > before.atlas_rotations);
 }
 
+/// Each changing path is inserted on a miss, then revisited; the reference forgets all
+/// retained coverage before every draw. Admission requires one extra miss before its hit.
+#[cfg(all(feature = "gpu-profile", feature = "gpu-admission-trial"))]
+#[test]
+fn regression_streaming_path_keys_insert_and_retain_fresh_gpu_pixels() {
+    use fusuma_render::PathCmd;
+
+    let Some(mut retained) = gpu(48, 48) else {
+        return;
+    };
+    let Some(mut fresh) = gpu(48, 48) else { return };
+    const BUDGET: u32 = 1 << 20;
+    fresh.clear(Color::BLACK).unwrap();
+    let background = fresh.read();
+    for admission in [false, true] {
+        retained.keep_at_most(BUDGET);
+        retained.set_path_cache_admission_trial(admission);
+        for k in 0..4 {
+            let path = [
+                PathCmd::MoveTo(Point::new(4, 4)),
+                PathCmd::LineTo(Point::new(30 + k, 7)),
+                PathCmd::LineTo(Point::new(9, 28 + k)),
+                PathCmd::Close,
+            ];
+            // Same commands with fill and stroke are different cache identities.
+            for stroke in [false, true] {
+                for repeat in 0..3 {
+                    fresh.keep_at_most(BUDGET);
+                    retained.clear(Color::BLACK).unwrap();
+                    fresh.clear(Color::BLACK).unwrap();
+                    let before = retained.trace();
+                    let fresh_before = fresh.trace();
+                    for renderer in [&mut retained, &mut fresh] {
+                        if stroke {
+                            renderer.stroke_path(&path, 3, Color::WHITE).unwrap();
+                        } else {
+                            renderer.fill_path(&path, Color::WHITE).unwrap();
+                        }
+                    }
+                    let pixels = retained.read();
+                    let reference = fresh.read();
+                    assert_ne!(reference, background, "blank path {k}, stroke={stroke}");
+                    assert_eq!(
+                        pixels, reference,
+                        "path {k}, stroke={stroke}, admission={admission}, repeat={repeat}"
+                    );
+                    let after = retained.trace();
+                    let fresh_after = fresh.trace();
+                    assert_eq!(fresh_after.path_misses - fresh_before.path_misses, 1);
+                    assert_eq!(fresh_after.path_hits - fresh_before.path_hits, 0);
+                    assert_eq!(fresh_after.path_clipped - fresh_before.path_clipped, 0);
+                    assert_eq!(
+                        fresh_after.path_cpu_fallbacks - fresh_before.path_cpu_fallbacks,
+                        0
+                    );
+                    let miss = repeat == 0 || (admission && repeat == 1);
+                    assert_eq!(after.path_misses - before.path_misses, u64::from(miss));
+                    assert_eq!(after.path_hits - before.path_hits, u64::from(!miss));
+                    assert_eq!(after.path_clipped - before.path_clipped, 0);
+                    assert_eq!(after.path_cpu_fallbacks - before.path_cpu_fallbacks, 0);
+                }
+            }
+        }
+    }
+}
+
 #[cfg(feature = "gpu-profile")]
 #[test]
 fn regression_gpu_trace_counts_path_hit_and_miss() {
