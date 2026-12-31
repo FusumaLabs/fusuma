@@ -69,3 +69,8 @@ Synthetic script controls exercise fixed labels, image inventory, missing and
 wrong-size headers, symlinks, fresh output, and zero/duplicate/failed test
 selection; their fixture bytes are **not real screenshots**. Real builds,
 captures and visual inspection remain separately required.
+
+A separate [native state producer](NATIVE-GALLERY-STATE-CAPTURE.md) is prepared
+for keyboard-focused Text fields, compact navigation and a standalone disabled
+segment component scene. Its implementation and recipe are not proof that
+those cases have been captured or visually reviewed.
