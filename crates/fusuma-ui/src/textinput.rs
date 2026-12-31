@@ -290,8 +290,10 @@ impl<const N: usize> Tree<N> {
     /// The text field with the focus, if the focus is on one.
     fn focused_input(&self) -> Option<usize> {
         let i = self.focus.and_then(|id| self.slot(id))?;
-        (matches!(self.nodes[i].kind, Kind::TextInput { .. }) && !self.nodes[i].disabled_eff)
-            .then_some(i)
+        (matches!(self.nodes[i].kind, Kind::TextInput { .. })
+            && !self.nodes[i].disabled_eff
+            && !self.blocked(i))
+        .then_some(i)
     }
 
     /// Whether the focus is on a text field, so that typing and the edit keys mean something. A platform

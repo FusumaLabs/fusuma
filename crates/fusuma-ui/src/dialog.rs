@@ -131,11 +131,20 @@ impl<const N: usize> Tree<N> {
             self.damage_all();
         }
         // A tooltip or a hover card leaves the focus where it is.
-        if self.is_modal_kind(i)
-            && let Some(first) = self.first_focusable_in(i)
-        {
-            let visible = self.focus_visible;
-            self.set_focus(Some(first), visible);
+        if self.is_modal_kind(i) {
+            if let Some(first) = self.first_focusable_in(i) {
+                let visible = self.focus_visible;
+                self.set_focus(Some(first), visible);
+            } else if self
+                .focus
+                .and_then(|focused| self.slot(focused))
+                .is_some_and(|focused| self.blocked(focused))
+            {
+                // Keep the focus for restoration, but a reply from its old IME session must
+                // remain stale even after this modal closes and the field is reachable again.
+                self.invalidate_editor();
+                self.caret = None;
+            }
         }
     }
 
@@ -818,6 +827,58 @@ mod tests {
         let a = u.t.pop_action().unwrap();
         assert_eq!((a.source, a.kind), (u.dialog, ActionKind::Dismissed));
         assert!(u.t.is_dialog_open(u.dialog), "nothing closes by itself");
+    }
+
+    #[test]
+    fn regression_empty_modal_blocks_text_and_invalidates_old_editor_snapshot() {
+        let mut t = Tree::<16>::new();
+        let root = t.column(None, Style::new()).unwrap();
+        let field = t.text_area(Some(root), "ab", 2).unwrap();
+        let dialog = t.dialog(Some(root), Style::new()).unwrap();
+        t.update(&screen(), &THEME, Rect::new(0, 0, W, H));
+        assert!(t.focus(field));
+        let snapshot = t.editor_state().unwrap();
+        let old = crate::EditorGuard {
+            owner: field,
+            epoch: snapshot.epoch,
+            generation: snapshot.generation,
+            text: "ab",
+            selection: (snapshot.cursor, snapshot.anchor),
+            preedit: "",
+            preedit_selection: (0, 0),
+        };
+        t.open_dialog(dialog);
+        assert!(!t.wants_text(), "the background editor must not own input");
+        assert!(t.editor_state().is_none());
+        t.key(Key::Activate);
+        t.edit(crate::Edit::Backspace);
+        assert!(!t.editor_replace(old, 0..2, "bad"));
+        assert_eq!(t.text(field), Some("ab"));
+        t.close_dialog(dialog);
+        assert!(t.wants_text(), "the previous editor resumes after closing");
+        assert!(
+            !t.editor_replace(old, 0..2, "bad"),
+            "old IME replies stay stale"
+        );
+        t.key(Key::Activate);
+        assert_eq!(t.text(field), Some("ab\n"));
+    }
+
+    #[test]
+    fn regression_empty_modal_preserves_explicit_focus_clear() {
+        let mut t = Tree::<16>::new();
+        let root = t.column(None, Style::new()).unwrap();
+        let field = t.text_area(Some(root), "ab", 2).unwrap();
+        let dialog = t.dialog(Some(root), Style::new()).unwrap();
+        t.update(&screen(), &THEME, Rect::new(0, 0, W, H));
+        assert!(t.focus(field));
+        t.open_dialog(dialog);
+        t.clear_focus();
+        t.close_dialog(dialog);
+        assert_eq!(t.focused(), None, "explicit focus changes are not undone");
+        assert!(!t.wants_text());
+        t.key(Key::Activate);
+        assert_eq!(t.text(field), Some("ab"));
     }
 
     #[test]
