@@ -1,0 +1,62 @@
+#!/usr/bin/env nu
+# Exact-checkout auto-fit track-count comparison; importing does not run Chromium.
+const ROOT = (path self | path dirname | path join '..' '..' | path expand --strict)
+
+export def verify [dom: string, tsubo: record] {
+    let matches = ($dom | parse -r '(?s)<pre id="result" data-state="done">(?P<value>.*?)</pre>')
+    if ($matches | length) != 1 { error make {msg: 'UNVERIFIED: missing, duplicate or incomplete browser result'} }
+    let value = $matches.0.value
+    if ($value | str contains '&') or ($value | str contains '<') { error make {msg: 'UNVERIFIED: escaped output'} }
+    let data = ($value | from json)
+    if ($data | get -o devicePixelRatio) != 1 or (($data | get -o ua | default '') !~ 'HeadlessChrome/') { error make {msg: 'UNVERIFIED: browser identity or scale'} }
+    let expected = [
+        {id: empty, count: 0, tracks: '0px 0px 0px', children: []}
+        {id: one, count: 1, tracks: '320px 0px 0px', children: [{x: 0, width: 320}]}
+        {id: two, count: 2, tracks: '155px 155px 0px', children: [{x: 0, width: 155} {x: 165, width: 155}]}
+        {id: four, count: 3, tracks: '100px 100px 100px', children: [{x: 0, width: 100} {x: 110, width: 100} {x: 220, width: 100} {x: 0, width: 100}]}
+        {id: fill, count: 3, tracks: '100px 100px 100px', children: [{x: 0, width: 100} {x: 110, width: 100}]}
+    ]
+    if (($data | get -o cases | default [] | describe) !~ '^(list|table)') or (($data.cases | length) != 5) { error make {msg: 'UNVERIFIED: case count'} }
+    for i in 0..4 {
+        let want = ($expected | get $i)
+        let actual = ($data.cases | get $i)
+        if ($actual | get -o id) != $want.id or ($tsubo | get -o $want.id) != $want.count or ($actual | get -o width) != 320 or ($actual | get -o tracks) != $want.tracks or ($actual | get -o children) != $want.children {
+            error make {msg: $'UNVERIFIED: browser or Tsubo differs for ($want.id)'}
+        }
+    }
+    $data
+}
+
+def main [expected: string, output: path, browser: path, timer: path] {
+    if $expected !~ '^[a-f0-9]{40}$' or (^git -C $ROOT rev-parse HEAD | str trim) != $expected or not (^git -C $ROOT status --porcelain --untracked-files=no | str trim | is-empty) { error make {msg: 'INPUT ERROR: exact clean tracked revision required'} }
+    let exe = ($browser | path expand --strict)
+    let timeout = ($timer | path expand --strict)
+    let target = ($output | path expand)
+    if $target !~ '^/[A-Za-z0-9_./-]+$' or ($target | path exists) or $target == $ROOT or ($target | str starts-with $'($ROOT)/') { error make {msg: 'INPUT ERROR: new output outside checkout required'} }
+    let html = ($ROOT | path join 'crates/fusuma-platform-web/tests/host-browser/auto-fit-columns.html')
+    let js = ($ROOT | path join 'crates/fusuma-platform-web/tests/host-browser/auto-fit-columns.js')
+    let helper = ($ROOT | path join 'scripts/layout-browser/auto-fit-tsubo.rs')
+    let lib = ($ROOT | path join 'crates/tsubo/src/lib.rs')
+    let browser_hash = (open --raw $exe | hash sha256)
+    let version = (do { ^$timeout '10s' $exe --version } | complete)
+    if $version.exit_code != 0 or ($version.stdout !~ '(Chromium|Chrome)') { error make {msg: 'UNVERIFIED: browser version'} }
+    mkdir $target
+    let r = (do { ^$timeout '90s' $exe --headless --disable-background-networking --disable-extensions --no-first-run --no-default-browser-check --force-device-scale-factor=1 --window-size=1280,720 $'--user-data-dir=($target)/profile' --dump-dom $'file://($html)' } | complete)
+    $r.stdout | save --raw ($target | path join 'dom.html')
+    $r.stderr | save --raw ($target | path join 'browser.stderr')
+    if $r.exit_code != 0 or (open --raw $exe | hash sha256) != $browser_hash { error make {msg: 'UNVERIFIED: browser process or executable'} }
+    let rlib = ($target | path join 'libtsubo.rlib')
+    let binary = ($target | path join 'tsubo-capture')
+    let build = (do { ^rustc --edition 2024 --crate-name tsubo --crate-type rlib -D warnings $lib -o $rlib } | complete)
+    if $build.exit_code != 0 { error make {msg: $'UNVERIFIED: Tsubo library compilation: ($build.stderr)'} }
+    let build_helper = (do { ^rustc --edition 2024 -D warnings $helper --extern $'tsubo=($rlib)' -o $binary } | complete)
+    if $build_helper.exit_code != 0 { error make {msg: $'UNVERIFIED: Tsubo capture compilation: ($build_helper.stderr)'} }
+    let run = (do { ^$timeout '10s' $binary } | complete)
+    if $run.exit_code != 0 { error make {msg: 'UNVERIFIED: Tsubo capture execution'} }
+    $run.stdout | save --raw ($target | path join 'tsubo.json')
+    let data = (verify $r.stdout ($run.stdout | from json))
+    $data | to json --indent 2 | save ($target | path join 'browser.json')
+    if (^git -C $ROOT rev-parse HEAD | str trim) != $expected or not (^git -C $ROOT status --porcelain --untracked-files=no | str trim | is-empty) { error make {msg: 'UNVERIFIED: checkout changed during capture'} }
+    {source_commit: $expected, html_sha256: (open --raw $html | hash sha256), js_sha256: (open --raw $js | hash sha256), helper_sha256: (open --raw $helper | hash sha256), tsubo_binary_sha256: (open --raw $binary | hash sha256), rustc: (^rustc -Vv), browser_sha256: $browser_hash, browser_version: ($version.stdout | str trim), scope: 'auto-placed one-track children, definite width, uniform minmax; helper count only, not toolkit layout'} | to json --indent 2 | save ($target | path join 'provenance.json')
+    print 'PASS: Chromium auto-fit noncollapsed counts and independent geometry match'
+}

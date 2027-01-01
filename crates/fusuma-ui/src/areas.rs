@@ -14,7 +14,7 @@
 
 use crate::tree::{BuildError, NodeId, Style, Tree};
 use tsubo::areas::Step;
-pub use tsubo::areas::{MAX_AREAS, auto_fill};
+pub use tsubo::areas::{MAX_AREAS, auto_fill, auto_fit};
 
 /// Why a template or a placement was refused.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

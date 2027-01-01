@@ -88,7 +88,7 @@ mod widgets;
 pub use anchor::{Align, MAX_HOVERS, Side};
 pub use app::{App, EditorGuard, EditorState, Modifiers, ShortcutEvent, ShortcutKey};
 #[cfg(feature = "box-model")]
-pub use areas::{AreaError, Areas, MAX_AREAS, auto_fill};
+pub use areas::{AreaError, Areas, MAX_AREAS, auto_fill, auto_fit};
 pub use blocks::Stepper;
 pub use cells::{CellMeasure, CellSink, CellTheme, CellThemeError, Emphasis, Glyphs};
 pub use custom::{

@@ -31,13 +31,35 @@ pub const MAX_AREAS: usize = 8;
 #[must_use]
 pub const fn auto_fill(width: u32, min: u32, gap: u32, max: u8) -> u8 {
     // n columns need n * min + (n - 1) * gap, so n <= (width + gap) / (min + gap).
-    let each = min.saturating_add(gap);
-    let n = match width.saturating_add(gap).checked_div(each) {
+    // Widen before either sum: saturation can otherwise lose a fitting column
+    // when width + gap exceeds u32::MAX. No product can overflow u64 here.
+    let each = min as u64 + gap as u64;
+    let n = match (width as u64 + gap as u64).checked_div(each) {
         Some(n) => n,
-        None => max as u32,
+        None => max as u64,
     };
     let n = if n < 1 { 1 } else { n };
-    if n > max as u32 { max } else { n as u8 }
+    if n > max as u64 { max } else { n as u8 }
+}
+
+/// Count the non-collapsed columns of an auto-fit grid with uniform
+/// `minmax(min, 1fr)` tracks and ordinary, single-track auto-placed children.
+///
+/// Empty repeated tracks and their adjacent gaps collapse. `children` is the
+/// number of grid items, not their highest explicit line: this helper does not
+/// model explicit placement, spans, implicit columns, or indefinite widths.
+/// With no children (or `max == 0`) it returns zero; callers must handle an
+/// empty grid rather than passing zero to an API that requires a column.
+/// For nonempty grids it keeps the same width, gap, cap and zero-minimum policy
+/// as [`auto_fill`]. Callers make that many equal flexible columns.
+#[must_use]
+pub const fn auto_fit(width: u32, min: u32, gap: u32, max: u8, children: u32) -> u8 {
+    let columns = auto_fill(width, min, gap, max);
+    if children < columns as u32 {
+        children as u8
+    } else {
+        columns
+    }
 }
 
 /// Why a template or a placement was refused.
@@ -298,9 +320,46 @@ mod tests {
 
     #[test]
     fn auto_fill_counts_the_columns_that_fit() {
+        assert_eq!(auto_fill(u32::MAX, 0, u32::MAX / 2, 8), 3);
         assert_eq!(auto_fill(320, 100, 10, 8), 3);
         assert_eq!(auto_fill(50, 100, 10, 8), 1);
         assert_eq!(auto_fill(10_000, 100, 10, 8), 8);
         assert_eq!(auto_fill(100, 0, 0, 6), 6);
+    }
+
+    #[test]
+    fn auto_fit_collapses_only_empty_auto_placed_columns() {
+        assert_eq!(auto_fit(320, 100, 10, 8, 0), 0);
+        assert_eq!(auto_fit(320, 100, 10, 8, 1), 1);
+        assert_eq!(auto_fit(320, 100, 10, 8, 2), 2);
+        assert_eq!(auto_fit(320, 100, 10, 8, 3), 3);
+        assert_eq!(auto_fit(320, 100, 10, 8, 20), 3);
+        assert_eq!(auto_fit(320, 100, 10, 0, 20), 0);
+        assert_eq!(auto_fit(50, 100, 10, 8, 2), 1);
+        assert_eq!(auto_fit(u32::MAX, 0, u32::MAX / 2, 8, 3), 3);
+    }
+
+    #[test]
+    fn auto_fit_matches_independent_checked_footprint_count() {
+        for width in 0..=30_u32 {
+            for min in 1..=8_u32 {
+                for gap in 0..=8_u32 {
+                    for max in 1..=8_u8 {
+                        for children in 0..=10_u32 {
+                            let mut fitting = 1_u8;
+                            for n in 2..=max {
+                                if u64::from(n) * u64::from(min) + u64::from(n - 1) * u64::from(gap)
+                                    <= u64::from(width)
+                                {
+                                    fitting = n;
+                                }
+                            }
+                            let expected = u32::from(fitting).min(children) as u8;
+                            assert_eq!(auto_fit(width, min, gap, max, children), expected);
+                        }
+                    }
+                }
+            }
+        }
     }
 }

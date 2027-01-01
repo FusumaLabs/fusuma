@@ -73,6 +73,28 @@ jobs:
             ${{ env.MINMAX_OUTPUT }}/provenance.json
           if-no-files-found: warn
           retention-days: 14
+      - name: Validate auto-fit capture controls
+        run: nu scripts/tests/test_auto_fit_capture.nu
+      - name: Compare auto-fit collapsed columns with Tsubo
+        env:
+          EXPECTED_SHA: ${{ inputs.expected_sha }}
+          AUTO_FIT_OUTPUT: ${{ runner.temp }}/fusuma-auto-fit-${{ github.run_id }}-${{ github.run_attempt }}
+        run: nu scripts/layout-browser/auto-fit-capture.nu "$EXPECTED_SHA" "$AUTO_FIT_OUTPUT" /opt/google/chrome/chrome /usr/bin/timeout
+      - name: Preserve auto-fit evidence on failure
+        if: always()
+        uses: actions/upload-artifact@v7
+        env:
+          AUTO_FIT_OUTPUT: ${{ runner.temp }}/fusuma-auto-fit-${{ github.run_id }}-${{ github.run_attempt }}
+        with:
+          name: chromium-auto-fit-${{ github.sha }}-${{ github.run_attempt }}
+          path: |
+            ${{ env.AUTO_FIT_OUTPUT }}/dom.html
+            ${{ env.AUTO_FIT_OUTPUT }}/browser.stderr
+            ${{ env.AUTO_FIT_OUTPUT }}/browser.json
+            ${{ env.AUTO_FIT_OUTPUT }}/tsubo.json
+            ${{ env.AUTO_FIT_OUTPUT }}/provenance.json
+          if-no-files-found: warn
+          retention-days: 14
       - name: Observe ancestor-derived wrapped-column heights
         if: ${{ github.event_name == 'workflow_dispatch' && inputs.ancestor_column }}
         env:
