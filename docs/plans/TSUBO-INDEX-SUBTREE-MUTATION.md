@@ -23,3 +23,25 @@ A second manual mutant retaining `index[i].seen` instead of initializing it to
 uncovered mutant: an existing unit test already rejects it through an
 out-of-bounds panic for its nonexistent node ID. The new fixture uses a real
 node outside the requested subtree and observes the erroneous successful return.
+
+## Nested 20-to-17-column template reuse
+
+`indexed_nested_wide_template_changes_after_short_scratch` exercises the
+**indexed batch API**, not the separate caller-backed `layout_extended_wide`
+API: the latter is not combined with indexed templates. A root template and
+nested template are sized in one order with 20 nonuniform columns, then reused
+in reverse order with 17 uniform columns. Both short-output and short-scratch
+requests reject before geometry, measured sizes, dirty bits, output, or scratch
+change. Index slots are caller scratch and are explicitly *not* asserted atomic.
+The successful retry checks every child against independent fixed-track/gap
+arithmetic, including a two-row span wholly inside the first 16 columns.
+
+Exact-source standalone Rust 1.90 and 1.100 suites passed 255/255. The targeted
+regression was also run under standalone strict Clippy. Three separately
+compiled mutants (wrong indexed offset, early output write and early geometry
+write on scratch rejection) were rejected by the named 1/1 test. This is a
+bounded deterministic production regression, **not a Kani proof**, not a
+check of caller-backed wide occupancy crossing column 16, and not a claim for
+arbitrary trees or templates. Cargo feature matrices and hosted checks are
+pending. Logs and binary hashes are retained under
+`/tmp/sumie/indexed-wide-boundary-test/` for the local candidate.

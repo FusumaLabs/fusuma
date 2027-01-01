@@ -6054,6 +6054,151 @@ mod extended_tree_tests {
         assert_eq!(scratch, before_scratch);
     }
 
+    /// Reused indexed buffers follow new wide template dimensions, not stale
+    /// offsets, even after an atomic short-scratch failure.
+    #[test]
+    fn indexed_nested_wide_template_changes_after_short_scratch() {
+        use super::{
+            ExtendedIndexSlot, ExtendedTemplate, IndexedExtendedLayoutError,
+            layout_extended_many_indexed,
+        };
+        let root_cols = [Track::Fixed(500)];
+        let root_rows = [Track::Fixed(100)];
+        let root = ExtendedTemplate {
+            node: 0,
+            tracks: ExtendedTracks {
+                columns: &root_cols,
+                rows: &root_rows,
+            },
+        };
+        let first_cols =
+            core::array::from_fn::<_, 20, _>(|i| Track::Fixed(if i % 2 == 0 { 10 } else { 20 }));
+        let second_cols = [Track::Fixed(20); 17];
+        let first_rows = [Track::Fixed(20), Track::Fixed(30)];
+        let second_rows = [Track::Fixed(14), Track::Fixed(23)];
+        let first = ExtendedTemplate {
+            node: 1,
+            tracks: ExtendedTracks {
+                columns: &first_cols,
+                rows: &first_rows,
+            },
+        };
+        let second = ExtendedTemplate {
+            node: 1,
+            tracks: ExtendedTracks {
+                columns: &second_cols,
+                rows: &second_rows,
+            },
+        };
+        let mut tree = Nested::new();
+        tree.styles[0] = Style {
+            width: Length::Fixed(500),
+            height: Length::Fixed(100),
+            cols: 1,
+            ..Style::DEFAULT
+        };
+        tree.styles[1] = Style {
+            width: Length::Fixed(500),
+            height: Length::Fixed(100),
+            cols: 20,
+            gap: 2,
+            row_gap: Some(3),
+            align: CrossAlign::Stretch,
+            ..Style::DEFAULT
+        };
+        let bounds = Rect::new(13, 17, 500, 100);
+        let mut output = [77; 25];
+        let mut scratch = [Scratch::default(); 25];
+        let mut index = [ExtendedIndexSlot::default(); 2];
+        layout_extended_many_indexed(
+            &mut tree,
+            0,
+            bounds,
+            &[first, root],
+            ExtendedWorkspace {
+                output: &mut output,
+                scratch: &mut scratch,
+            },
+            &mut index,
+        )
+        .unwrap();
+        assert_eq!(tree.rects[0], bounds);
+        assert_eq!(tree.rects[1], bounds);
+        for (id, rect) in tree.rects.iter().enumerate().skip(2) {
+            let col = id - 2;
+            // Every pair occupies 10 + gap + 20 + gap = 34 pixels.
+            let x = 13 + (col / 2) as i32 * 34 + if col % 2 == 0 { 0 } else { 12 };
+            let width = if col % 2 == 0 { 10 } else { 20 };
+            assert_eq!(
+                *rect,
+                Rect::new(x, 17, width, if id == 2 { 53 } else { 20 })
+            );
+        }
+        assert_eq!(&output[20..24], &[20, 30, 500, 100]);
+        assert_eq!(output[24], 77);
+
+        // The rejected request uses different count and order. The sizing
+        // slices and every tree write remain untouched; index is scratch.
+        tree.styles[1].cols = 17;
+        let before = tree.clone();
+        let before_output = output;
+        let before_scratch = scratch;
+        for short_output in [false, true] {
+            assert_eq!(
+                layout_extended_many_indexed(
+                    &mut tree,
+                    0,
+                    bounds,
+                    &[root, second],
+                    ExtendedWorkspace {
+                        output: &mut output[..if short_output { 20 } else { 25 }],
+                        scratch: &mut scratch[..if short_output { 25 } else { 20 }],
+                    },
+                    &mut index,
+                ),
+                Err(IndexedExtendedLayoutError::Layout(
+                    ExtendedLayoutError::Workspace(if short_output {
+                        BatchError::OutputTooShort
+                    } else {
+                        BatchError::ScratchTooShort
+                    })
+                ))
+            );
+            assert_eq!(tree.rects, before.rects);
+            assert_eq!(tree.sizes, before.sizes);
+            assert_eq!(tree.dirty, before.dirty);
+            assert_eq!(output, before_output);
+            assert_eq!(scratch, before_scratch);
+        }
+
+        layout_extended_many_indexed(
+            &mut tree,
+            0,
+            bounds,
+            &[root, second],
+            ExtendedWorkspace {
+                output: &mut output,
+                scratch: &mut scratch,
+            },
+            &mut index,
+        )
+        .unwrap();
+        assert_eq!(&output[..2], &[500, 100]);
+        assert_eq!(&output[2..19], &[20; 17]);
+        assert_eq!(&output[19..21], &[14, 23]);
+        for (id, rect) in tree.rects.iter().enumerate().skip(2) {
+            assert_eq!(
+                *rect,
+                Rect::new(
+                    13 + (id as i32 - 2) * 22,
+                    17,
+                    20,
+                    if id == 2 { 40 } else { 14 }
+                )
+            );
+        }
+    }
+
     #[test]
     fn indexed_reused_slots_reject_template_from_a_previous_larger_subtree() {
         use super::{
