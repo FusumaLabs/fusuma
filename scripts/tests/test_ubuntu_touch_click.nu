@@ -10,11 +10,20 @@ def policy [] { {policy_groups: [], policy_version: 20.04} }
 def 'test Click target validates manifest and rejects unreviewed privilege changes' [] {
     validate-manifest (manifest arm64) (policy) arm64
     validate-manifest (manifest armhf) (policy) armhf
+    let source = ($ROOT | path join examples showcase-mobile ubuntu-touch showcase)
+    let actual_manifest = (open --raw ($source | path join manifest.json) | str replace '@CLICK_ARCH@' 'arm64' | from json)
+    validate-manifest $actual_manifest (open ($source | path join apparmor.json)) arm64
     assert error {|| validate-manifest (manifest armhf) (policy) arm64 }
     assert error {|| validate-manifest ((manifest arm64) | update framework ubuntu-sdk-16.04) (policy) arm64 }
     assert error {|| validate-manifest ((manifest arm64) | update hooks.showcase.desktop other.desktop) (policy) arm64 }
     assert error {|| validate-manifest ((manifest arm64) | upsert hooks.other {desktop: other.desktop}) (policy) arm64 }
+    # Extra hook registrations and AppArmor fields must not piggyback on reviewed values.
+    assert error {|| validate-manifest ((manifest arm64) | upsert hooks.showcase.url-dispatcher other.json) (policy) arm64 }
+    assert error {|| validate-manifest ((manifest arm64) | upsert hooks.showcase.content-hub other.json) (policy) arm64 }
     assert error {|| validate-manifest (manifest arm64) ((policy) | update policy_groups [networking]) arm64 }
+    assert error {|| validate-manifest (manifest arm64) ((policy) | upsert read_path ['/home/phablet/**']) arm64 }
+    assert error {|| validate-manifest (manifest arm64) ((policy) | upsert write_path ['/home/phablet/**']) arm64 }
+    assert error {|| validate-manifest (manifest arm64) ((policy) | upsert policy_vendor 'unreviewed') arm64 }
     assert error {|| target all }
 }
 
@@ -79,12 +88,22 @@ def 'test Click inspection checks real archive bytes and review tool exit' [] {
     let bad_click = ($root | path join ambiguous.click)
     let bad_build = (do { ^dpkg-deb --build $pkg $bad_click } | complete)
     assert equal $bad_build.exit_code 0
+    desktop | save -f ($pkg | path join showcase.desktop)
+    (manifest arm64 | upsert hooks.showcase.url-dispatcher other.json) | to json | save -f ($pkg | path join manifest.json)
+    let extra_hook_click = ($root | path join extra-hook.click)
+    assert equal (do { ^dpkg-deb --build $pkg $extra_hook_click } | complete).exit_code 0
+    manifest arm64 | to json | save -f ($pkg | path join manifest.json)
+    (policy | upsert write_path ['/home/phablet/**']) | to json | save -f ($pkg | path join apparmor.json)
+    let extra_policy_click = ($root | path join extra-policy.click)
+    assert equal (do { ^dpkg-deb --build $pkg $extra_policy_click } | complete).exit_code 0
     let review = ($bin | path join click-review)
     "#!/usr/bin/env nu\ndef main [...args: string] { if ($env.TEST_REVIEW_FAIL? | default '') == '1' { exit 7 }; print 'synthetic review only' }\n" | save $review
     ^chmod +x $review
     with-env {PATH: ([$bin] | append $env.PATH)} {
         inspect $click arm64
         assert error {|| inspect $bad_click arm64 }
+        assert error {|| inspect $extra_hook_click arm64 }
+        assert error {|| inspect $extra_policy_click arm64 }
         assert error {|| inspect $click armhf }
         with-env {TEST_REVIEW_FAIL: '1'} { assert error {|| inspect $click arm64 } }
     }

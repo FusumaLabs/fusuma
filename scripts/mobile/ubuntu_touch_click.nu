@@ -15,11 +15,11 @@ export def validate-manifest [manifest: record, policy: record, arch: string] {
     if ($manifest | get -o name) != 'showcase.fusumalabs' or ($manifest | get -o framework) != 'ubuntu-sdk-20.04' or ($manifest | get -o architecture) != $arch {
         error make {msg: 'Click manifest identity, framework or architecture mismatch'}
     }
-    if (($manifest | get -o hooks | default {} | columns) != ['showcase']) or ($manifest | get -o hooks.showcase.apparmor) != 'apparmor.json' or ($manifest | get -o hooks.showcase.desktop) != 'showcase.desktop' {
+    if (($manifest | get -o hooks | default {} | columns) != ['showcase']) or (($manifest | get -o hooks.showcase | default {} | columns | sort) != ['apparmor' 'desktop']) or ($manifest | get -o hooks.showcase.apparmor) != 'apparmor.json' or ($manifest | get -o hooks.showcase.desktop) != 'showcase.desktop' {
         error make {msg: 'Click hook paths do not match the reviewed showcase'}
     }
-    if ($policy | get -o policy_groups) != [] or ($policy | get -o policy_version) != 20.04 {
-        error make {msg: 'AppArmor policy must retain empty groups and version 20.04'}
+    if (($policy | columns | sort) != ['policy_groups' 'policy_version']) or ($policy | get -o policy_groups) != [] or ($policy | get -o policy_version) != 20.04 {
+        error make {msg: 'AppArmor policy must contain only empty groups and version 20.04'}
     }
 }
 

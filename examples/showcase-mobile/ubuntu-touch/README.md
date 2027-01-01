@@ -28,7 +28,12 @@ sandbox.
 The shared Linux executable is `fusuma-showcase-mobile`, with desktop application
 ID `org.fusuma.Showcase`. A possible distinct showcase Click package name is
 `showcase.fusumalabs`, hook `showcase`. Store ownership and actual compatibility
-are not established. The bounded probe below uses its own `probe.fusumalabs`
+are not established. The review script requires the showcase hook to contain
+only its reviewed `apparmor` and `desktop` entries, and the AppArmor policy to
+contain only empty `policy_groups` and `policy_version: 20.04`. Synthetic
+Click archive controls cover extra hook and policy fields; they do not prove
+that the sandbox or reviewer is effective, authenticate the archive, or validate
+the target device. The bounded probe below uses its own `probe.fusumalabs`
 identity and is not a showcase package.
 
 ## Confined shell probe (not Fusuma)

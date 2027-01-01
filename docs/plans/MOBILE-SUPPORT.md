@@ -72,6 +72,11 @@ are deliberately independent of the physical-device inventory:
   That process ABI is not evidence of kernel/hardware architecture or the
   showcase package ABI, nor is it physical-device acceptance.
 
+The Ubuntu Touch Click inspection also rejects extra fields within the reviewed
+showcase hook or AppArmor policy; synthetic archives exercise these rejection
+paths. This is not JSON duplicate-key detection, an authentication mechanism,
+or an actual Clickable build, sandbox, device or accessibility qualification.
+
 The identically named Gitea workflow deliberately fails on invocation: no
 qualified hosted matrix for that forge has been established. A runner label is
 not evidence of an eligible platform. No workflow uses secrets or automatically
