@@ -16,9 +16,6 @@ jobs:
   native-gallery-states:
     runs-on: ubuntu-24.04
     timeout-minutes: 45
-    env:
-      CAPTURE_OUTPUT: ${{ runner.temp }}/fusuma-gallery-states-${{ github.run_id }}-${{ github.run_attempt }}
-      CAPTURE_TARGET: ${{ runner.temp }}/fusuma-gallery-states-target-${{ github.run_id }}-${{ github.run_attempt }}
     steps:
       - uses: actions/checkout@v7
         with:
@@ -35,12 +32,14 @@ jobs:
       - name: Build and capture native CPU gallery states
         env:
           EXPECTED_SHA: ${{ inputs.expected_sha }}
+          CAPTURE_OUTPUT: ${{ runner.temp }}/fusuma-gallery-states-${{ github.run_id }}-${{ github.run_attempt }}
+          CAPTURE_TARGET: ${{ runner.temp }}/fusuma-gallery-states-target-${{ github.run_id }}-${{ github.run_attempt }}
         run: nu scripts/ci/gallery_state_capture.nu "$EXPECTED_SHA" "$CAPTURE_OUTPUT" "$CAPTURE_TARGET"
       - name: Preserve captures and evidence, including partial failures
         if: always()
         uses: actions/upload-artifact@v7
         with:
           name: native-gallery-states-${{ github.sha }}-${{ github.run_attempt }}
-          path: ${{ env.CAPTURE_OUTPUT }}/
+          path: ${{ runner.temp }}/fusuma-gallery-states-${{ github.run_id }}-${{ github.run_attempt }}/
           if-no-files-found: warn
           retention-days: 14

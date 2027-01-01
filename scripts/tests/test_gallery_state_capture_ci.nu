@@ -32,7 +32,7 @@ def 'test gallery capture CI: only fresh cargo-selected test qualifies' [] {
 def 'test gallery capture CI: workflow is manual exact SHA and preserves captures' [] {
     for host in [.github .gitea] {
         let workflow = (open --raw ($ROOT | path join $host workflows/gallery-state-capture.yml))
-        for fragment in ['workflow_dispatch:' 'expected_sha:' 'ref: ${{ github.sha }}' 'nu scripts/ci/gallery_state_capture.nu' 'uses: actions/upload-artifact@' 'if: always()' 'path: ${{ env.CAPTURE_OUTPUT }}/'] {
+        for fragment in ['workflow_dispatch:' 'expected_sha:' 'ref: ${{ github.sha }}' 'nu scripts/ci/gallery_state_capture.nu' 'uses: actions/upload-artifact@' 'if: always()' '          CAPTURE_OUTPUT: ${{ runner.temp }}/fusuma-gallery-states-' 'path: ${{ runner.temp }}/fusuma-gallery-states-'] {
             assert ($workflow | str contains $fragment)
         }
         assert (not ($workflow | str contains 'schedule:'))
