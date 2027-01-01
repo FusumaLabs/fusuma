@@ -26,6 +26,33 @@ filter, or that pixels use identical color space, premultiplication or clip
 semantics. It does not authenticate receipts, run renderers, choose an
 acceptable tolerance, or measure timing. Its unit fixtures are synthetic.
 
+## Real two-backend clipped-opacity control
+
+`tests/clipped_effect_gpu.rs` adds a separate executable control, not the
+three-engine blur fixture above. Sumie GPU and in-tree `vello_gpu` **0.4.0
+Hybrid** share one wgpu device and independently render opaque white through a
+50% opacity group onto opaque black, with integer-aligned nonzero-origin ink
+and rectangular output clip. The complete 64×48 readback from each is checked
+against an independently derived half-open intersection: 18×13 gray pixels
+`[128,128,128,255]`, black everywhere else. This visibly distinguishes the
+clip, the content and the opacity effect; it is not a tolerance adjustment.
+The test prints the actual device adapter information. It explicitly checks that
+the Hybrid renderer declines a `DropShadow` request. Vello Compute is not
+linked or compared, and opacity is not blur or a shadow. Readback comes from
+`Gpu::read` and Hybrid's `Probe::pixel`, which triggers its scene render on the
+first access; this is completion/readback, not presentation or timing.
+
+Run on an authorized GPU host with
+`SUMIE_GPU_REQUIRED=1 cargo test --release --locked -p vello-oracle --features gpu --test clipped_effect_gpu -- --test-threads 1`.
+Without that variable the named GPU tests can return early when no GPU exists;
+a zero-exit invocation alone therefore is not required-GPU evidence. Require
+both named tests and record the exact revision and adapter. At implementation
+only the independent geometry oracle was run standalone: **no Cargo build,
+GPU rendering, parity, driver identity, blur/shadow comparison, or performance
+verdict has yet been obtained**. If the strict expected pixels do not match,
+investigate the actual backends and semantics; do not broaden the bound to make
+this control pass.
+
 ## Open acceptance
 
 A qualifying implementation must first implement an identical, independently
