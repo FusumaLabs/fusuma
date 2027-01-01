@@ -16,7 +16,7 @@ export def trial-command []: nothing -> list<string> {
 }
 
 export def text-shader-command []: nothing -> list<string> {
-    [cargo test --release --locked -p vello-oracle --features gpu --test text_shader_gpu --test text_shader_runtime_adapter -- --test-threads "1"]
+    [cargo test --release --locked -p vello-oracle --features gpu --test text_shader_gpu --test text_shader_runtime_adapter --test clipped_effect_gpu -- --test-threads "1"]
 }
 
 # A successful Cargo exit alone can mean zero selected tests after a cfg or rename.
@@ -36,7 +36,7 @@ export def require-trial-result [result: record] {
 }
 
 export def require-text-shader-result [result: record] {
-    require-named-results $result [checked_text_shader_compute_matches_cpu_integer_channels text_shader_fixtures_are_domain_checked_and_have_expected_cpu_edges checked_adapter_dispatches_clipped_local_coordinates_and_declines_bad_frames]
+    require-named-results $result [checked_text_shader_compute_matches_cpu_integer_channels text_shader_fixtures_are_domain_checked_and_have_expected_cpu_edges checked_adapter_dispatches_clipped_local_coordinates_and_declines_bad_frames clipped_opacity_sumie_gpu_and_vello_hybrid_match_integer_scene hybrid_declines_drop_shadow_instead_of_claiming_effect_support]
 }
 
 # The cargo command lines this runs.
