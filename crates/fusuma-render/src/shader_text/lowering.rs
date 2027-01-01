@@ -8,7 +8,7 @@
 //! are not yet qualified.
 //!
 //! [`Program::new`](crate::shader_text::lowering::Program::new) keeps `sin` on the CPU.
-//! [`Program::with_extras`](crate::shader_text::lowering::Program::with_extras) lowers it,
+//! [`Program::with_extras`] lowers it,
 //! with [`Extra::Sine`](crate::shader_text::lowering::Extra::Sine), as an exact 256-period
 //! reduction of the CPU's parabola, so that a caller asks for it and no program that
 //! qualified before gains a route.
