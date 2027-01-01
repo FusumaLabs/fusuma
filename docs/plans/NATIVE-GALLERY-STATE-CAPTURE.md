@@ -53,3 +53,24 @@ The initial implementation was formatted and its Nushell contract tests ran
 locally, but the Rust integration test has not been compiled or run and no
 capture or image review has occurred. The local offline cache lacks required
 exact archives; no dependency was fetched or lockfile altered for this work.
+
+## Opt-in hosted capture
+
+The manual-only GitHub workflow `Native gallery state capture (manual exact
+SHA)` calls `scripts/ci/gallery_state_capture.nu`. Supply the full dispatched
+commit SHA. The hosted runner uses a new private Cargo target, runs a **locked**
+Cargo build (hosted Cargo may download the exact lockfile dependencies), and
+selects the integration-test executable only from the unique matching Cargo
+compiler-artifact JSON record. It rejects a dirty or mismatched checkout,
+non-fresh output/target paths, and an executable outside the target; source,
+lockfile and executable are rechecked after capture. The workflow retains PNGs,
+producer logs, Cargo JSON/stderr, Rust toolchain versions and a hash receipt as
+an artifact, including partial logs on failure. Cargo's artifact association is
+build provenance, not an independently authenticated builder or dependency
+source. It is not a release, screen-reader, device or visual approval gate.
+The receipt remains `captured-not-reviewed`; a person must inspect the images.
+
+An equivalent Gitea workflow is declared, but has not been dispatched: its
+runner and artifact-service parity are unverified. Do not treat it as available
+without checking the actual Gitea runner and artifact service. Offline local
+builds still require the approved cached inputs.
