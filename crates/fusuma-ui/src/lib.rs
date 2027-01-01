@@ -131,7 +131,8 @@ pub use theme::{
 };
 pub use transition::Edge;
 pub use tree::{
-    Action, ActionKind, BuildError, CHART_MAX, ChartStyle, NodeId, SmallText, Style, TEXT_CAP, Tree,
+    Action, ActionKind, AutoFitError, BuildError, CHART_MAX, ChartStyle, NodeId, SmallText, Style,
+    TEXT_CAP, Tree,
 };
 pub use tsubo::{Axis, CrossAlign, Intrinsic, Justify, Length, Pin, SelfAlign, Track, TrackSize};
 pub use virtual_list::Window;

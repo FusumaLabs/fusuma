@@ -1278,6 +1278,17 @@ pub enum BuildError {
     BadImage,
 }
 
+/// Why an opt-in auto-fit grid could not be built.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum AutoFitError {
+    /// Its style is dense, lacks an unpadded fixed width, or can change that width.
+    UnsupportedStyle,
+    /// A single column's minimum exceeds the available fixed width.
+    MinimumExceedsWidth,
+    /// The normal grid builder refused the node.
+    Build(BuildError),
+}
+
 /// Where a dialog that is not in the middle of the screen sits (see [`Tree::bottom_sheet`], [`Tree::side_sheet`]).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum Sheet {
@@ -2563,6 +2574,60 @@ impl<const N: usize> Tree<N> {
             },
             style,
         )
+    }
+
+    /// Adds an opt-in snapshot grid of equal flexible columns, collapsing empty columns.
+    ///
+    /// `items` must be the number of ordinary, visible, auto-placed single-cell
+    /// children that will be added. The style must have a fixed width, no padding,
+    /// and no width-changing box constraints. The caller must rebuild the grid if
+    /// that width, its gap, or its children change, and must ensure its parent
+    /// leaves the fixed width intact. Spans, pins, dense packing, and explicit
+    /// placement are outside this snapshot's contract. This is not a dynamic CSS
+    /// repeat implementation. `min == 0` uses Tsubo's documented zero-minimum policy.
+    ///
+    /// Returns `Ok(None)` and adds nothing if `items` or `max_columns` is zero;
+    /// in that case no parent is checked. Otherwise, the created grid uses the
+    /// existing equal-column layout and the style's gap. Existing `grid` behavior
+    /// is unchanged.
+    ///
+    /// # Errors
+    /// [`AutoFitError::UnsupportedStyle`] if the style's width or constraints are
+    /// not supported; [`AutoFitError::MinimumExceedsWidth`] if even one minimum
+    /// track would overflow; [`AutoFitError::Build`] if the usual builder fails.
+    pub fn grid_auto_fit(
+        &mut self,
+        parent: Option<NodeId>,
+        min: u32,
+        max_columns: u8,
+        items: u32,
+        style: Style,
+    ) -> Result<Option<NodeId>, AutoFitError> {
+        let Length::Fixed(width) = style.width else {
+            return Err(AutoFitError::UnsupportedStyle);
+        };
+        if style.padding != 0 || style.is_dense() {
+            return Err(AutoFitError::UnsupportedStyle);
+        }
+        #[cfg(feature = "box-model")]
+        if style.edges != [0; 4]
+            || style.min.0 != 0
+            || style.max.0 != 0
+            || style.shrink_of() != 0
+            || style.basis != 0
+        {
+            return Err(AutoFitError::UnsupportedStyle);
+        }
+        if width < min && items != 0 && max_columns != 0 {
+            return Err(AutoFitError::MinimumExceedsWidth);
+        }
+        let cols = tsubo::areas::auto_fit(width, min, u32::from(style.gap), max_columns, items);
+        if cols == 0 {
+            return Ok(None);
+        }
+        self.grid(parent, cols, style)
+            .map(Some)
+            .map_err(AutoFitError::Build)
     }
 
     /// Adds a grid with columns of the widths given (the first eight count): [`Track::fixed`], [`Track::AUTO`] (as wide as the

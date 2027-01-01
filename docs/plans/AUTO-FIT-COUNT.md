@@ -11,6 +11,19 @@ indefinite widths and full repeat syntax are outside the contract. Its
 zero-minimum policy remains the existing `auto_fill` policy and does not claim
 to implement browser-specific minimum track flooring.
 
+`Tree::grid_auto_fit` is an explicit, allocation-free toolkit snapshot for a
+fixed, unpadded width with no width-changing box constraints or dense packing.
+It chooses columns with the helper and returns no node for an empty item count
+or a zero column cap. It rejects a minimum larger than the fixed width rather
+than silently drawing an undersized CSS minimum track. The caller must add
+exactly the declared ordinary single-track, auto-placed visible children and
+rebuild the snapshot when their count, width, or gap changes. Parent constraints,
+child spans/pins and explicit placement are not dynamically checked. Existing
+`Tree::grid` and indefinite layout are unchanged. Direct exact-source toolkit
+rectangle tests cover one, two and four items, wrapping, a two-column cap,
+empty snapshots and rejected styles; hosted Cargo, browser and performance
+qualification remain required.
+
 The existing `auto_fill` count now widens its sums to `u64` before division:
 `width = u32::MAX`, `min = 0`, `gap = u32::MAX / 2` fits three tracks, not two.
 The zero/zero policy and `max == 0` behavior are unchanged.
