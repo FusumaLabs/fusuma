@@ -49,10 +49,25 @@ record reviewer, observations and exact file hashes separately. Until that is
 done, the [state inventory](GALLERY-STATE-INVENTORY.md) remains open. Synthetic
 script tests use fabricated IHDR bytes and are not visual evidence.
 
-The initial implementation was formatted and its Nushell contract tests ran
-locally, but the Rust integration test has not been compiled or run and no
-capture or image review has occurred. The local offline cache lacks required
-exact archives; no dependency was fetched or lockfile altered for this work.
+## Reviewed hosted baseline
+
+[GitHub capture 53062537785](https://github.com/FusumaLabs/fusuma/actions/runs/53062537785)
+passed both named native CPU producers at
+`e134faa317aeac9c7823aaf02238d79463d15894`. Twelve decoded PNGs were reviewed in
+three contact sheets; exact original image hashes are in the run artifact's
+`receipt.json`.
+
+- At 360 × 640, Prev and Next were visible and separated from the Text title
+  in both designs and modes. The keyboard-focused field had a visible outline
+  separate from the unfocused field.
+- At 1024 × 600, the focus cue remained visible beside the unfocused field
+  with the sidebar expanded, in both designs and modes.
+- The isolated segments retained a selection cue in all four captures:
+  Cyberdeck hatch and outline, Fusuma outline. Disabled labels were visibly
+  muted; Fusuma's disabled outline was subtler than Cyberdeck's.
+
+Review is limited to these captures, not contrast compliance, tuning extremes,
+other pages, or assistive technology. Gitea capture remains unverified.
 
 ## Opt-in hosted capture
 
