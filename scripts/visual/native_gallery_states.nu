@@ -11,6 +11,7 @@ export def captures [] {
                 $out = ($out | append {path: $'($design)-($mode)-($size.name)-keyboard-field.png', design: $design, mode: $mode, state: keyboard-field, width: $size.width, height: $size.height})
             }
             $out = ($out | append {path: $'($design)-($mode)-disabled-segment.png', design: $design, mode: $mode, state: disabled-selected-component, width: 360, height: 240})
+            $out = ($out | append {path: $'($design)-($mode)-selected-hover-tab.png', design: $design, mode: $mode, state: selected-hover-tab-component, width: 360, height: 240})
         }
     }
     $out
@@ -40,7 +41,7 @@ export def verify-images [root: string] {
 export def run-captures [binary: string, out: string] {
     let created = (do { ^mkdir $out } | complete)
     if $created.exit_code != 0 { error make {msg: 'destination must be new with existing parent'} }
-    for name in [gallery_keyboard_field_and_compact_navigation toolkit_disabled_selected_segment_state] {
+    for name in [gallery_keyboard_field_and_compact_navigation toolkit_disabled_selected_segment_state toolkit_selected_tab_hover_state] {
         let r = (with-env {FUSUMA_STATE_PNG: $out} { do { ^$binary $name --exact --nocapture --test-threads=1 } | complete })
         $r.stdout | save --raw ($out | path join $'($name).stdout.txt')
         $r.stderr | save --raw ($out | path join $'($name).stderr.txt')
@@ -65,7 +66,7 @@ def main [binary: path, out: path, --expected-sha: string] {
     let dest = ($out | path expand)
     let rows = (run-captures $exe $dest)
     if ((git-text rev-parse HEAD) != $source or (git-text status '--porcelain' '--untracked-files=normal' | is-not-empty) or ((open --raw $exe | hash sha256) != $exe_hash) or ((open --raw ($ROOT | path join Cargo.lock) | hash sha256) != $lock_hash)) { error make {msg: 'source, lockfile or binary changed during capture'} }
-    let runs = ([gallery_keyboard_field_and_compact_navigation toolkit_disabled_selected_segment_state] | each {|name| {test: $name, stdout_sha256: (open --raw ($dest | path join $'($name).stdout.txt') | hash sha256), stderr_sha256: (open --raw ($dest | path join $'($name).stderr.txt') | hash sha256)} })
+    let runs = ([gallery_keyboard_field_and_compact_navigation toolkit_disabled_selected_segment_state toolkit_selected_tab_hover_state] | each {|name| {test: $name, stdout_sha256: (open --raw ($dest | path join $'($name).stdout.txt') | hash sha256), stderr_sha256: (open --raw ($dest | path join $'($name).stderr.txt') | hash sha256)} })
     {schema: 1, status: captured-not-reviewed, source_commit: $source, lockfile_sha256: $lock_hash, executable_sha256: $exe_hash, executable_path: $exe, backend: 'offscreen CPU Sumie', binary_source_binding: 'not authenticated', captures: $rows, runs: $runs} | to json | save ($dest | path join receipt.json)
     print 'Captures produced; image inspection remains required.'
 }

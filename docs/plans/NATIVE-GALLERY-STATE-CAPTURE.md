@@ -1,6 +1,6 @@
 # Native state capture producer (pending execution and review)
 
-`examples/gallery/tests/state_capture.rs` provides two native CPU Sumie test
+`examples/gallery/tests/state_capture.rs` provides three native CPU Sumie test
 producers. The first opens the **real gallery Text page** in Fusuma/Washi and
 Cyberdeck, light and dark, at 360×640 and 1024×600. It checks the actual Text
 field's semantics, pointer focus, keyboard traversal back to the same field,
@@ -15,8 +15,17 @@ unselected disabled segments alongside an enabled selected segment. It checks
 the disabled selected semantic and activation state, and compares actual
 pixels with the same segment deselected. The scene is 360×240.
 
-Together the tests intend twelve PNGs. They do not test hover/press, all
-palettes, tuning extremes, wide segment scenes, screen-reader interaction,
+The third producer builds a standalone 360×240 **selected tab hover** scene for
+Fusuma/Washi and Cyberdeck, both light and dark. It creates two tabs, verifies
+their selection semantics and bounds, sends a pointer move to the selected tab,
+checks its actual hover/selection state, and compares selected-hover pixels with
+the same hovered tab after deselection. Fusuma additionally requires its
+selected-hover pixels to differ from selected-idle pixels. Cyberdeck's selected
+tab style does not promise a distinct hover fill, so the state witness and the
+selected-versus-deselected comparison are not a claim of hover feedback there.
+
+Together the tests intend sixteen PNGs. They do not test tab press, all
+palettes, tuning extremes, wide component scenes, screen-reader interaction,
 physical screen DPI, compositor, GPU or browser rendering. No image is a
 visual-acceptance decision.
 
@@ -34,7 +43,7 @@ Select the executable from the matching Cargo compiler-artifact JSON record,
 not a guessed filename or same-version binary; retain the build command,
 toolchain, source SHA and compiler-artifact receipt separately. The script
 requires a clean exact-SHA worktree, a **new** destination, exactly one named
-successful line from each producer, and twelve regular PNG files with expected
+successful line from each producer, and sixteen regular PNG files with expected
 IHDR dimensions. Each producer uses `create_new`, so it never overwrites an
 existing file. The script records source, lockfile, executable, logs and PNG
 hashes in a `captured-not-reviewed` receipt, and rechecks source, lockfile and
@@ -68,6 +77,11 @@ three contact sheets; exact original image hashes are in the run artifact's
 
 Review is limited to these captures, not contrast compliance, tuning extremes,
 other pages, or assistive technology. Gitea capture remains unverified.
+
+The selected-tab producer and its revised receipt inventory require fresh
+exact-SHA hosted compilation, capture and visual review; script fixture checks
+alone are not real pixels. Local offline cache lacks required exact archives;
+no dependency was fetched or lockfile altered for this change.
 
 ## Opt-in hosted capture
 

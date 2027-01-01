@@ -66,7 +66,7 @@ def main [expected: string, output: path, target: path] {
     let rows = (run-captures $exe ($output | path join images))
     if ((open --raw $exe | hash sha256) != $exe_hash or (open --raw Cargo.lock | hash sha256) != $lock_hash) { error make {msg: 'binary or lockfile changed during capture'} }
     guard $expected (git-text rev-parse HEAD) (git-text status '--porcelain' '--untracked-files=all')
-    let names = [gallery_keyboard_field_and_compact_navigation toolkit_disabled_selected_segment_state]
+    let names = [gallery_keyboard_field_and_compact_navigation toolkit_disabled_selected_segment_state toolkit_selected_tab_hover_state]
     let runs = ($names | each {|name| {test: $name, stdout_sha256: (open --raw ($output | path join images $'($name).stdout.txt') | hash sha256), stderr_sha256: (open --raw ($output | path join images $'($name).stderr.txt') | hash sha256)} })
     {schema: 1, status: captured-not-reviewed, source_commit: $head, lockfile_sha256: $lock_hash, cargo_command: 'cargo test --locked -p fusuma-gallery --test state_capture --no-run --message-format=json', cargo_artifacts_sha256: (open --raw ($output | path join cargo-artifacts.jsonl) | hash sha256), executable_path: $exe, executable_sha256: $exe_hash, binary_source_binding: fresh-cargo-compiler-artifact, backend: 'offscreen CPU Sumie', captures: $rows, runs: $runs} | to json | save ($output | path join receipt.json)
     print 'Native CPU captures produced; visual and accessibility review remains required.'

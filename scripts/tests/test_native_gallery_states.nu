@@ -19,10 +19,11 @@ def fixture [] {
 def 'test gallery states: fixed inventory and dimensions' [] {
     let root = (fixture)
     let rows = (verify-images $root)
-    assert equal ($rows | length) 12
+    assert equal ($rows | length) 16
     assert equal ($rows | get design | uniq | sort) [cyberdeck fusuma]
     assert equal ($rows | where state == keyboard-field | length) 8
     assert equal ($rows | where state == disabled-selected-component | length) 4
+    assert equal ($rows | where state == selected-hover-tab-component | length) 4
     rm -r $root
 }
 
@@ -64,18 +65,26 @@ def 'test gallery states: complete fake run rejects missing and zero tests' [] {
     r##'#!/usr/bin/env nu
 
 def main [name: string, --exact, --nocapture, --test-threads: int] {
-    let kind = if $name == 'gallery_keyboard_field_and_compact_navigation' { 'keyboard-field' } else { 'disabled-segment' }
+    let kind = match $name {
+        gallery_keyboard_field_and_compact_navigation => 'keyboard-field'
+        toolkit_disabled_selected_segment_state => 'disabled-segment'
+        toolkit_selected_tab_hover_state => 'selected-hover-tab'
+        _ => { error make {msg: 'unknown test'} }
+    }
     let files = (ls $env.FAKE_IMAGES | where {|x| ($x.name | str contains $kind) })
     for f in $files { cp $f.name ($env.FUSUMA_STATE_PNG | path join ($f.name | path basename)) }
     if (($env | get -o FAKE_MODE) == 'missing') and $kind == 'disabled-segment' { rm ($env.FUSUMA_STATE_PNG | path join 'fusuma-dark-disabled-segment.png') }
-    if (($env | get -o FAKE_MODE) == 'zero') { print 'running 0 tests' } else { print $'test ($name) ... ok' }
+    if (($env | get -o FAKE_MODE) == 'missing-tab') and $kind == 'selected-hover-tab' { rm ($env.FUSUMA_STATE_PNG | path join 'cyberdeck-dark-selected-hover-tab.png') }
+    if (($env | get -o FAKE_MODE) == 'zero') or ((($env | get -o FAKE_MODE) == 'zero-tab') and $kind == 'selected-hover-tab') { print 'running 0 tests' } else { print $'test ($name) ... ok' }
 }
 '## | save $exe
     ^chmod +x $exe
     let rows = (with-env {FAKE_IMAGES: $images} { run-captures $exe ($root | path join good) })
-    assert equal ($rows | length) 12
+    assert equal ($rows | length) 16
     assert error {|| with-env {FAKE_IMAGES: $images, FAKE_MODE: missing} { run-captures $exe ($root | path join missing) } }
     assert error {|| with-env {FAKE_IMAGES: $images, FAKE_MODE: zero} { run-captures $exe ($root | path join zero) } }
+    assert error {|| with-env {FAKE_IMAGES: $images, FAKE_MODE: missing-tab} { run-captures $exe ($root | path join missing-tab) } }
+    assert error {|| with-env {FAKE_IMAGES: $images, FAKE_MODE: zero-tab} { run-captures $exe ($root | path join zero-tab) } }
     rm -r $images
     rm -r $root
 }

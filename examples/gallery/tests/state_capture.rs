@@ -169,3 +169,62 @@ fn toolkit_disabled_selected_segment_state() {
         }
     }
 }
+
+/// A selected tab under a real pointer move in a toolkit component scene.
+#[test]
+fn toolkit_selected_tab_hover_state() {
+    for (name, design, palette) in [
+        ("fusuma", Design::Fusuma, Palette::WASHI),
+        ("cyberdeck", Design::Cyberdeck, Palette::CYBERDECK),
+    ] {
+        for dark in [false, true] {
+            let colors = palette.colors(dark);
+            let theme = design.theme().with_colors(colors);
+            let mut tree = Tree::<8>::new();
+            let root = tree.column(None, Style::new().padding(16)).unwrap();
+            let bar = tree.tab_bar(Some(root), Style::new()).unwrap();
+            let selected = tree.tab(Some(bar), None, "Selected", true).unwrap();
+            let other = tree.tab(Some(bar), None, "Other", false).unwrap();
+            let mut surface = fusuma::sumie::new(360, 240).unwrap();
+            let bounds = Rect::new(0, 0, 360, 240);
+            tree.update(&surface, &theme, bounds);
+            let rect = tree.rect(selected).unwrap();
+            assert!(rect.w > 2 && rect.h > 2 && rect.x >= 0 && rect.y >= 0);
+            assert!(rect.right() <= 360 && rect.bottom() <= 240);
+            let semantic = tree.semantic(selected).unwrap();
+            assert_eq!(semantic.role, Role::Tab);
+            assert_eq!(semantic.name, "Selected");
+            assert_eq!(semantic.selected, Some(true));
+            assert_eq!(tree.semantic(other).unwrap().selected, Some(false));
+            surface.clear(colors.background).unwrap();
+            tree.paint(&mut surface, &theme).unwrap();
+            let idle = pixels(&surface, rect);
+            tree.pointer(Pointer::Move(Point::new(
+                rect.x + (rect.w / 2) as i32,
+                rect.y + (rect.h / 2) as i32,
+            )));
+            assert!(tree.is_hovered(selected));
+            assert!(tree.is_checked(selected));
+            tree.update(&surface, &theme, bounds);
+            surface.clear(colors.background).unwrap();
+            tree.paint(&mut surface, &theme).unwrap();
+            let hovered = pixels(&surface, rect);
+            if name == "fusuma" {
+                assert_ne!(idle, hovered, "selected hover must change Fusuma pixels");
+            }
+            let mode = if dark { "dark" } else { "light" };
+            save_new(&format!("{name}-{mode}-selected-hover-tab.png"), &surface);
+            tree.set_checked(selected, false);
+            tree.update(&surface, &theme, bounds);
+            assert!(tree.is_hovered(selected));
+            assert_eq!(tree.semantic(selected).unwrap().selected, Some(false));
+            surface.clear(colors.background).unwrap();
+            tree.paint(&mut surface, &theme).unwrap();
+            assert_ne!(
+                hovered,
+                pixels(&surface, rect),
+                "selection must change hovered pixels"
+            );
+        }
+    }
+}
