@@ -9,7 +9,7 @@ kind = "unmaintained"
 [[warning]]
 id = "RUSTSEC-2026-0370"
 package = "zvariant"
-version = "5.15.1"
+version = "5.15.2"
 kind = "unmaintained"
 
 [[warning]]
