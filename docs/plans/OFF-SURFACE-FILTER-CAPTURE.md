@@ -54,13 +54,14 @@ The general off-surface filter-layer bug above **remains open**.
 ## Explicit solid-rectangle renderer caller
 
 `Embedded<Frame32<_>>::draw_captured_rect_shadow` now explicitly captures a
-single opaque, unrounded solid rectangle in caller-supplied RGBA8 scratch and
+single unrounded solid rectangle, including translucent or transparent colours,
+in caller-supplied RGBA8 scratch and
 composites its zero-sigma shadow, followed by its foreground, directly to the
 framebuffer. Complete source pixels may lie outside the destination. The
 current rectangular output clip is preserved; no other existing drawing or
 filter-layer routing is changed. Unsupported state (including translation,
-transforms, masks, rounded clips and open layers), transparent foreground,
-unrepresentable or empty bounds, invisible output and short scratch return
+transforms, masks, rounded clips and open layers), unrepresentable or empty
+bounds, invisible output and short scratch return
 `false` before modifying either scratch or the framebuffer. This is not a
 fallback: callers must explicitly choose a suitable alternative when it rejects.
 
@@ -73,9 +74,14 @@ covering all four off-surface edges, a corner, overlap, a clipped viewport and
 a translucent shadow. Real-source compiled mutants for offset, translation,
 rounded-clip and open-layer guards were caught. These direct Rust builds do not
 substitute for Cargo feature-matrix or hosted qualification; the cached source
-was not independently authenticated. GPU, RGB565, blur, translucent foreground,
-transforms, nested groups and arbitrary captured content remain unsupported.
-The ordinary off-surface filter-layer bug above **remains open**.
+was not independently authenticated. The later translucent zero-sigma slice
+compares all 256 foreground alpha values against a padded ordinary filter layer
+in an `alloc` direct build and against independently composed padded rectangles
+without `alloc`; rounded clips and insufficient scratch still reject before writes.
+This is not a GPU, Cargo feature-matrix or hosted result. The separate blurred
+caller still accepts only opaque foregrounds. GPU, RGB565, transforms, nested
+groups and arbitrary captured content remain unsupported. The ordinary
+off-surface filter-layer bug above **remains open**.
 
 ## Explicit blurred opaque-rectangle caller (local controls)
 

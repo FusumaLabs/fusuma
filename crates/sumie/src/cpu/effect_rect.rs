@@ -1,4 +1,4 @@
-//! Checked opaque rectangle capture into caller-owned effect scratch.
+//! Checked solid rectangle capture into caller-owned effect scratch.
 use super::effect_capture::{Geometry, Limits, Rect, Scratch, plan};
 
 pub(super) struct Request {
@@ -13,7 +13,7 @@ pub(super) struct Request {
 /// The renderer checks unsupported state before entering this helper.
 pub(super) fn draw(r: Request, destination: &mut [u32], pixels: &mut [u32]) -> bool {
     let ink = r.ink;
-    if ink.width == 0 || ink.height == 0 || r.foreground >> 24 != 255 {
+    if ink.width == 0 || ink.height == 0 {
         return false;
     }
     let x = i64::from(ink.x);

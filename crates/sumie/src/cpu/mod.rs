@@ -756,13 +756,13 @@ impl<P: Pixel, S: AsRef<[P::Stored]>, L> Embedded<Buffer<S, P>, L> {
 }
 
 impl<S: AsRef<[u32]> + AsMut<[u32]>, L> Embedded<Frame32<S>, L> {
-    /// Explicitly draw one isolated opaque rectangle and its zero-blur shadow.
+    /// Explicitly draw one isolated solid rectangle and its zero-blur shadow.
     ///
     /// `rect` is in device coordinates; this opt-in path rejects translation,
-    /// transforms, rounded or mask clips, open layers, transparent foreground,
-    /// empty or unrepresentable bounds, and insufficient caller scratch. It
-    /// preserves the current rectangular output clip and uses premultiplied
-    /// RGBA8 source-over. The complete foreground and its shifted shadow must
+    /// transforms, rounded or mask clips, open layers, empty or
+    /// unrepresentable bounds, and insufficient caller scratch. It preserves
+    /// the current rectangular output clip and uses premultiplied RGBA8
+    /// source-over, including for translucent foreground and shadow colours. The complete foreground and its shifted shadow must
     /// fit in `scratch` as one tightly packed rectangular plane. On rejection
     /// neither target nor scratch is modified. Returns `false` for no visible
     /// output as well as unsupported inputs. This does not change ordinary
@@ -781,7 +781,6 @@ impl<S: AsRef<[u32]> + AsMut<[u32]>, L> Embedded<Frame32<S>, L> {
             || self.state.round.iter().any(Option::is_some)
             || self.state.masks != 0
             || self.layer_depth != 0
-            || foreground.a != 255
         {
             return false;
         }
@@ -804,7 +803,13 @@ impl<S: AsRef<[u32]> + AsMut<[u32]>, L> Embedded<Frame32<S>, L> {
                 u32::from(self.target.height()),
             ),
             offset,
-            foreground: Rgba8::rgb(foreground.r, foreground.g, foreground.b).0,
+            // Exactly the pixel produced by painting the solid colour over a
+            // transparent RGBA8 group, including the framebuffer's rounding.
+            foreground: effect_capture::mix_rgba8(
+                0,
+                Rgba8::rgb(foreground.r, foreground.g, foreground.b).0,
+                foreground.a,
+            ),
             shadow: [shadow.r, shadow.g, shadow.b, shadow.a],
         };
         effect_rect::draw(request, self.target.pixels_mut(), scratch)
