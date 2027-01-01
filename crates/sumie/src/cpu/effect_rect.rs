@@ -1,4 +1,4 @@
-//! Checked solid rectangle capture into caller-owned effect scratch.
+//! Checked solid-rectangle and isolated-tile capture into caller-owned effect scratch.
 use super::effect_capture::{Geometry, Limits, Rect, Scratch, plan};
 
 pub(super) struct Request {
@@ -12,6 +12,40 @@ pub(super) struct Request {
 
 /// The renderer checks unsupported state before entering this helper.
 pub(super) fn draw(r: Request, destination: &mut [u32], pixels: &mut [u32]) -> bool {
+    draw_source(r, None, destination, pixels)
+}
+
+/// The tile is tightly packed premultiplied RGBA8, represented as 0xAARRGGBB.
+pub(super) fn draw_tile(
+    r: Request,
+    tile: &[u32],
+    destination: &mut [u32],
+    pixels: &mut [u32],
+) -> bool {
+    let Some(count) = usize::try_from(r.ink.width).ok().and_then(|w| {
+        usize::try_from(r.ink.height)
+            .ok()
+            .and_then(|h| w.checked_mul(h))
+    }) else {
+        return false;
+    };
+    if tile.len() != count
+        || tile.iter().any(|&p| {
+            let a = p >> 24;
+            (p >> 16 & 255) > a || (p >> 8 & 255) > a || (p & 255) > a
+        })
+    {
+        return false;
+    }
+    draw_source(r, Some(tile), destination, pixels)
+}
+
+fn draw_source(
+    r: Request,
+    tile: Option<&[u32]>,
+    destination: &mut [u32],
+    pixels: &mut [u32],
+) -> bool {
     let ink = r.ink;
     if ink.width == 0 || ink.height == 0 {
         return false;
@@ -87,10 +121,17 @@ pub(super) fn draw(r: Request, destination: &mut [u32], pixels: &mut [u32]) -> b
         while dx < ink.width {
             let count = (ink.width - dx).min(64);
             let gx = (i64::from(ink.x) + i64::from(dx)) as i32;
-            if !scratch.replace_span(gx, gy, &row[..count as usize]) {
+            let count = count as usize;
+            let source = if let Some(tile) = tile {
+                let start = dy as usize * ink.width as usize + dx as usize;
+                &tile[start..start + count]
+            } else {
+                &row[..count]
+            };
+            if !scratch.replace_span(gx, gy, source) {
                 return false;
             }
-            dx += count;
+            dx += count as u32;
         }
     }
     scratch.composite_shifted_shadow(destination, r.offset, r.shadow)

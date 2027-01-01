@@ -814,6 +814,60 @@ impl<S: AsRef<[u32]> + AsMut<[u32]>, L> Embedded<Frame32<S>, L> {
         };
         effect_rect::draw(request, self.target.pixels_mut(), scratch)
     }
+    /// Draw a complete isolated tile and its zero-blur shadow in device coordinates.
+    ///
+    /// `tile` is tightly packed row-major premultiplied RGBA8 represented as
+    /// `0xAARRGGBB`, exactly `rect.w * rect.h` pixels; each color channel must
+    /// be at most its alpha. The caller must supply the entire isolated tile,
+    /// including any off-surface pixels. Its foreground and shifted shadow
+    /// must fit in the caller's `scratch`. The current rectangular clip is
+    /// applied only to output. Translation, transforms, rounded or mask clips,
+    /// open layers, unrepresentable or empty geometry, invalid tile pixels or
+    /// lengths, insufficient scratch and invisible output return `false`
+    /// without writing either the target or scratch. This opt-in operation
+    /// does not alter ordinary layer routing, support blur, or support RGB565.
+    pub fn draw_captured_tile_shadow(
+        &mut self,
+        rect: Rect,
+        tile: &[u32],
+        offset: (i32, i32),
+        shadow: Color,
+        scratch: &mut [u32],
+    ) -> bool {
+        if self.state.tx != 0
+            || self.state.ty != 0
+            || self.state.xf.is_some()
+            || self.state.round.iter().any(Option::is_some)
+            || self.state.masks != 0
+            || self.layer_depth != 0
+        {
+            return false;
+        }
+        let clip = self.state.clip;
+        let request = effect_rect::Request {
+            ink: effect_capture::Rect {
+                x: rect.x,
+                y: rect.y,
+                width: rect.w,
+                height: rect.h,
+            },
+            clip: effect_capture::Rect {
+                x: clip.x,
+                y: clip.y,
+                width: clip.w,
+                height: clip.h,
+            },
+            size: (
+                u32::from(self.target.width()),
+                u32::from(self.target.height()),
+            ),
+            offset,
+            foreground: 0,
+            shadow: [shadow.r, shadow.g, shadow.b, shadow.a],
+        };
+        effect_rect::draw_tile(request, tile, self.target.pixels_mut(), scratch)
+    }
+
     /// Draw an opaque rectangle and its bounded nonzero blurred shadow using caller scratch.
     ///
     /// Available with `alloc`; `sigma` must be 1 through 16. The blur uses the

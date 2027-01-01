@@ -147,3 +147,16 @@ A callback would be a new API and changes when drawing executes; it cannot be
 silently substituted for `Renderer::push_filter_layer` / `pop_layer`. No
 performance, bounded-allocation implementation, GPU equivalence, or release
 qualification is claimed by this plan.
+
+### Isolated caller-owned tile (zero blur)
+
+`Embedded<Frame32<_>>::draw_captured_tile_shadow` accepts a complete tightly
+packed, row-major premultiplied `0xAARRGGBB` tile, including pixels outside the
+surface. It validates exact length, channel premultiplication, renderer state,
+geometry and one caller-owned scratch plane before writes, then composites the
+zero-blur shadow and foreground through the rectangular output clip. It does
+not capture draw calls or alter ordinary filter layers. The caller establishes
+that the tile represents a complete isolated group. RGB565, nonzero blur,
+transforms, masks and nested layers remain unsupported. The framebuffer tests
+compare against both an independent padded pixel calculation and the ordinary
+padded CPU filter layer; hosted Cargo, GPU parity and timing remain required.
