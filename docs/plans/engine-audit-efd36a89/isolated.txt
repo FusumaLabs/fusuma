@@ -1,0 +1,699 @@
+## istatus
+16:38  up 20:30, 5 users, load averages: 4.99 4.80 3.94
+Now drawing from 'AC Power'
+Note: No thermal warning level has been recorded
+Note: No performance warning level has been recorded
+Note: No CPU power status has been recorded
+0 base gpu-profile
+5 batch gpu-profile
+1 base gpu
+2 batch gpu
+3 batch gpu
+4 base gpu
+16:39  up 20:30, 5 users, load averages: 4.76 4.77 3.96
+## iso0
+DIFF tiny-stable max=1 above8=0 active=61440 mean=0.0056
+DIFF tiny-stable max=1 above8=0 active=61440 mean=0.0056
+STAGES tiny-stable misses=0 hits=5120 cover=0 cut=0 keep=0 write=0 calls=0 bytes=0 rotates=0 submits=160 runs=320 quad=0 mask=0 fallback=0
+TIME tiny-stable sumie 160 209125 486417 1032708
+TIME tiny-stable compute 160 558334 789417 1222875
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 1 filtered out; finished in 0.24s
+DIFF first8 max=1 above8=0 active=61440 mean=0.0015
+DIFF first8 max=1 above8=0 active=61440 mean=0.0022
+STAGES first8 misses=1280 hits=0 cover=1734654 cut=416004 keep=350334 write=5233667 calls=1280 bytes=278632 rotates=0 submits=160 runs=320 quad=1681152 mask=0 fallback=0
+TIME first8 sumie 160 253958 451791 702291
+TIME first8 compute 160 418750 693125 868625
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 1 filtered out; finished in 0.19s
+DIFF first16 max=1 above8=0 active=61440 mean=0.0029
+DIFF first16 max=1 above8=0 active=61440 mean=0.0045
+STAGES first16 misses=2560 hits=0 cover=3131550 cut=686710 keep=675883 write=7650844 calls=2560 bytes=557264 rotates=0 submits=160 runs=320 quad=3198464 mask=0 fallback=0
+TIME first16 sumie 160 299042 481250 790750
+TIME first16 compute 160 422875 705042 973708
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 1 filtered out; finished in 0.20s
+DIFF tiny-stream max=1 above8=0 active=61440 mean=0.0058
+DIFF tiny-stream max=1 above8=0 active=61440 mean=0.0089
+STAGES tiny-stream misses=5120 hits=0 cover=5916212 cut=1318256 keep=1413377 write=12347058 calls=5120 bytes=1114528 rotates=0 submits=160 runs=320 quad=6233088 mask=0 fallback=0
+TIME tiny-stream sumie 160 366042 601958 772667
+TIME tiny-stream compute 160 425291 769333 923083
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 1 filtered out; finished in 0.22s
+DIFF large-stream max=1 above8=0 active=61440 mean=0.0051
+DIFF large-stream max=1 above8=0 active=61440 mean=0.0037
+STAGES large-stream misses=640 hits=0 cover=4988974 cut=1610175 keep=517900 write=4094846 calls=640 bytes=894576 rotates=0 submits=160 runs=320 quad=3760640 mask=0 fallback=0
+TIME large-stream sumie 160 281917 556250 653667
+TIME large-stream compute 160 436250 681292 790000
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 1 filtered out; finished in 0.20s
+DIFF layers2 max=1 above8=0 active=61440 mean=0.0068
+DIFF layers2 max=1 above8=0 active=61440 mean=0.0118
+STAGES layers2 misses=10240 hits=0 cover=12776236 cut=3121055 keep=3336182 write=28004211 calls=10240 bytes=2317344 rotates=0 submits=160 runs=320 quad=13000704 mask=0 fallback=0
+TIME layers2 sumie 160 601500 1057625 2747416
+TIME layers2 compute 160 498792 915917 1587500
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 1 filtered out; finished in 0.29s
+DIFF layers3 max=1 above8=0 active=61440 mean=0.0091
+DIFF layers3 max=1 above8=0 active=61440 mean=0.0105
+STAGES layers3 misses=15360 hits=0 cover=17506708 cut=3695078 keep=4188019 write=35411651 calls=15360 bytes=3414528 rotates=0 submits=160 runs=320 quad=18709504 mask=0 fallback=0
+TIME layers3 sumie 160 737375 1112375 1561791
+TIME layers3 compute 160 465000 864583 1082709
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 1 filtered out; finished in 0.31s
+DIFF layers4 max=2 above8=0 active=61440 mean=0.0096
+DIFF layers4 max=2 above8=0 active=61440 mean=0.0102
+STAGES layers4 misses=20480 hits=0 cover=22832502 cut=4791390 keep=5412494 write=46922867 calls=20480 bytes=4600192 rotates=0 submits=160 runs=320 quad=25368576 mask=0 fallback=0
+TIME layers4 sumie 160 948125 1339584 1879584
+TIME layers4 compute 160 628125 905584 1171166
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 1 filtered out; finished in 0.37s
+DIFF layers5 max=2 above8=0 active=61440 mean=0.0096
+DIFF layers5 max=2 above8=0 active=61440 mean=0.0118
+STAGES layers5 misses=25600 hits=0 cover=28300155 cut=5982280 keep=7728098 write=56013109 calls=25600 bytes=5621536 rotates=0 submits=160 runs=320 quad=30949376 mask=0 fallback=0
+TIME layers5 sumie 160 1122334 1566459 2287000
+TIME layers5 compute 160 620875 930834 1183958
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 1 filtered out; finished in 0.40s
+DIFF layers6 max=3 above8=0 active=61440 mean=0.0099
+DIFF layers6 max=2 above8=0 active=61440 mean=0.0121
+STAGES layers6 misses=30720 hits=0 cover=33989777 cut=7310768 keep=9666903 write=66095806 calls=30720 bytes=6799360 rotates=1 submits=161 runs=321 quad=37300224 mask=0 fallback=0
+TIME layers6 sumie 160 1293667 1875125 2232667
+TIME layers6 compute 160 624208 1000416 1092625
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 1 filtered out; finished in 0.44s
+DIFF layers8 max=3 above8=0 active=61440 mean=0.0095
+DIFF layers8 max=3 above8=0 active=61440 mean=0.0132
+STAGES layers8 misses=40960 hits=0 cover=46603771 cut=9800187 keep=15567297 write=93364667 calls=40960 bytes=8961888 rotates=1 submits=161 runs=321 quad=48750592 mask=0 fallback=0
+TIME layers8 sumie 160 1742375 2662417 3349791
+TIME layers8 compute 160 711084 1198208 1638750
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 1 filtered out; finished in 0.55s
+DIFF layers16 max=6 above8=0 active=61440 mean=0.0128
+DIFF layers16 max=6 above8=0 active=61440 mean=0.0149
+STAGES layers16 misses=81920 hits=0 cover=97383134 cut=20048480 keep=32584098 write=190037490 calls=81912 bytes=18173376 rotates=2 submits=162 runs=322 quad=91608064 mask=0 fallback=0
+TIME layers16 sumie 160 3419792 4236875 4841750
+TIME layers16 compute 160 793291 1127667 1408542
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 1 filtered out; finished in 0.86s
+## iso1
+DIFF tiny-stable max=1 above8=0 active=61440 mean=0.0056
+DIFF tiny-stable max=1 above8=0 active=61440 mean=0.0056
+TIME tiny-stable sumie 160 214292 535375 1147666
+TIME tiny-stable compute 160 560000 958667 1169416
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 1 filtered out; finished in 0.24s
+DIFF first8 max=1 above8=0 active=61440 mean=0.0015
+DIFF first8 max=1 above8=0 active=61440 mean=0.0022
+TIME first8 sumie 160 255667 466417 730625
+TIME first8 compute 160 417334 716750 895417
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 1 filtered out; finished in 0.19s
+DIFF first16 max=1 above8=0 active=61440 mean=0.0029
+DIFF first16 max=1 above8=0 active=61440 mean=0.0045
+TIME first16 sumie 160 297875 510000 777584
+TIME first16 compute 160 424042 789834 940125
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 1 filtered out; finished in 0.20s
+DIFF tiny-stream max=1 above8=0 active=61440 mean=0.0058
+DIFF tiny-stream max=1 above8=0 active=61440 mean=0.0089
+TIME tiny-stream sumie 160 366750 650292 921625
+TIME tiny-stream compute 160 425000 728083 916167
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 1 filtered out; finished in 0.22s
+DIFF large-stream max=1 above8=0 active=61440 mean=0.0051
+DIFF large-stream max=1 above8=0 active=61440 mean=0.0037
+TIME large-stream sumie 160 284208 584833 786291
+TIME large-stream compute 160 427125 670417 899500
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 1 filtered out; finished in 0.20s
+DIFF layers2 max=1 above8=0 active=61440 mean=0.0068
+DIFF layers2 max=1 above8=0 active=61440 mean=0.0118
+TIME layers2 sumie 160 559750 1344833 1642958
+TIME layers2 compute 160 459750 993208 1660666
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 1 filtered out; finished in 0.28s
+DIFF layers3 max=1 above8=0 active=61440 mean=0.0091
+DIFF layers3 max=1 above8=0 active=61440 mean=0.0105
+TIME layers3 sumie 160 709958 1133792 1428958
+TIME layers3 compute 160 446334 744375 955000
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 1 filtered out; finished in 0.30s
+DIFF layers4 max=2 above8=0 active=61440 mean=0.0096
+DIFF layers4 max=2 above8=0 active=61440 mean=0.0102
+TIME layers4 sumie 160 1089666 2018792 3218125
+TIME layers4 compute 160 688625 1102750 1790625
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 1 filtered out; finished in 0.41s
+DIFF layers5 max=2 above8=0 active=61440 mean=0.0096
+DIFF layers5 max=2 above8=0 active=61440 mean=0.0118
+TIME layers5 sumie 160 1399625 2599750 3088125
+TIME layers5 compute 160 859708 1860250 2066834
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 1 filtered out; finished in 0.55s
+DIFF layers6 max=3 above8=0 active=61440 mean=0.0099
+DIFF layers6 max=2 above8=0 active=61440 mean=0.0121
+TIME layers6 sumie 160 1708750 2756500 3436166
+TIME layers6 compute 160 936125 1679833 1913625
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 1 filtered out; finished in 0.60s
+DIFF layers8 max=3 above8=0 active=61440 mean=0.0095
+DIFF layers8 max=3 above8=0 active=61440 mean=0.0132
+TIME layers8 sumie 160 2119417 3502875 4385917
+TIME layers8 compute 160 934166 1766666 1936958
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 1 filtered out; finished in 0.68s
+DIFF layers16 max=6 above8=0 active=61440 mean=0.0128
+DIFF layers16 max=6 above8=0 active=61440 mean=0.0149
+TIME layers16 sumie 160 4201791 5494625 5990917
+TIME layers16 compute 160 1331250 2186375 2543458
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 1 filtered out; finished in 1.13s
+## iso2
+DIFF tiny-stable max=1 above8=0 active=61440 mean=0.0056
+DIFF tiny-stable max=1 above8=0 active=61440 mean=0.0056
+TIME tiny-stable sumie 160 257542 1342750 1799375
+TIME tiny-stable compute 160 670125 1553417 1812667
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 1 filtered out; finished in 0.30s
+DIFF first8 max=1 above8=0 active=61440 mean=0.0015
+DIFF first8 max=1 above8=0 active=61440 mean=0.0022
+TIME first8 sumie 160 322833 1456750 2562000
+TIME first8 compute 160 700083 1516042 1768667
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 1 filtered out; finished in 0.30s
+DIFF first16 max=1 above8=0 active=61440 mean=0.0029
+DIFF first16 max=1 above8=0 active=61440 mean=0.0045
+TIME first16 sumie 160 362166 1580375 1812042
+TIME first16 compute 160 672209 1545791 1735000
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 1 filtered out; finished in 0.30s
+DIFF tiny-stream max=1 above8=0 active=61440 mean=0.0058
+DIFF tiny-stream max=1 above8=0 active=61440 mean=0.0089
+TIME tiny-stream sumie 160 298000 714292 1015208
+TIME tiny-stream compute 160 466834 945833 1186916
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 1 filtered out; finished in 0.22s
+DIFF large-stream max=1 above8=0 active=61440 mean=0.0051
+DIFF large-stream max=1 above8=0 active=61440 mean=0.0037
+TIME large-stream sumie 160 351292 1561792 2076375
+TIME large-stream compute 160 627250 1504792 2096500
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 1 filtered out; finished in 0.30s
+DIFF layers2 max=1 above8=0 active=61440 mean=0.0068
+DIFF layers2 max=1 above8=0 active=61440 mean=0.0118
+TIME layers2 sumie 160 525333 1707250 2487333
+TIME layers2 compute 160 657917 1384334 1867250
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 1 filtered out; finished in 0.34s
+DIFF layers3 max=1 above8=0 active=61440 mean=0.0091
+DIFF layers3 max=1 above8=0 active=61440 mean=0.0105
+TIME layers3 sumie 160 633292 1782084 2363167
+TIME layers3 compute 160 729292 1590625 1696583
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 1 filtered out; finished in 0.37s
+DIFF layers4 max=2 above8=0 active=61440 mean=0.0096
+DIFF layers4 max=2 above8=0 active=61440 mean=0.0102
+TIME layers4 sumie 160 761417 1817083 2745959
+TIME layers4 compute 160 779959 1576667 1791250
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 1 filtered out; finished in 0.40s
+DIFF layers5 max=2 above8=0 active=61440 mean=0.0096
+DIFF layers5 max=2 above8=0 active=61440 mean=0.0118
+TIME layers5 sumie 160 699833 1314041 2002125
+TIME layers5 compute 160 648750 1513291 1777375
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 1 filtered out; finished in 0.35s
+DIFF layers6 max=3 above8=0 active=61440 mean=0.0099
+DIFF layers6 max=2 above8=0 active=61440 mean=0.0121
+TIME layers6 sumie 160 860334 1485083 1851833
+TIME layers6 compute 160 718417 1398334 1717000
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 1 filtered out; finished in 0.38s
+DIFF layers8 max=3 above8=0 active=61440 mean=0.0095
+DIFF layers8 max=3 above8=0 active=61440 mean=0.0132
+TIME layers8 sumie 160 1191250 2865542 3545750
+TIME layers8 compute 160 945208 1896208 2398291
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 1 filtered out; finished in 0.53s
+DIFF layers16 max=6 above8=0 active=61440 mean=0.0128
+DIFF layers16 max=6 above8=0 active=61440 mean=0.0149
+TIME layers16 sumie 160 1758875 3146292 4167375
+TIME layers16 compute 160 967750 1965750 2315917
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 1 filtered out; finished in 0.63s
+## iso3
+DIFF tiny-stable max=1 above8=0 active=61440 mean=0.0056
+DIFF tiny-stable max=1 above8=0 active=61440 mean=0.0056
+TIME tiny-stable sumie 160 260000 1250750 1773792
+TIME tiny-stable compute 160 675875 1455334 1975417
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 1 filtered out; finished in 0.29s
+DIFF first8 max=1 above8=0 active=61440 mean=0.0015
+DIFF first8 max=1 above8=0 active=61440 mean=0.0022
+TIME first8 sumie 160 332541 1507750 2003250
+TIME first8 compute 160 726458 1612209 2197958
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 1 filtered out; finished in 0.32s
+DIFF first16 max=1 above8=0 active=61440 mean=0.0029
+DIFF first16 max=1 above8=0 active=61440 mean=0.0045
+TIME first16 sumie 160 342042 1674916 2425500
+TIME first16 compute 160 647709 1514500 1662042
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 1 filtered out; finished in 0.30s
+DIFF tiny-stream max=1 above8=0 active=61440 mean=0.0058
+DIFF tiny-stream max=1 above8=0 active=61440 mean=0.0089
+TIME tiny-stream sumie 160 395500 1477708 2095875
+TIME tiny-stream compute 160 651833 1560458 1922041
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 1 filtered out; finished in 0.31s
+DIFF large-stream max=1 above8=0 active=61440 mean=0.0051
+DIFF large-stream max=1 above8=0 active=61440 mean=0.0037
+TIME large-stream sumie 160 350875 1412500 2040833
+TIME large-stream compute 160 612709 1355041 1668500
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 1 filtered out; finished in 0.28s
+DIFF layers2 max=1 above8=0 active=61440 mean=0.0068
+DIFF layers2 max=1 above8=0 active=61440 mean=0.0118
+TIME layers2 sumie 160 518917 1624750 2364250
+TIME layers2 compute 160 668500 1407167 1868500
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 1 filtered out; finished in 0.32s
+DIFF layers3 max=1 above8=0 active=61440 mean=0.0091
+DIFF layers3 max=1 above8=0 active=61440 mean=0.0105
+TIME layers3 sumie 160 662834 1898625 2479708
+TIME layers3 compute 160 738208 1553917 1878209
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 1 filtered out; finished in 0.38s
+DIFF layers4 max=2 above8=0 active=61440 mean=0.0096
+DIFF layers4 max=2 above8=0 active=61440 mean=0.0102
+TIME layers4 sumie 160 800125 1795834 2762292
+TIME layers4 compute 160 777958 1593667 1724667
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 1 filtered out; finished in 0.41s
+DIFF layers5 max=2 above8=0 active=61440 mean=0.0096
+DIFF layers5 max=2 above8=0 active=61440 mean=0.0118
+TIME layers5 sumie 160 807458 1904334 2644167
+TIME layers5 compute 160 735250 1626125 1890709
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 1 filtered out; finished in 0.40s
+DIFF layers6 max=3 above8=0 active=61440 mean=0.0099
+DIFF layers6 max=2 above8=0 active=61440 mean=0.0121
+TIME layers6 sumie 160 835584 1434791 2983875
+TIME layers6 compute 160 674959 1188458 1813375
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 1 filtered out; finished in 0.36s
+DIFF layers8 max=3 above8=0 active=61440 mean=0.0095
+DIFF layers8 max=3 above8=0 active=61440 mean=0.0132
+TIME layers8 sumie 160 1082166 2049250 2983166
+TIME layers8 compute 160 828167 1782875 2480292
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 1 filtered out; finished in 0.47s
+DIFF layers16 max=6 above8=0 active=61440 mean=0.0128
+DIFF layers16 max=6 above8=0 active=61440 mean=0.0149
+TIME layers16 sumie 160 1994708 3409666 4163375
+TIME layers16 compute 160 1099208 2109917 2580792
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 1 filtered out; finished in 0.70s
+## iso4
+DIFF tiny-stable max=1 above8=0 active=61440 mean=0.0056
+DIFF tiny-stable max=1 above8=0 active=61440 mean=0.0056
+TIME tiny-stable sumie 160 264083 1428458 2165917
+TIME tiny-stable compute 160 674917 1495791 1697291
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 1 filtered out; finished in 0.29s
+DIFF first8 max=1 above8=0 active=61440 mean=0.0015
+DIFF first8 max=1 above8=0 active=61440 mean=0.0022
+TIME first8 sumie 160 325583 1491583 1870000
+TIME first8 compute 160 650334 1483250 1842166
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 1 filtered out; finished in 0.29s
+DIFF first16 max=1 above8=0 active=61440 mean=0.0029
+DIFF first16 max=1 above8=0 active=61440 mean=0.0045
+TIME first16 sumie 160 380916 1540958 2590166
+TIME first16 compute 160 676750 1565583 1662000
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 1 filtered out; finished in 0.31s
+DIFF tiny-stream max=1 above8=0 active=61440 mean=0.0058
+DIFF tiny-stream max=1 above8=0 active=61440 mean=0.0089
+TIME tiny-stream sumie 160 528250 1614000 2311500
+TIME tiny-stream compute 160 676208 1586334 1925125
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 1 filtered out; finished in 0.33s
+DIFF large-stream max=1 above8=0 active=61440 mean=0.0051
+DIFF large-stream max=1 above8=0 active=61440 mean=0.0037
+TIME large-stream sumie 160 386041 1452125 2513000
+TIME large-stream compute 160 678375 1517208 1801916
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 1 filtered out; finished in 0.31s
+DIFF layers2 max=1 above8=0 active=61440 mean=0.0068
+DIFF layers2 max=1 above8=0 active=61440 mean=0.0118
+TIME layers2 sumie 160 657291 1736208 2923625
+TIME layers2 compute 160 685250 1484083 1594250
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 1 filtered out; finished in 0.36s
+DIFF layers3 max=1 above8=0 active=61440 mean=0.0091
+DIFF layers3 max=1 above8=0 active=61440 mean=0.0105
+TIME layers3 sumie 160 1150959 2106958 2883375
+TIME layers3 compute 160 720417 1120334 1651125
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 1 filtered out; finished in 0.43s
+DIFF layers4 max=2 above8=0 active=61440 mean=0.0096
+DIFF layers4 max=2 above8=0 active=61440 mean=0.0102
+TIME layers4 sumie 160 1190375 2044750 2909958
+TIME layers4 compute 160 793875 1642875 2138250
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 1 filtered out; finished in 0.47s
+DIFF layers5 max=2 above8=0 active=61440 mean=0.0096
+DIFF layers5 max=2 above8=0 active=61440 mean=0.0118
+TIME layers5 sumie 160 1396792 2494958 3315250
+TIME layers5 compute 160 828666 1701458 2053875
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 1 filtered out; finished in 0.53s
+DIFF layers6 max=3 above8=0 active=61440 mean=0.0099
+DIFF layers6 max=2 above8=0 active=61440 mean=0.0121
+TIME layers6 sumie 160 1378750 2210625 3940875
+TIME layers6 compute 160 712250 1215875 1515792
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 1 filtered out; finished in 0.50s
+DIFF layers8 max=3 above8=0 active=61440 mean=0.0095
+DIFF layers8 max=3 above8=0 active=61440 mean=0.0132
+TIME layers8 sumie 160 2193167 3288417 3660291
+TIME layers8 compute 160 1009417 1893083 2029792
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 1 filtered out; finished in 0.71s
+DIFF layers16 max=6 above8=0 active=61440 mean=0.0128
+DIFF layers16 max=6 above8=0 active=61440 mean=0.0149
+TIME layers16 sumie 160 3944084 5404708 5912000
+TIME layers16 compute 160 1196166 1967708 2383000
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 1 filtered out; finished in 1.06s
+## iso5
+DIFF tiny-stable max=1 above8=0 active=61440 mean=0.0056
+DIFF tiny-stable max=1 above8=0 active=61440 mean=0.0056
+STAGES tiny-stable misses=0 hits=5120 cover=0 cut=0 keep=0 write=0 calls=0 bytes=0 rotates=0 submits=160 runs=320 quad=0 mask=0 fallback=0
+TIME tiny-stable sumie 160 216125 613500 725541
+TIME tiny-stable compute 160 583792 930375 1521208
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 1 filtered out; finished in 0.24s
+DIFF first8 max=1 above8=0 active=61440 mean=0.0015
+DIFF first8 max=1 above8=0 active=61440 mean=0.0022
+STAGES first8 misses=1280 hits=0 cover=1936159 cut=483729 keep=405704 write=2500331 calls=160 bytes=278632 rotates=0 submits=160 runs=320 quad=1681152 mask=0 fallback=0
+TIME first8 sumie 160 237750 377334 488291
+TIME first8 compute 160 428000 817417 935541
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 1 filtered out; finished in 0.19s
+DIFF first16 max=1 above8=0 active=61440 mean=0.0029
+DIFF first16 max=1 above8=0 active=61440 mean=0.0045
+STAGES first16 misses=2560 hits=0 cover=3309176 cut=760802 keep=702127 write=2132629 calls=160 bytes=557264 rotates=0 submits=160 runs=320 quad=3198464 mask=0 fallback=0
+TIME first16 sumie 160 249458 354000 468583
+TIME first16 compute 160 419083 652625 972042
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 1 filtered out; finished in 0.19s
+DIFF tiny-stream max=1 above8=0 active=61440 mean=0.0058
+DIFF tiny-stream max=1 above8=0 active=61440 mean=0.0089
+STAGES tiny-stream misses=5120 hits=0 cover=6029915 cut=1336170 keep=1456544 write=2237371 calls=160 bytes=1114528 rotates=0 submits=160 runs=320 quad=6233088 mask=0 fallback=0
+TIME tiny-stream sumie 160 290375 558125 625541
+TIME tiny-stream compute 160 424458 609166 888667
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 1 filtered out; finished in 0.20s
+DIFF large-stream max=1 above8=0 active=61440 mean=0.0051
+DIFF large-stream max=1 above8=0 active=61440 mean=0.0037
+STAGES large-stream misses=640 hits=0 cover=4944453 cut=1576364 keep=577958 write=2294375 calls=160 bytes=894576 rotates=0 submits=160 runs=320 quad=3760640 mask=0 fallback=0
+TIME large-stream sumie 160 275167 533500 710792
+TIME large-stream compute 160 423542 670792 820125
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 1 filtered out; finished in 0.20s
+DIFF layers2 max=1 above8=0 active=61440 mean=0.0068
+DIFF layers2 max=1 above8=0 active=61440 mean=0.0118
+STAGES layers2 misses=10240 hits=0 cover=11725372 cut=2539068 keep=2727490 write=2371503 calls=160 bytes=2317344 rotates=0 submits=160 runs=320 quad=13000704 mask=0 fallback=0
+TIME layers2 sumie 160 359792 680208 1071542
+TIME layers2 compute 160 432875 685875 955042
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 1 filtered out; finished in 0.22s
+DIFF layers3 max=1 above8=0 active=61440 mean=0.0091
+DIFF layers3 max=1 above8=0 active=61440 mean=0.0105
+STAGES layers3 misses=15360 hits=0 cover=17254878 cut=3621337 keep=4063398 write=2309379 calls=160 bytes=3414528 rotates=0 submits=160 runs=320 quad=18709504 mask=0 fallback=0
+TIME layers3 sumie 160 426916 708291 900959
+TIME layers3 compute 160 431500 804208 1005792
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 1 filtered out; finished in 0.24s
+DIFF layers4 max=2 above8=0 active=61440 mean=0.0096
+DIFF layers4 max=2 above8=0 active=61440 mean=0.0102
+STAGES layers4 misses=20480 hits=0 cover=22390070 cut=4736915 keep=5174166 write=2349006 calls=160 bytes=4600192 rotates=0 submits=160 runs=320 quad=25368576 mask=0 fallback=0
+TIME layers4 sumie 160 516208 834208 1200333
+TIME layers4 compute 160 437291 720750 918458
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 1 filtered out; finished in 0.25s
+DIFF layers5 max=2 above8=0 active=61440 mean=0.0096
+DIFF layers5 max=2 above8=0 active=61440 mean=0.0118
+STAGES layers5 misses=25600 hits=0 cover=28421958 cut=6034000 keep=7553196 write=2482679 calls=160 bytes=5621536 rotates=0 submits=160 runs=320 quad=30949376 mask=0 fallback=0
+TIME layers5 sumie 160 597875 940500 1163084
+TIME layers5 compute 160 448167 797208 971791
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 1 filtered out; finished in 0.27s
+DIFF layers6 max=3 above8=0 active=61440 mean=0.0099
+DIFF layers6 max=2 above8=0 active=61440 mean=0.0121
+STAGES layers6 misses=30720 hits=0 cover=33004385 cut=6916071 keep=9532494 write=3169131 calls=161 bytes=6799360 rotates=1 submits=161 runs=321 quad=37300224 mask=0 fallback=0
+TIME layers6 sumie 160 719250 1131417 1407584
+TIME layers6 compute 160 615250 967625 1102417
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 1 filtered out; finished in 0.32s
+DIFF layers8 max=3 above8=0 active=61440 mean=0.0095
+DIFF layers8 max=3 above8=0 active=61440 mean=0.0132
+STAGES layers8 misses=40960 hits=0 cover=45621764 cut=9600951 keep=14449351 write=3745114 calls=161 bytes=8961888 rotates=1 submits=161 runs=321 quad=48750592 mask=0 fallback=0
+TIME layers8 sumie 160 949041 1656292 2039083
+TIME layers8 compute 160 647083 1139375 1416667
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 1 filtered out; finished in 0.38s
+DIFF layers16 max=6 above8=0 active=61440 mean=0.0128
+DIFF layers16 max=6 above8=0 active=61440 mean=0.0149
+STAGES layers16 misses=81920 hits=0 cover=98492899 cut=19935216 keep=29922512 write=5323203 calls=162 bytes=18173376 rotates=2 submits=162 runs=322 quad=91608064 mask=0 fallback=0
+TIME layers16 sumie 160 1966542 4025292 4667167
+TIME layers16 compute 160 1040000 1702208 2456917
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 1 filtered out; finished in 0.66s
+## iso6
+DIFF layers16 max=6 above8=0 active=61440 mean=0.0128
+DIFF layers16 max=6 above8=0 active=61440 mean=0.0149
+TIME layers16 sumie 160 2147250 4046417 4374833
+TIME layers16 compute 160 1185417 2091125 2648750
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 1 filtered out; finished in 0.77s
+DIFF layers8 max=3 above8=0 active=61440 mean=0.0095
+DIFF layers8 max=3 above8=0 active=61440 mean=0.0132
+TIME layers8 sumie 160 1066208 2148125 3646834
+TIME layers8 compute 160 804375 1594625 2471500
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 1 filtered out; finished in 0.45s
+DIFF layers4 max=2 above8=0 active=61440 mean=0.0096
+DIFF layers4 max=2 above8=0 active=61440 mean=0.0102
+TIME layers4 sumie 160 810250 1753291 2805958
+TIME layers4 compute 160 809250 1467833 1815958
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 1 filtered out; finished in 0.41s
+DIFF layers3 max=1 above8=0 active=61440 mean=0.0091
+DIFF layers3 max=1 above8=0 active=61440 mean=0.0105
+TIME layers3 sumie 160 628708 2043000 2745375
+TIME layers3 compute 160 780500 1648208 1812125
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 1 filtered out; finished in 0.39s
+DIFF layers2 max=1 above8=0 active=61440 mean=0.0068
+DIFF layers2 max=1 above8=0 active=61440 mean=0.0118
+TIME layers2 sumie 160 502666 1753959 2157416
+TIME layers2 compute 160 665125 1539250 2041958
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 1 filtered out; finished in 0.34s
+DIFF tiny-stream max=1 above8=0 active=61440 mean=0.0058
+DIFF tiny-stream max=1 above8=0 active=61440 mean=0.0089
+TIME tiny-stream sumie 160 397250 1587458 2233666
+TIME tiny-stream compute 160 683667 1538750 1840792
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 1 filtered out; finished in 0.31s
+DIFF first16 max=1 above8=0 active=61440 mean=0.0029
+DIFF first16 max=1 above8=0 active=61440 mean=0.0045
+TIME first16 sumie 160 351875 1651209 2137375
+TIME first16 compute 160 648541 1624541 1781709
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 1 filtered out; finished in 0.30s
+DIFF first8 max=1 above8=0 active=61440 mean=0.0015
+DIFF first8 max=1 above8=0 active=61440 mean=0.0022
+TIME first8 sumie 160 331083 1329625 2293208
+TIME first8 compute 160 702291 1535208 1732458
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 1 filtered out; finished in 0.30s
+DIFF tiny-stable max=1 above8=0 active=61440 mean=0.0056
+DIFF tiny-stable max=1 above8=0 active=61440 mean=0.0056
+TIME tiny-stable sumie 160 254375 1168875 1989666
+TIME tiny-stable compute 160 655625 1577416 1950833
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 1 filtered out; finished in 0.29s
+DIFF large-stream max=1 above8=0 active=61440 mean=0.0051
+DIFF large-stream max=1 above8=0 active=61440 mean=0.0037
+TIME large-stream sumie 160 326875 1161375 1707875
+TIME large-stream compute 160 580291 1029667 1646750
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 1 filtered out; finished in 0.25s
+## iso7
+DIFF layers16 max=6 above8=0 active=61440 mean=0.0128
+DIFF layers16 max=6 above8=0 active=61440 mean=0.0149
+TIME layers16 sumie 160 4017375 5401958 5844083
+TIME layers16 compute 160 1277250 2075041 2465792
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 1 filtered out; finished in 1.10s
+DIFF layers8 max=3 above8=0 active=61440 mean=0.0095
+DIFF layers8 max=3 above8=0 active=61440 mean=0.0132
+TIME layers8 sumie 160 2262833 3750458 4389417
+TIME layers8 compute 160 947875 1690125 2107333
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 1 filtered out; finished in 0.71s
+DIFF layers4 max=2 above8=0 active=61440 mean=0.0096
+DIFF layers4 max=2 above8=0 active=61440 mean=0.0102
+TIME layers4 sumie 160 1084875 1911584 2913584
+TIME layers4 compute 160 722250 1528958 1877041
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 1 filtered out; finished in 0.43s
+DIFF layers3 max=1 above8=0 active=61440 mean=0.0091
+DIFF layers3 max=1 above8=0 active=61440 mean=0.0105
+TIME layers3 sumie 160 920750 1948459 2955292
+TIME layers3 compute 160 722666 1567208 1865959
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 1 filtered out; finished in 0.42s
+DIFF layers2 max=1 above8=0 active=61440 mean=0.0068
+DIFF layers2 max=1 above8=0 active=61440 mean=0.0118
+TIME layers2 sumie 160 702667 1924417 2453167
+TIME layers2 compute 160 693459 1573417 1664292
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 1 filtered out; finished in 0.38s
+DIFF tiny-stream max=1 above8=0 active=61440 mean=0.0058
+DIFF tiny-stream max=1 above8=0 active=61440 mean=0.0089
+TIME tiny-stream sumie 160 466041 1816958 2303292
+TIME tiny-stream compute 160 665334 1562541 1897417
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 1 filtered out; finished in 0.33s
+DIFF first16 max=1 above8=0 active=61440 mean=0.0029
+DIFF first16 max=1 above8=0 active=61440 mean=0.0045
+TIME first16 sumie 160 370166 1672625 2107833
+TIME first16 compute 160 638792 1579917 2027459
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 1 filtered out; finished in 0.30s
+DIFF first8 max=1 above8=0 active=61440 mean=0.0015
+DIFF first8 max=1 above8=0 active=61440 mean=0.0022
+TIME first8 sumie 160 324333 1478750 1894708
+TIME first8 compute 160 624209 1484375 1679667
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 1 filtered out; finished in 0.29s
+DIFF tiny-stable max=1 above8=0 active=61440 mean=0.0056
+DIFF tiny-stable max=1 above8=0 active=61440 mean=0.0056
+TIME tiny-stable sumie 160 251333 1097750 1654875
+TIME tiny-stable compute 160 639458 1450041 1686167
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 1 filtered out; finished in 0.27s
+DIFF large-stream max=1 above8=0 active=61440 mean=0.0051
+DIFF large-stream max=1 above8=0 active=61440 mean=0.0037
+TIME large-stream sumie 160 356916 1506291 1996250
+TIME large-stream compute 160 618375 1493208 1843583
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 1 filtered out; finished in 0.28s
+## iso8
+DIFF layers16 max=6 above8=0 active=61440 mean=0.0128
+DIFF layers16 max=6 above8=0 active=61440 mean=0.0149
+TIME layers16 sumie 160 4049125 5376250 6003459
+TIME layers16 compute 160 1247625 2085417 2686208
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 1 filtered out; finished in 1.09s
+DIFF layers8 max=3 above8=0 active=61440 mean=0.0095
+DIFF layers8 max=3 above8=0 active=61440 mean=0.0132
+TIME layers8 sumie 160 2116750 3661625 4045084
+TIME layers8 compute 160 966875 1764083 2050625
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 1 filtered out; finished in 0.70s
+DIFF layers4 max=2 above8=0 active=61440 mean=0.0096
+DIFF layers4 max=2 above8=0 active=61440 mean=0.0102
+TIME layers4 sumie 160 1138209 2073125 2333833
+TIME layers4 compute 160 750458 1514125 2040208
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 1 filtered out; finished in 0.45s
+DIFF layers3 max=1 above8=0 active=61440 mean=0.0091
+DIFF layers3 max=1 above8=0 active=61440 mean=0.0105
+TIME layers3 sumie 160 1154958 2363792 3016458
+TIME layers3 compute 160 730917 1093333 1614708
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 1 filtered out; finished in 0.42s
+DIFF layers2 max=1 above8=0 active=61440 mean=0.0068
+DIFF layers2 max=1 above8=0 active=61440 mean=0.0118
+TIME layers2 sumie 160 705666 1878917 2726542
+TIME layers2 compute 160 675333 1556917 1830958
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 1 filtered out; finished in 0.38s
+DIFF tiny-stream max=1 above8=0 active=61440 mean=0.0058
+DIFF tiny-stream max=1 above8=0 active=61440 mean=0.0089
+TIME tiny-stream sumie 160 494459 1624917 2532542
+TIME tiny-stream compute 160 674709 1477750 1604959
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 1 filtered out; finished in 0.33s
+DIFF first16 max=1 above8=0 active=61440 mean=0.0029
+DIFF first16 max=1 above8=0 active=61440 mean=0.0045
+TIME first16 sumie 160 382916 1577958 2639459
+TIME first16 compute 160 683250 1590875 1743667
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 1 filtered out; finished in 0.31s
+DIFF first8 max=1 above8=0 active=61440 mean=0.0015
+DIFF first8 max=1 above8=0 active=61440 mean=0.0022
+TIME first8 sumie 160 321292 1621125 2026042
+TIME first8 compute 160 649666 1498625 1770042
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 1 filtered out; finished in 0.30s
+DIFF tiny-stable max=1 above8=0 active=61440 mean=0.0056
+DIFF tiny-stable max=1 above8=0 active=61440 mean=0.0056
+TIME tiny-stable sumie 160 250458 1430208 1895084
+TIME tiny-stable compute 160 669667 1538042 1707250
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 1 filtered out; finished in 0.28s
+DIFF large-stream max=1 above8=0 active=61440 mean=0.0051
+DIFF large-stream max=1 above8=0 active=61440 mean=0.0037
+TIME large-stream sumie 160 382125 1591458 2332125
+TIME large-stream compute 160 660917 1612042 1678708
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 1 filtered out; finished in 0.31s
+## iso9
+DIFF layers16 max=6 above8=0 active=61440 mean=0.0128
+DIFF layers16 max=6 above8=0 active=61440 mean=0.0149
+TIME layers16 sumie 160 1928625 3323000 4357375
+TIME layers16 compute 160 1066042 2401708 3360167
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 1 filtered out; finished in 0.69s
+DIFF layers8 max=3 above8=0 active=61440 mean=0.0095
+DIFF layers8 max=3 above8=0 active=61440 mean=0.0132
+TIME layers8 sumie 160 1086583 2269542 3733083
+TIME layers8 compute 160 800958 1640083 2519542
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 1 filtered out; finished in 0.47s
+DIFF layers4 max=2 above8=0 active=61440 mean=0.0096
+DIFF layers4 max=2 above8=0 active=61440 mean=0.0102
+TIME layers4 sumie 160 754208 1956916 2741417
+TIME layers4 compute 160 786375 1492250 1683584
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 1 filtered out; finished in 0.41s
+DIFF layers3 max=1 above8=0 active=61440 mean=0.0091
+DIFF layers3 max=1 above8=0 active=61440 mean=0.0105
+TIME layers3 sumie 160 644791 1833458 2198959
+TIME layers3 compute 160 745792 1528459 1807000
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 1 filtered out; finished in 0.37s
+DIFF layers2 max=1 above8=0 active=61440 mean=0.0068
+DIFF layers2 max=1 above8=0 active=61440 mean=0.0118
+TIME layers2 sumie 160 502500 1652584 2631416
+TIME layers2 compute 160 693542 1477291 1996625
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 1 filtered out; finished in 0.33s
+DIFF tiny-stream max=1 above8=0 active=61440 mean=0.0058
+DIFF tiny-stream max=1 above8=0 active=61440 mean=0.0089
+TIME tiny-stream sumie 160 386292 1463292 2524000
+TIME tiny-stream compute 160 682458 1508834 1981334
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 1 filtered out; finished in 0.31s
+DIFF first16 max=1 above8=0 active=61440 mean=0.0029
+DIFF first16 max=1 above8=0 active=61440 mean=0.0045
+TIME first16 sumie 160 322500 1293084 1848916
+TIME first16 compute 160 632500 1423959 1923583
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 1 filtered out; finished in 0.27s
+DIFF first8 max=1 above8=0 active=61440 mean=0.0015
+DIFF first8 max=1 above8=0 active=61440 mean=0.0022
+TIME first8 sumie 160 291333 1268042 1995042
+TIME first8 compute 160 627000 1453000 1792167
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 1 filtered out; finished in 0.29s
+DIFF tiny-stable max=1 above8=0 active=61440 mean=0.0056
+DIFF tiny-stable max=1 above8=0 active=61440 mean=0.0056
+TIME tiny-stable sumie 160 247708 1181500 2393375
+TIME tiny-stable compute 160 622167 1491375 1904583
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 1 filtered out; finished in 0.28s
+DIFF large-stream max=1 above8=0 active=61440 mean=0.0051
+DIFF large-stream max=1 above8=0 active=61440 mean=0.0037
+TIME large-stream sumie 160 367167 1480167 2592458
+TIME large-stream compute 160 631708 1530500 1663584
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 1 filtered out; finished in 0.31s
+## big1
+TIME base cpu 80 26834 28333 35333
+TIME base gpu 80 254541 1280542 1746375
+SENT base 0
+DIFF base max=0 above8=0 active=0 mean=0.0000
+TIME group cpu 80 11596125 12245833 13081042
+TIME group gpu 80 3266292 5627750 6115250
+SENT group 0
+DIFF group max=0 above8=0 active=31328 mean=0.0000
+TIME tight cpu 80 898208 962000 1057375
+TIME tight gpu 80 1065667 2141209 2657875
+SENT tight 0
+DIFF group-vs-tight max=0 above8=0 active=31328 mean=0.0000
+DIFF tight max=0 above8=0 active=31328 mean=0.0000
+TIME rust cpu 80 397209 444125 521750
+TIME rust gpu 80 1313833 1993209 2646208
+SENT rust 2457600
+DIFF rust max=0 above8=0 active=614400 mean=0.0000
+TIME wgsl cpu 80 402250 448125 465792
+TIME wgsl gpu 80 295833 773208 2425750
+SENT wgsl 256
+DIFF wgsl max=0 above8=0 active=614400 mean=0.0000
+TIME text cpu 80 7222333 7352166 7377250
+TIME text gpu 80 9211417 9932709 10667625
+SENT text 2457600
+DIFF text max=0 above8=0 active=614400 mean=0.0000
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 1 filtered out; finished in 3.94s
+## big2
+TIME base cpu 80 22041 30167 51917
+TIME base gpu 80 248042 1056417 1843083
+SENT base 0
+DIFF base max=0 above8=0 active=0 mean=0.0000
+TIME group cpu 80 11597916 11823041 12250000
+TIME group gpu 80 3654375 6870667 9291166
+SENT group 0
+DIFF group max=0 above8=0 active=31328 mean=0.0000
+TIME tight cpu 80 897916 1013750 1033042
+TIME tight gpu 80 1033958 2963750 3994000
+SENT tight 0
+DIFF group-vs-tight max=0 above8=0 active=31328 mean=0.0000
+DIFF tight max=0 above8=0 active=31328 mean=0.0000
+TIME rust cpu 80 396000 444709 474083
+TIME rust gpu 80 1325625 2160041 2377583
+SENT rust 2457600
+DIFF rust max=0 above8=0 active=614400 mean=0.0000
+TIME wgsl cpu 80 396583 438708 498208
+TIME wgsl gpu 80 298834 725708 1072417
+SENT wgsl 256
+DIFF wgsl max=0 above8=0 active=614400 mean=0.0000
+TIME text cpu 80 7160583 7294167 7357125
+TIME text gpu 80 9274417 9897750 10476291
+SENT text 2457600
+DIFF text max=0 above8=0 active=614400 mean=0.0000
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 1 filtered out; finished in 3.90s
+## big3
+TIME base cpu 80 22042 27958 58042
+TIME base gpu 80 248042 1215917 2495916
+SENT base 0
+DIFF base max=0 above8=0 active=0 mean=0.0000
+TIME group cpu 80 11565584 11836500 11950250
+TIME group gpu 80 3417417 7291167 7941792
+SENT group 0
+DIFF group max=0 above8=0 active=31328 mean=0.0000
+TIME tight cpu 80 911584 979917 1051833
+TIME tight gpu 80 962833 2058333 3663417
+SENT tight 0
+DIFF group-vs-tight max=0 above8=0 active=31328 mean=0.0000
+DIFF tight max=0 above8=0 active=31328 mean=0.0000
+TIME rust cpu 80 391750 434916 507375
+TIME rust gpu 80 1291625 2170459 3092792
+SENT rust 2457600
+DIFF rust max=0 above8=0 active=614400 mean=0.0000
+TIME wgsl cpu 80 398500 433625 474834
+TIME wgsl gpu 80 295834 618625 992125
+SENT wgsl 256
+DIFF wgsl max=0 above8=0 active=614400 mean=0.0000
+TIME text cpu 80 7190209 7321208 7395084
+TIME text gpu 80 9181459 10090875 11187875
+SENT text 2457600
+DIFF text max=0 above8=0 active=614400 mean=0.0000
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 1 filtered out; finished in 3.87s
+## order-gpu
+test gpu::atlas::tests::pending_upload_survives_failed_placement_and_keeps_word_boundaries ... ok
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 257 filtered out; finished in 0.00s
+test regression_pending_atlas_paths_and_pictures_survive_rotation_and_fallback ... ok
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 65 filtered out; finished in 0.03s
+## order-gpu-profile
+test gpu::atlas::tests::pending_upload_survives_failed_placement_and_keeps_word_boundaries ... ok
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 257 filtered out; finished in 0.00s
+test regression_pending_atlas_paths_and_pictures_survive_rotation_and_fallback ... ok
+test regression_root_clip_reuse_keeps_nested_masks_and_pending_draw_order ... ok
+test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 75 filtered out; finished in 0.05s

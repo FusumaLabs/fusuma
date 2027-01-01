@@ -1,5 +1,7 @@
 # tsubo
 
+Dense placement uses bounded first-fit hints for repeated and containing footprints. Use the same growing occupancy throughout a packing pass. Unrelated shapes can still require rescans.
+
 Integer, `no_std`, allocation-free box layout for user interfaces. It is the layout engine of
 [Fusuma](https://github.com/FusumaLabs/fusuma) and can be used on its own, the way Taffy is.
 

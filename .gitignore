@@ -1,5 +1,6 @@
 /target/
 /dist/
+/design/tooling/node_modules/
 /RELEASE_NOTES.md
 /fuzz/target/
 /fuzz/corpus/

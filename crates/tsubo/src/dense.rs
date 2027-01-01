@@ -18,7 +18,11 @@ pub struct Packer {
     /// Every row before this one is full: where the search starts, so a long grid is not searched from the top each time.
     from: usize,
     /// A width-specific prefix whose rows have no contiguous opening of that width even for a one-row child.
-    blocked: [usize; 8],
+    blocked: [u32; 8],
+    // A placed footprint could not fit before its row. Since occupancy only
+    // grows, no footprint containing it can fit before that row either. This
+    // single bounded hint may be stale or inapplicable; that only costs scans.
+    floor: (u32, u32, u32),
     // Two exact footprints retain first-fit lower bounds. Eviction loses only a hint.
     older: (u32, u32, u32),
     // Occupancy only grows: no identical footprint can start before its previous first-fit row.
@@ -40,6 +44,7 @@ impl Packer {
             visited: 0,
             from: 0,
             blocked: [0; 8],
+            floor: (0, 0, 0),
             older: (0, 0, 0),
             previous: (0, 0, 0),
         }
@@ -57,12 +62,14 @@ impl Packer {
         let rows = rows.max(1) as usize;
         let full = ((1u16 << cols) - 1) as u8;
         let mask = ((1u16 << span) - 1) as u8;
-        let mut r = self.from.max(self.blocked[span - 1]);
+        let mut r = self.from.max(self.blocked[span - 1] as usize);
         let mut blocked = r;
         if rows > 1 && (self.previous.0, self.previous.1) == (span as u32, rows as u32) {
             r = r.max(self.previous.2 as usize);
         } else if rows > 1 && (self.older.0, self.older.1) == (span as u32, rows as u32) {
             r = r.max(self.older.2 as usize);
+        } else if rows > 1 && self.floor.0 <= span as u32 && self.floor.1 <= rows as u32 {
+            r = r.max(self.floor.2 as usize);
         }
         let (row, col) = 'found: loop {
             #[cfg(test)]
@@ -89,7 +96,9 @@ impl Packer {
             r += 1;
         };
         let placed_row = u32::try_from(row).ok()?;
-        self.blocked[span - 1] = blocked;
+        // `blocked` advances only through rejected rows before `row`, whose
+        // checked conversion above proves that this conversion also fits.
+        self.blocked[span - 1] = blocked as u32;
         if rows > 1 {
             self.remember(span as u32, rows as u32, placed_row);
         }
@@ -109,6 +118,10 @@ impl Packer {
             self.older = self.previous;
         }
         self.previous = (span, rows, row);
+        // Rejecting a smaller footprint also excludes every containing one.
+        if self.floor.0 == 0 || (span <= self.floor.0 && rows <= self.floor.1) {
+            self.floor = self.previous;
+        }
     }
 
     // Two bytes per row, low byte first; no alignment requirement or allocation.
@@ -123,6 +136,8 @@ impl Packer {
             row = row.max(self.previous.2 as usize);
         } else if (self.older.0, self.older.1) == (span as u32, rows as u32) {
             row = row.max(self.older.2 as usize);
+        } else if self.floor.0 <= span as u32 && self.floor.1 <= rows as u32 {
+            row = row.max(self.floor.2 as usize);
         }
         let col = loop {
             #[cfg(test)]
@@ -334,6 +349,7 @@ mod tests {
                         assert_eq!(taken, &before[..taken.len()]);
                         assert_eq!(packer.previous, snapshot.previous);
                         assert_eq!(packer.older, snapshot.older);
+                        assert_eq!(packer.floor, snapshot.floor);
                         assert_eq!(packer.blocked, snapshot.blocked);
                         assert_eq!(packer.from, snapshot.from);
                     }
@@ -345,6 +361,76 @@ mod tests {
                         };
                         for (col, used) in line[..cols].iter().enumerate() {
                             assert_eq!((bits & (1 << col)) != 0, *used);
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn shared_floor_matches_first_fit_with_changing_short_scratch() {
+        const ROWS: usize = 24;
+        let mut seed = 0x754d_2b19_u64;
+        for cols in 1usize..=16 {
+            let stride = if cols > 8 { 2 } else { 1 };
+            for case in 0..80 {
+                let mut bytes = [0u8; ROWS * 2];
+                let mut occupied = [[false; 16]; ROWS];
+                let mut p = Packer::new(cols as u8, &mut bytes);
+                for step in 0..96 {
+                    let mut next = || {
+                        seed = seed.wrapping_mul(6_364_136_223_846_793_005).wrapping_add(1);
+                        (seed >> 32) as usize
+                    };
+                    // Retain occupancy outside the temporarily shortened slice.
+                    // Wide odd byte counts must not expose a partial last row.
+                    let size = next() % (ROWS * stride + 1);
+                    let width = next() % (cols + 3);
+                    let height = next() % 6;
+                    let span = width.max(1).min(cols);
+                    let rows = height.max(1);
+                    let capacity = size / stride;
+                    let mut expected = None;
+                    if rows <= capacity {
+                        'search: for row in 0..=capacity - rows {
+                            for col in 0..=cols - span {
+                                if occupied[row..row + rows]
+                                    .iter()
+                                    .all(|line| line[col..col + span].iter().all(|&used| !used))
+                                {
+                                    for line in &mut occupied[row..row + rows] {
+                                        line[col..col + span].fill(true);
+                                    }
+                                    expected = Some((row as u32, col as u32));
+                                    break 'search;
+                                }
+                            }
+                        }
+                    }
+                    let before = bytes;
+                    let snapshot = p;
+                    assert_eq!(
+                        p.place(&mut bytes[..size], width as u32, height as u32),
+                        expected,
+                        "cols={cols}, case={case}, step={step}, size={size}, span={width}, rows={height}"
+                    );
+                    if expected.is_none() {
+                        assert_eq!(bytes, before);
+                        assert_eq!(p.from, snapshot.from);
+                        assert_eq!(p.blocked, snapshot.blocked);
+                        assert_eq!(p.previous, snapshot.previous);
+                        assert_eq!(p.older, snapshot.older);
+                        assert_eq!(p.floor, snapshot.floor);
+                    }
+                    for (row, line) in occupied.iter().enumerate() {
+                        let mask = if stride == 1 {
+                            u16::from(bytes[row])
+                        } else {
+                            u16::from_le_bytes([bytes[2 * row], bytes[2 * row + 1]])
+                        };
+                        for (col, &used) in line[..cols].iter().enumerate() {
+                            assert_eq!((mask & (1 << col)) != 0, used);
                         }
                     }
                 }
@@ -370,7 +456,7 @@ mod tests {
         for row in 0..6400 {
             assert_eq!(packer.place(&mut taken, 2, 1), Some((row, 0)));
             // Each search starts no further than one row behind its answer; the global full-row prefix is still empty.
-            assert_eq!(packer.blocked[1], row as usize);
+            assert_eq!(packer.blocked[1], row);
             assert_eq!(packer.from, 0);
         }
         assert_eq!(packer.place(&mut taken, 1, 1), Some((0, 2)));
@@ -414,6 +500,29 @@ mod tests {
             } else {
                 assert_eq!(p.place(&mut taken, 1, 1), Some((0, 8)));
             }
+        }
+    }
+
+    #[test]
+    fn three_containing_footprints_do_not_rescan_old_holes() {
+        const ITEMS: usize = 1600;
+        for cols in [3u8, 9] {
+            let mut taken = [0; ITEMS * 5 + 8];
+            let mut p = Packer::new(cols, &mut taken);
+            if cols == 3 {
+                assert_eq!(p.place(&mut taken, 2, 1), Some((0, 0)));
+                assert_eq!(p.place(&mut taken, 3, 1), Some((1, 0)));
+            }
+            let before = p.visited;
+            for i in 0..ITEMS {
+                let k = (i % 3) as u32;
+                let (span, rows) = if cols == 3 { (1, 2 + k) } else { (8 - k, 1) };
+                assert!(p.place(&mut taken, span, rows).is_some());
+            }
+            let visits = p.visited - before;
+            assert!(visits < ITEMS * 6, "{cols} columns: {visits} visits");
+            let hole = if cols == 3 { (0, 2) } else { (0, 8) };
+            assert_eq!(p.place(&mut taken, 1, 1), Some(hole));
         }
     }
 
@@ -498,6 +607,7 @@ mod tests {
                     } else {
                         assert_eq!(p.previous, before.previous);
                         assert_eq!(p.older, before.older);
+                        assert_eq!(p.floor, before.floor);
                         assert_eq!(p.blocked, before.blocked);
                         assert_eq!(p.from, before.from);
                         assert_eq!(taken, &bytes_before[..ROWS * stride]);

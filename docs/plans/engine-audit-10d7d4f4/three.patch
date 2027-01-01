@@ -1,0 +1,32 @@
+--- a/crates/tsubo/tests/audit.rs
++++ b/crates/tsubo/tests/audit.rs
+@@ -2926,6 +2926,29 @@
+     }
+ }
+ #[test]
++fn audit_three() {
++ for n in [800usize,1600,3200,6400] {
++  for wide in [false,true] {
++   let mut times=vec![];
++   for _ in 0..7 {
++    let mut buf=vec![0u8;5*n+8];
++    let mut p=tsubo::dense::Packer::new(if wide {9} else {3},&mut buf);
++    if !wide { p.place(&mut buf,2,1).unwrap();p.place(&mut buf,3,1).unwrap(); }
++    let start=std::time::Instant::now();
++    for i in 0..n {
++     let k=(i%3) as u32;
++     let item=if wide {p.place(&mut buf,8-k,1)} else {p.place(&mut buf,1,2+k)};
++     std::hint::black_box(item.unwrap());
++    }
++    times.push(start.elapsed().as_nanos());
++    if !wide {assert_eq!(p.place(&mut buf,1,1),Some((0,2)));}
++   }
++   times.sort();
++   println!("THREE n={n} wide={wide} ns={}",times[3]);
++  }
++ }
++}
++#[test]
+ fn audit_mixed() {
+     for n in [800usize,1600,3200,6400] {
+         for wide in [false,true] {

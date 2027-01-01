@@ -34,6 +34,16 @@ Waveshare ESP32-S3-Touch-AMOLED-2.06 (410x502), the P4 the Waveshare ESP32-P4 7"
 - [ ] **Published starter:** an isolated locked/offline build runner now binds the starter manifest, lock inventory and Cargo-selected binary to a receipt; synthetic controls only, no published starter build or Tectum qualification yet ([scope](plans/STARTER-PUBLISHED-BUILD.md)).
 - [ ] **Device and consumer acceptance:** execute Android, iOS and named Linux shell/Lomiri acceptance on authorized hosts. Doctor checks are host indicators, not hardware acceptance. Tectum uses published Fusuma; consumer validation against 0.5.0 is separate from main-branch verification.
 
+## Fifth engine audit: integration and remaining gates
+
+[Implementation plan and controls](plans/ENGINE-FIFTH.md) · [diagnostic baseline](plans/engine-audit-10d7d4f4/README.md). These update the historical fourth-audit queue below; no release or timing qualification is implied.
+
+- [x] Reuse first-fit lower bounds across containing dense footprints; prove short-scratch failure atomicity and three-shape scan limits.
+- [x] Support checked signed division/remainder and explicit native GPU-resident text paints. Keep ordinary shader routing unchanged.
+- [x] Improve cyclic probation and mixed shadow retention behind their existing switches. The path fixture settles by lap nine, not by lap two.
+- [x] Recover the eight-commit stack through `0eeda495` (including snapshot auto-fit and isolated CPU tile shadows), Glass IME contrast, fractional overflow and independent compositing controls.
+- [ ] Qualify embedded stack and incomparable footprints, mixed workloads at fixed memory, cross-adapter parity, GPU alpha reuse and selective GPU path coverage. Automatic effect planning and automatic shader routing remain separate work.
+
 ## Fourth engine audit: priority and acceptance (2026-12-30)
 
 The audit at `53c91405` and the separate test-only check at `b2a2f617` are **diagnostic**, not 0.5.0 qualification. Original local evidence is under `docs/plans/engine-audit-53c91405/` in the audit checkout; it is not part of this commit. No item below is completed by the audit prototype. The M4 Pro / Metal timed loop was on AC at one-minute load 6.29 → 4.35, above the ≤2.0 qualification limit. Its observed 300,000 Taffy 0.16.1 grid cases had zero outside-tolerance failures, but **55,998 were classified overflow-policy differences**, not CSS parity. See [benchmark scope](BENCHMARKS.md#fourth-audit-diagnostic-queue).

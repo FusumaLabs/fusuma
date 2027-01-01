@@ -1,0 +1,54 @@
+--- a/crates/vello-oracle/tests/isolated_audit.rs
++++ b/crates/vello-oracle/tests/isolated_audit.rs
+@@ -376,6 +376,7 @@
+     let mut c = cpu();
+     let mut g = sumie::gpu::Gpu::new(W, H).unwrap();
+     let target = shown(g.device(), g.texture().format());
++    g.set_shadow_cache_trial(std::env::var_os("SHADOW").is_some());
+     let mut group_image = None;
+     let mut ramp_image = None;
+     for name in [
+@@ -387,11 +388,13 @@
+         if BIG && !matches!(name, "base" | "rust" | "wgsl" | "text" | "group" | "tight") {
+             continue;
+         }
++        let mut hits = 0;
+         let mut bytes = 0;
+         #[cfg(feature = "gpu-profile")]
+         let mut before = g.trace();
+         for i in 0..(N + PRE) {
+             if i == PRE {
++                hits = g.shadow_cache_trial_hits();
+                 bytes = g.sent();
+                 #[cfg(feature = "gpu-profile")]
+                 {
+@@ -413,6 +416,7 @@
+                 b.push(gpu.as_nanos());
+             }
+         }
++        println!("SHADOW {name} {}", g.shadow_cache_trial_hits() - hits);
+         report(name, "cpu", a);
+         report(name, "gpu", b);
+         println!("SENT {name} {}", (g.sent() - bytes) / N as u64);
+@@ -453,6 +457,9 @@
+ fn compute() {
+     assert!(!BIG, "run only effects in large mode");
+     let mut g = sumie::gpu::Gpu::new(W, H).unwrap();
++    let trial = std::env::var("VECTOR_TRIAL").unwrap_or_else(|_| "off".into());
++    g.set_compact_path_trial(matches!(trial.as_str(), "compact" | "both"));
++    g.set_path_cache_admission_trial(matches!(trial.as_str(), "admission" | "both"));
+     let d = g.device().clone();
+     let q = g.queue().clone();
+     let gt = shown(&d, g.texture().format());
+@@ -703,6 +710,11 @@
+         {
+             let s = start_trace;
+             let t = g.trace();
++            println!(
++                "TRAFFIC {name} path={} other={}",
++                t.path_quad_bytes - s.path_quad_bytes,
++                t.other_quad_bytes - s.other_quad_bytes
++            );
+             eprintln!(
+                 "STAGES {name} misses={} hits={} cover={} cut={} keep={} write={} calls={} bytes={} rotates={} submits={} runs={} quad={} mask={} fallback={}",
+                 t.path_misses - s.path_misses,

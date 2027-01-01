@@ -1,0 +1,59 @@
+diff --git a/crates/tsubo/src/dense.rs b/crates/tsubo/src/dense.rs
+index 319b9266..38048c25 100644
+--- a/crates/tsubo/src/dense.rs
++++ b/crates/tsubo/src/dense.rs
+@@ -17,6 +17,8 @@ pub struct Packer {
+     from: usize,
+     /// A width-specific prefix whose rows have no contiguous opening of that width even for a one-row child.
+     blocked: [usize; Self::MAX_COLS as usize],
++    // Experimental: first fit cannot move backwards for an identical footprint.
++    previous: (usize, usize, usize),
+ }
+ 
+ impl Packer {
+@@ -32,6 +34,7 @@ impl Packer {
+             cols: cols.clamp(1, Self::MAX_COLS),
+             from: 0,
+             blocked: [0; Self::MAX_COLS as usize],
++            previous: (0, 0, 0),
+         }
+     }
+ 
+@@ -49,6 +52,9 @@ impl Packer {
+         let mask = ((1u16 << span) - 1) as u8;
+         let mut r = self.from.max(self.blocked[span - 1]);
+         let mut blocked = r;
++        if rows > 1 && (self.previous.0, self.previous.1) == (span, rows) {
++            r = r.max(self.previous.2);
++        }
+         let (row, col) = 'found: loop {
+             let (top, below) = taken.get(r..r.checked_add(rows)?)?.split_first()?;
+             let mut opening = false;
+@@ -71,6 +77,9 @@ impl Packer {
+         };
+         let placed_row = u32::try_from(row).ok()?;
+         self.blocked[span - 1] = blocked;
++        if rows > 1 {
++            self.previous = (span, rows, row);
++        }
+         for t in &mut taken[row..row + rows] {
+             *t |= mask << col;
+         }
+@@ -88,6 +97,9 @@ impl Packer {
+         let full = ((1u32 << cols) - 1) as u16;
+         let mask = ((1u32 << span) - 1) as u16;
+         let mut row = self.from;
++        if (self.previous.0, self.previous.1) == (span, rows) {
++            row = row.max(self.previous.2);
++        }
+         let col = loop {
+             let start = row.checked_mul(2)?;
+             let end = row.checked_add(rows)?.checked_mul(2)?;
+@@ -111,6 +123,7 @@ impl Packer {
+             row = row.checked_add(1)?;
+         };
+         let result = (u32::try_from(row).ok()?, u32::try_from(col).ok()?);
++        self.previous = (span, rows, row);
+         let start = row.checked_mul(2)?;
+         let end = row.checked_add(rows)?.checked_mul(2)?;
+         for pair in taken.get_mut(start..end)?.as_chunks_mut::<2>().0 {

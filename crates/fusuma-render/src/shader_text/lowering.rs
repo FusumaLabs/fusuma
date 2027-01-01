@@ -1,9 +1,9 @@
 //! Checked, allocation-free WGSL emission for a restricted text-shader subset.
 //!
 //! This is an experimental source emitter, not a GPU execution route. The caller must
-//! check [`Program::contains`] for **every** invocation, and use the CPU when it is false.
+//! check [`crate::shader_text::lowering::Program::contains`] for **every** invocation, and use the CPU when it is false.
 //! The generated function has no fallback and must not be used outside its domain. In
-//! particular, proving one frame does not prove a later animation frame. A [`Shader`](crate::Shader)
+//! particular, proving one frame does not prove a later animation frame. A [`crate::Shader`]
 //! still reports no WGSL for a [`TextShader`]; dynamic shader compilation and GPU parity
 //! are not yet qualified.
 
@@ -39,7 +39,7 @@ impl Domain {
 /// Why a text expression cannot be emitted with the supplied domain.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Ineligible {
-    /// An operation has not been implemented with equivalent semantics.
+    /// An operation is unsupported, or its divisor could be zero.
     Unsupported,
     /// An intermediate value could overflow `i32`, even if the final value is small.
     Overflow,
@@ -74,6 +74,34 @@ fn bounds(op: Op, a: (i32, i32), b: (i32, i32)) -> Result<(i32, i32), Ineligible
                 v.into_iter().max().unwrap_or(0),
             )
         }
+        Op::Div | Op::Rem => {
+            // WGSL does not give the CPU's checked-divide-by-zero result. Also
+            // exclude i32::MIN / -1 (and %) even though the CPU uses i64: the
+            // WGSL operation cannot represent that quotient. Independent input
+            // ranges deliberately do not assume correlations between operands.
+            if b0 <= 0 && b1 >= 0 {
+                return Err(Ineligible::Unsupported);
+            }
+            if a0 == i64::from(i32::MIN) && b0 <= -1 && b1 >= -1 {
+                return Err(Ineligible::Overflow);
+            }
+            if op == Op::Div {
+                // The divisor has one sign, so extrema occur at the corners.
+                let v = [a0 / b0, a0 / b1, a1 / b0, a1 / b1];
+                (
+                    v.into_iter().min().unwrap_or(0),
+                    v.into_iter().max().unwrap_or(0),
+                )
+            } else {
+                // Remainder follows the dividend's sign and has magnitude less
+                // than the divisor's. This conservative interval can include 0.
+                let magnitude = a0.abs().max(a1.abs()).min(b0.abs().max(b1.abs()) - 1);
+                (
+                    if a0 < 0 { -magnitude } else { 0 },
+                    if a1 > 0 { magnitude } else { 0 },
+                )
+            }
+        }
         Op::Min => (a0.min(b0), a1.min(b1)),
         Op::Max => (a0.max(b0), a1.max(b1)),
         _ => return Err(Ineligible::Unsupported),
@@ -86,6 +114,10 @@ fn bounds(op: Op, a: (i32, i32), b: (i32, i32)) -> Result<(i32, i32), Ineligible
 
 impl Program {
     /// Checks every intermediate operation before constructing a program.
+    ///
+    /// Division and remainder are emitted only when the divisor cannot be zero
+    /// and `i32::MIN` with `-1` is impossible throughout the domain. Otherwise
+    /// use the CPU shader, which has defined `i64`/zero-divisor behavior.
     ///
     /// # Errors
     /// Returns [`Ineligible`] if any operation is unsupported or could overflow.
@@ -101,7 +133,7 @@ impl Program {
                         depth -= 1;
                         bounds(op, stack[depth], (0, 0))?
                     }
-                    Op::Add | Op::Sub | Op::Mul | Op::Min | Op::Max => {
+                    Op::Add | Op::Sub | Op::Mul | Op::Div | Op::Rem | Op::Min | Op::Max => {
                         depth -= 2;
                         bounds(op, stack[depth], stack[depth + 1])?
                     }
@@ -150,7 +182,7 @@ impl Program {
     }
 
     /// Writes a WGSL function named `text_shader`, in the form expected by the
-    /// `ShaderCx` prelude of [`Wgsl`](crate::Wgsl). The source is not executed here.
+    /// `ShaderCx` prelude of [`crate::Wgsl`]. The source is not executed here.
     ///
     /// # Errors
     /// Returns a formatting error if `out` cannot hold the full source; any partial
@@ -186,13 +218,15 @@ impl Program {
                         depth -= 1;
                         write!(out, "-c{channel}_{}", stack[depth])?;
                     }
-                    Op::Add | Op::Sub | Op::Mul | Op::Min | Op::Max => {
+                    Op::Add | Op::Sub | Op::Mul | Op::Div | Op::Rem | Op::Min | Op::Max => {
                         depth -= 2;
                         let (a, b) = (stack[depth], stack[depth + 1]);
                         match op {
                             Op::Add => write!(out, "c{channel}_{a} + c{channel}_{b}")?,
                             Op::Sub => write!(out, "c{channel}_{a} - c{channel}_{b}")?,
                             Op::Mul => write!(out, "c{channel}_{a} * c{channel}_{b}")?,
+                            Op::Div => write!(out, "c{channel}_{a} / c{channel}_{b}")?,
+                            Op::Rem => write!(out, "c{channel}_{a} % c{channel}_{b}")?,
                             Op::Min => write!(out, "min(c{channel}_{a}, c{channel}_{b})")?,
                             Op::Max => write!(out, "max(c{channel}_{a}, c{channel}_{b})")?,
                             _ => unreachable!(),
@@ -296,19 +330,106 @@ mod tests {
 
     #[test]
     fn unsupported_operations_never_emit() {
-        for source in [
-            "1/1,0,0",
-            "1%1,0,0",
-            "sin(0),0,0",
-            "abs(0),0,0",
-            "clamp(0,0,1),0,0",
-        ] {
+        for source in ["sin(0),0,0", "abs(0),0,0", "clamp(0,0,1),0,0"] {
             assert_eq!(
                 Program::new(TextShader::parse(source).expect("shader"), domain()).unwrap_err(),
                 Ineligible::Unsupported,
                 "{source}"
             );
         }
+    }
+
+    #[test]
+    fn divide_and_remainder_bounds_cover_every_small_interval() {
+        // Independent exhaustive intervals catch mixed signs and truncation toward
+        // zero. The CPU evaluator uses i64, not the emitted i32 operators.
+        for a0 in -8..=8 {
+            for a1 in a0..=8 {
+                for b0 in -8..=8 {
+                    for b1 in b0..=8 {
+                        for op in [Op::Div, Op::Rem] {
+                            let range = bounds(op, (a0, a1), (b0, b1));
+                            if b0 <= 0 && b1 >= 0 {
+                                assert_eq!(range, Err(Ineligible::Unsupported));
+                                continue;
+                            }
+                            let (lo, hi) = range.expect("nonzero safe divisor");
+                            for a in a0..=a1 {
+                                for b in b0..=b1 {
+                                    let value =
+                                        super::super::apply(op, i64::from(a), i64::from(b), 0);
+                                    assert!(
+                                        i64::from(lo) <= value && value <= i64::from(hi),
+                                        "{op:?} [{a0},{a1}] [{b0},{b1}]: {a} and {b} gave {value} outside [{lo},{hi}]"
+                                    );
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn divide_zero_and_signed_overflow_stay_on_cpu() {
+        for op in [Op::Div, Op::Rem] {
+            assert_eq!(
+                bounds(op, (i32::MIN, 0), (-1, -1)),
+                Err(Ineligible::Overflow)
+            );
+            assert_eq!(bounds(op, (-10, 10), (-1, 1)), Err(Ineligible::Unsupported));
+            assert_eq!(bounds(op, (-10, 10), (0, 0)), Err(Ineligible::Unsupported));
+            assert!(bounds(op, (i32::MIN, i32::MIN), (1, 2)).is_ok());
+            assert!(bounds(op, (i32::MIN, i32::MIN), (-3, -2)).is_ok());
+            assert!(bounds(op, (i32::MIN + 1, i32::MAX), (-1, -1)).is_ok());
+        }
+        for source in ["1/0,0,0", "1%0,0,0", "x/w,0,0", "x%w,0,0"] {
+            assert_eq!(
+                Program::new(TextShader::parse(source).expect("shader"), domain()).unwrap_err(),
+                Ineligible::Unsupported,
+                "{source}"
+            );
+        }
+        let mut ranges = [(0, 0); 9];
+        ranges[5] = (i32::MIN, 0);
+        ranges[6] = (-1, -1);
+        for source in ["p0/p1,0,0", "p0%p1,0,0"] {
+            assert_eq!(
+                Program::new(
+                    TextShader::parse(source).expect("shader"),
+                    Domain::new(ranges).expect("domain")
+                )
+                .unwrap_err(),
+                Ineligible::Overflow,
+                "{source}"
+            );
+        }
+    }
+
+    #[test]
+    fn nonzero_dimension_ramp_is_eligible_and_emits_division() {
+        let shader = TextShader::parse("x*255/w,y*255/h,t").expect("shader");
+        let domain = Domain::new([
+            (0, 319),
+            (0, 191),
+            (1, 320),
+            (1, 192),
+            (0, 1000),
+            (0, 0),
+            (0, 0),
+            (0, 0),
+            (0, 0),
+        ])
+        .expect("domain");
+        let program = Program::new(shader, domain).expect("nonzero dimensions");
+        let mut source = String::new();
+        program.write_wgsl(&mut source).expect("write");
+        assert!(source.contains("c0_2 / c0_3"));
+        assert!(source.contains("c1_2 / c1_3"));
+        assert!(program.contains_frame(&ShaderCx::new(320, 192, &Uniforms::at(20))));
+        assert!(!program.contains_frame(&ShaderCx::new(0, 192, &Uniforms::at(20))));
+        assert!(shader.wgsl().is_none());
     }
 
     #[test]

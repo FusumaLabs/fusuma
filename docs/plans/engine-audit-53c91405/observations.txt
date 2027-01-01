@@ -1,0 +1,1138 @@
+## runlog
+18:41  up 1 day, 22:33, 7 users, load averages: 6.29 11.73 9.35
+Now drawing from 'AC Power'
+Note: No thermal warning level has been recorded
+Note: No performance warning level has been recorded
+Note: No CPU power status has been recorded
+18:42  up 1 day, 22:33, 7 users, load averages: 6.04 11.41 9.28
+18:42  up 1 day, 22:33, 7 users, load averages: 5.50 11.02 9.18
+18:42  up 1 day, 22:34, 7 users, load averages: 4.95 10.63 9.07
+18:42  up 1 day, 22:34, 7 users, load averages: 4.35 10.22 8.95
+## tests
+test result: ok. 83 passed; 0 failed; 1 ignored; 0 measured; 0 filtered out; finished in 4.97s
+## stock-results
+test retained_grid_mutation::retained_grid_ratio_relayouts_parent_after_descendant_change ... ok
+test result: ok. 231 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.88s
+## hint-results
+test retained_grid_mutation::retained_grid_ratio_relayouts_parent_after_descendant_change ... ok
+test result: ok. 231 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.88s
+## parity
+test result: ok. 4 passed; 0 failed; 3 ignored; 0 measured; 0 filtered out; finished in 1.81s
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 6 filtered out; finished in 0.10s
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 6 filtered out; finished in 0.10s
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 6 filtered out; finished in 0.10s
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 6 filtered out; finished in 0.13s
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 6 filtered out; finished in 0.12s
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 6 filtered out; finished in 0.12s
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 6 filtered out; finished in 0.13s
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 6 filtered out; finished in 0.13s
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 6 filtered out; finished in 0.13s
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 6 filtered out; finished in 0.11s
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 6 filtered out; finished in 0.10s
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 6 filtered out; finished in 0.10s
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 6 filtered out; finished in 0.12s
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 6 filtered out; finished in 0.11s
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 6 filtered out; finished in 0.12s
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 6 filtered out; finished in 0.12s
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 6 filtered out; finished in 0.12s
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 6 filtered out; finished in 0.12s
+## grid7
+grid buckets (disjoint, seed 7, cases 100000): exact=55772 within_one_nonexact=25456 overflow_policy=18772 zero_width_position=0 tolerated_rounding=0 failure=0; max_component_delta=95; worst=#4401: bucket OverflowPolicy, ours [Rect { x: 0, y: 0, w: 65, h: 57 }, Rect { x: 133, y: 47, w: 74, h: 6 }, Rect { x: 212, y: 7, w: 82, h: 47 }, Rect { x: 302, y: 40, w: 0, h: 17 }, Rect { x: 303, y: 51, w: 74, h: 6 }, Rect { x: 155, y: 104, w: 53, h: 6 }, Rect { x: 267, y: 58, w: 34, h: 52 }, Rect { x: 305, y: 98, w: 0, h: 7 }], taffy [Rect { x: 0, y: 0, w: 65, h: 57 }, Rect { x: 133, y: 47, w: 74, h: 6 }, Rect { x: 212, y: 7, w: 82, h: 47 }, Rect { x: 231, y: 40, w: 71, h: 17 }, Rect { x: 303, y: 51, w: 74, h: 6 }, Rect { x: 155, y: 104, w: 53, h: 6 }, Rect { x: 267, y: 58, w: 34, h: 52 }, Rect { x: 210, y: 98, w: 88, h: 7 }]; worst_failure=
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 33 filtered out; finished in 0.43s
+## grid42
+grid buckets (disjoint, seed 42, cases 100000): exact=55751 within_one_nonexact=25556 overflow_policy=18693 zero_width_position=0 tolerated_rounding=0 failure=0; max_component_delta=89; worst=#50544: bucket OverflowPolicy, ours [Rect { x: 0, y: 6, w: 46, h: 49 }, Rect { x: 53, y: 8, w: 113, h: 47 }, Rect { x: 174, y: 20, w: 11, h: 21 }, Rect { x: 177, y: 18, w: 81, h: 26 }, Rect { x: 261, y: 0, w: 81, h: 62 }, Rect { x: 1, y: 73, w: 43, h: 46 }, Rect { x: 52, y: 81, w: 119, h: 37 }, Rect { x: 174, y: 83, w: 0, h: 28 }, Rect { x: 177, y: 67, w: 77, h: 61 }], taffy [Rect { x: 0, y: 7, w: 46, h: 49 }, Rect { x: 53, y: 8, w: 113, h: 47 }, Rect { x: 174, y: 21, w: 11, h: 21 }, Rect { x: 177, y: 18, w: 81, h: 26 }, Rect { x: 261, y: 0, w: 81, h: 62 }, Rect { x: 1, y: 73, w: 43, h: 46 }, Rect { x: 52, y: 81, w: 119, h: 37 }, Rect { x: 174, y: 84, w: 89, h: 28 }, Rect { x: 177, y: 67, w: 77, h: 61 }]; worst_failure=
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 33 filtered out; finished in 0.44s
+## grid2026
+grid buckets (disjoint, seed 2026, cases 100000): exact=55962 within_one_nonexact=25505 overflow_policy=18533 zero_width_position=0 tolerated_rounding=0 failure=0; max_component_delta=89; worst=#2389: bucket OverflowPolicy, ours [Rect { x: 3, y: 13, w: 0, h: 29 }, Rect { x: 21, y: 7, w: 70, h: 38 }, Rect { x: 94, y: 0, w: 126, h: 52 }, Rect { x: 216, y: 6, w: 87, h: 39 }, Rect { x: 5, y: 70, w: 0, h: 33 }, Rect { x: 3, y: 57, w: 88, h: 58 }, Rect { x: 94, y: 73, w: 126, h: 25 }, Rect { x: 223, y: 61, w: 68, h: 49 }, Rect { x: 0, y: 135, w: 0, h: 10 }, Rect { x: 3, y: 120, w: 88, h: 41 }, Rect { x: 0, y: 166, w: 220, h: 54 }, Rect { x: 94, y: 131, w: 69, h: 18 }], taffy [Rect { x: 3, y: 14, w: 39, h: 29 }, Rect { x: 21, y: 7, w: 70, h: 38 }, Rect { x: 94, y: 0, w: 126, h: 52 }, Rect { x: 216, y: 7, w: 87, h: 39 }, Rect { x: 5, y: 70, w: 89, h: 33 }, Rect { x: 3, y: 57, w: 88, h: 58 }, Rect { x: 94, y: 74, w: 126, h: 25 }, Rect { x: 223, y: 62, w: 68, h: 49 }, Rect { x: -36, y: 136, w: 36, h: 10 }, Rect { x: 3, y: 120, w: 88, h: 41 }, Rect { x: 0, y: 166, w: 220, h: 54 }, Rect { x: 94, y: 132, w: 69, h: 18 }]; worst_failure=
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 33 filtered out; finished in 0.43s
+## l1
+MATCH cols=3 n=128 tsubo_ns=10208 taffy_ns=73917
+MATCH cols=3 n=512 tsubo_ns=36167 taffy_ns=632542
+MATCH cols=3 n=1024 tsubo_ns=59250 taffy_ns=1923750
+MATCH cols=4 n=32 tsubo_ns=1625 taffy_ns=7667
+MATCH cols=4 n=128 tsubo_ns=6375 taffy_ns=38791
+MATCH cols=4 n=512 tsubo_ns=26000 taffy_ns=309083
+MATCH cols=4 n=1024 tsubo_ns=50916 taffy_ns=1046166
+MIX n=800 wide=true ns=380209
+MIX n=1600 wide=false ns=1975833
+MIX n=1600 wide=true ns=1583708
+MIX n=3200 wide=false ns=7745750
+MIX n=3200 wide=true ns=5933250
+MIX n=6400 wide=false ns=30759458
+MIX n=6400 wide=true ns=23877209
+test audit_packing ... PACKER_BYTES 152
+WIDE 400 median_ns=1500
+WIDE 800 median_ns=3042
+WIDE 1600 median_ns=6708
+WIDE 3200 median_ns=14334
+WIDE 6400 median_ns=27083
+PACK 400 tall=false median_ns=1292
+PACK 400 tall=true median_ns=2042
+PACK 800 tall=false median_ns=2667
+PACK 800 tall=true median_ns=4000
+PACK 1600 tall=false median_ns=5375
+PACK 1600 tall=true median_ns=7958
+PACK 3200 tall=false median_ns=12125
+PACK 3200 tall=true median_ns=17666
+PACK 6400 tall=false median_ns=23833
+PACK 6400 tall=true median_ns=33250
+test result: ok. 3 passed; 0 failed; 0 ignored; 0 measured; 44 filtered out; finished in 0.63s
+## l2
+MATCH cols=3 n=128 tsubo_ns=20625 taffy_ns=158083
+MATCH cols=3 n=512 tsubo_ns=50292 taffy_ns=868750
+MATCH cols=3 n=1024 tsubo_ns=62375 taffy_ns=1999375
+MATCH cols=4 n=32 tsubo_ns=1625 taffy_ns=7666
+MATCH cols=4 n=128 tsubo_ns=6250 taffy_ns=38666
+MATCH cols=4 n=512 tsubo_ns=25958 taffy_ns=309334
+MATCH cols=4 n=1024 tsubo_ns=51292 taffy_ns=1050042
+MIX n=800 wide=true ns=4958
+MIX n=1600 wide=false ns=13042
+MIX n=1600 wide=true ns=9750
+MIX n=3200 wide=false ns=26000
+MIX n=3200 wide=true ns=17459
+MIX n=6400 wide=false ns=52042
+MIX n=6400 wide=true ns=38917
+test audit_packing ... PACKER_BYTES 104
+WIDE 400 median_ns=1792
+WIDE 800 median_ns=3542
+WIDE 1600 median_ns=6416
+WIDE 3200 median_ns=14250
+WIDE 6400 median_ns=28542
+PACK 400 tall=false median_ns=1292
+PACK 400 tall=true median_ns=2250
+PACK 800 tall=false median_ns=2792
+PACK 800 tall=true median_ns=4250
+PACK 1600 tall=false median_ns=6208
+PACK 1600 tall=true median_ns=8917
+PACK 3200 tall=false median_ns=12167
+PACK 3200 tall=true median_ns=16917
+PACK 6400 tall=false median_ns=22916
+PACK 6400 tall=true median_ns=37000
+test result: ok. 3 passed; 0 failed; 0 ignored; 0 measured; 44 filtered out; finished in 0.13s
+## l3
+MATCH cols=3 n=128 tsubo_ns=7500 taffy_ns=54375
+MATCH cols=3 n=512 tsubo_ns=30000 taffy_ns=527959
+MATCH cols=3 n=1024 tsubo_ns=61208 taffy_ns=1922125
+MATCH cols=4 n=32 tsubo_ns=1625 taffy_ns=7625
+MATCH cols=4 n=128 tsubo_ns=6292 taffy_ns=39166
+MATCH cols=4 n=512 tsubo_ns=26000 taffy_ns=319750
+MATCH cols=4 n=1024 tsubo_ns=51000 taffy_ns=1052750
+MIX n=800 wide=true ns=5166
+MIX n=1600 wide=false ns=11500
+MIX n=1600 wide=true ns=8833
+MIX n=3200 wide=false ns=23250
+MIX n=3200 wide=true ns=17416
+MIX n=6400 wide=false ns=51375
+MIX n=6400 wide=true ns=38417
+test audit_packing ... PACKER_BYTES 104
+WIDE 400 median_ns=1833
+WIDE 800 median_ns=3208
+WIDE 1600 median_ns=6500
+WIDE 3200 median_ns=14250
+WIDE 6400 median_ns=28250
+PACK 400 tall=false median_ns=1250
+PACK 400 tall=true median_ns=2084
+PACK 800 tall=false median_ns=2500
+PACK 800 tall=true median_ns=3875
+PACK 1600 tall=false median_ns=4833
+PACK 1600 tall=true median_ns=8584
+PACK 3200 tall=false median_ns=10375
+PACK 3200 tall=true median_ns=17209
+PACK 6400 tall=false median_ns=20792
+PACK 6400 tall=true median_ns=34708
+test result: ok. 3 passed; 0 failed; 0 ignored; 0 measured; 44 filtered out; finished in 0.11s
+## l4
+MATCH cols=3 n=128 tsubo_ns=7042 taffy_ns=52041
+MATCH cols=3 n=512 tsubo_ns=29917 taffy_ns=518042
+MATCH cols=3 n=1024 tsubo_ns=58000 taffy_ns=1846958
+MATCH cols=4 n=32 tsubo_ns=1625 taffy_ns=7625
+MATCH cols=4 n=128 tsubo_ns=6292 taffy_ns=38542
+MATCH cols=4 n=512 tsubo_ns=25958 taffy_ns=303791
+MATCH cols=4 n=1024 tsubo_ns=50917 taffy_ns=1014666
+MIX n=800 wide=true ns=381625
+MIX n=1600 wide=false ns=1677959
+MIX n=1600 wide=true ns=1570333
+MIX n=3200 wide=false ns=6769542
+MIX n=3200 wide=true ns=6034667
+MIX n=6400 wide=false ns=26960042
+MIX n=6400 wide=true ns=23563958
+test audit_packing ... PACKER_BYTES 152
+WIDE 400 median_ns=1708
+WIDE 800 median_ns=3375
+WIDE 1600 median_ns=6750
+WIDE 3200 median_ns=13459
+WIDE 6400 median_ns=26916
+PACK 400 tall=false median_ns=1458
+PACK 400 tall=true median_ns=2084
+PACK 800 tall=false median_ns=2875
+PACK 800 tall=true median_ns=4166
+PACK 1600 tall=false median_ns=5958
+PACK 1600 tall=true median_ns=8292
+PACK 3200 tall=false median_ns=10917
+PACK 3200 tall=true median_ns=16625
+PACK 6400 tall=false median_ns=21792
+PACK 6400 tall=true median_ns=33250
+test result: ok. 3 passed; 0 failed; 0 ignored; 0 measured; 44 filtered out; finished in 0.59s
+## p-off
+DIFF tiny-stable max=1 above8=0 active=61440 mean=0.0056
+DIFF tiny-stable max=1 above8=0 active=61440 mean=0.0056
+TRAFFIC tiny-stable path=0 other=0
+STAGES tiny-stable misses=0 hits=5120 cover=0 cut=0 keep=0 write=0 calls=0 bytes=0 rotates=0 submits=160 runs=320 quad=0 mask=0 fallback=0
+TIME tiny-stable sumie 160 190208 439833 1025667
+TIME tiny-stable compute 160 479166 905542 1427584
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 1 filtered out; finished in 0.22s
+DIFF tiny-stream max=1 above8=0 active=61440 mean=0.0058
+DIFF tiny-stream max=1 above8=0 active=61440 mean=0.0089
+TRAFFIC tiny-stream path=6069248 other=163840
+STAGES tiny-stream misses=5120 hits=0 cover=6228651 cut=1328542 keep=1465729 write=2237241 calls=160 bytes=1114528 rotates=0 submits=160 runs=320 quad=6233088 mask=0 fallback=0
+TIME tiny-stream sumie 160 292750 600750 701709
+TIME tiny-stream compute 160 434000 620416 780917
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 1 filtered out; finished in 0.21s
+DIFF layers4 max=2 above8=0 active=61440 mean=0.0096
+DIFF layers4 max=2 above8=0 active=61440 mean=0.0102
+TRAFFIC layers4 path=25204736 other=163840
+STAGES layers4 misses=20480 hits=0 cover=24532709 cut=5287850 keep=5809724 write=3140241 calls=160 bytes=4600192 rotates=0 submits=160 runs=320 quad=25368576 mask=0 fallback=0
+TIME layers4 sumie 160 591875 982083 1467833
+TIME layers4 compute 160 502083 998500 1431708
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 1 filtered out; finished in 0.29s
+DIFF layers16 max=6 above8=0 active=61440 mean=0.0128
+DIFF layers16 max=6 above8=0 active=61440 mean=0.0149
+TRAFFIC layers16 path=91444224 other=163840
+STAGES layers16 misses=81920 hits=0 cover=99582337 cut=20449668 keep=33884624 write=5074671 calls=162 bytes=18173376 rotates=2 submits=162 runs=322 quad=91608064 mask=0 fallback=0
+TIME layers16 sumie 160 1698042 2400959 3501083
+TIME layers16 compute 160 761209 1380667 2497208
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 1 filtered out; finished in 0.57s
+## p-admission
+DIFF tiny-stable max=1 above8=0 active=61440 mean=0.0056
+DIFF tiny-stable max=1 above8=0 active=61440 mean=0.0056
+TRAFFIC tiny-stable path=0 other=0
+STAGES tiny-stable misses=0 hits=5120 cover=0 cut=0 keep=0 write=0 calls=0 bytes=0 rotates=0 submits=160 runs=320 quad=0 mask=0 fallback=0
+TIME tiny-stable sumie 160 196416 362917 636000
+TIME tiny-stable compute 160 551917 834250 966416
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 1 filtered out; finished in 0.20s
+DIFF tiny-stream max=1 above8=0 active=61440 mean=0.0058
+DIFF tiny-stream max=1 above8=0 active=61440 mean=0.0089
+TRAFFIC tiny-stream path=6069248 other=163840
+STAGES tiny-stream misses=5120 hits=0 cover=6246237 cut=1328670 keep=545035 write=2568826 calls=160 bytes=1114528 rotates=0 submits=160 runs=320 quad=6233088 mask=0 fallback=0
+TIME tiny-stream sumie 160 286833 617583 783458
+TIME tiny-stream compute 160 435042 676042 924417
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 1 filtered out; finished in 0.21s
+DIFF layers4 max=2 above8=0 active=61440 mean=0.0096
+DIFF layers4 max=2 above8=0 active=61440 mean=0.0102
+TRAFFIC layers4 path=25204736 other=163840
+STAGES layers4 misses=20480 hits=0 cover=23841963 cut=5131559 keep=1812449 write=2459375 calls=160 bytes=4600192 rotates=0 submits=160 runs=320 quad=25368576 mask=0 fallback=0
+TIME layers4 sumie 160 497333 752958 1046084
+TIME layers4 compute 160 446125 751541 925250
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 1 filtered out; finished in 0.25s
+DIFF layers16 max=6 above8=0 active=61440 mean=0.0128
+DIFF layers16 max=6 above8=0 active=61440 mean=0.0149
+TRAFFIC layers16 path=91444224 other=163840
+STAGES layers16 misses=81920 hits=0 cover=98235001 cut=19802273 keep=7132764 write=4459709 calls=162 bytes=18173376 rotates=2 submits=162 runs=322 quad=91608064 mask=0 fallback=0
+TIME layers16 sumie 160 1413125 1899125 2294625
+TIME layers16 compute 160 684084 1208792 1565542
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 1 filtered out; finished in 0.48s
+## p-compact
+DIFF tiny-stable max=1 above8=0 active=61440 mean=0.0056
+DIFF tiny-stable max=1 above8=0 active=61440 mean=0.0056
+TRAFFIC tiny-stable path=0 other=0
+STAGES tiny-stable misses=0 hits=5120 cover=0 cut=0 keep=0 write=0 calls=0 bytes=0 rotates=0 submits=160 runs=480 quad=0 mask=0 fallback=0
+TIME tiny-stable sumie 160 255167 1061875 1798292
+TIME tiny-stable compute 160 703542 1446291 1510708
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 1 filtered out; finished in 0.28s
+DIFF tiny-stream max=1 above8=0 active=61440 mean=0.0058
+DIFF tiny-stream max=1 above8=0 active=61440 mean=0.0089
+TRAFFIC tiny-stream path=3793280 other=0
+STAGES tiny-stream misses=5120 hits=0 cover=6043851 cut=1355683 keep=1448552 write=2765168 calls=160 bytes=1114528 rotates=0 submits=160 runs=480 quad=3793280 mask=0 fallback=0
+TIME tiny-stream sumie 160 305292 547250 946041
+TIME tiny-stream compute 160 551667 832542 899542
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 1 filtered out; finished in 0.23s
+DIFF layers4 max=2 above8=0 active=61440 mean=0.0096
+DIFF layers4 max=2 above8=0 active=61440 mean=0.0102
+TRAFFIC layers4 path=15752960 other=0
+STAGES layers4 misses=20480 hits=0 cover=23588435 cut=4999720 keep=5817171 write=2736171 calls=160 bytes=4600192 rotates=0 submits=160 runs=480 quad=15752960 mask=0 fallback=0
+TIME layers4 sumie 160 533833 844875 1085250
+TIME layers4 compute 160 493042 758500 924375
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 1 filtered out; finished in 0.27s
+DIFF layers16 max=6 above8=0 active=61440 mean=0.0128
+DIFF layers16 max=6 above8=0 active=61440 mean=0.0149
+TRAFFIC layers16 path=57152640 other=0
+STAGES layers16 misses=81920 hits=0 cover=97968677 cut=19820053 keep=30725587 write=4352957 calls=162 bytes=18173376 rotates=2 submits=162 runs=482 quad=57152640 mask=0 fallback=0
+TIME layers16 sumie 160 1570250 2014958 2423125
+TIME layers16 compute 160 731166 1504708 1765958
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 1 filtered out; finished in 0.52s
+## p-both
+DIFF tiny-stable max=1 above8=0 active=61440 mean=0.0056
+DIFF tiny-stable max=1 above8=0 active=61440 mean=0.0056
+TRAFFIC tiny-stable path=0 other=0
+STAGES tiny-stable misses=0 hits=5120 cover=0 cut=0 keep=0 write=0 calls=0 bytes=0 rotates=0 submits=160 runs=480 quad=0 mask=0 fallback=0
+TIME tiny-stable sumie 160 191292 436375 767709
+TIME tiny-stable compute 160 456792 689625 858625
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 1 filtered out; finished in 0.20s
+DIFF tiny-stream max=1 above8=0 active=61440 mean=0.0058
+DIFF tiny-stream max=1 above8=0 active=61440 mean=0.0089
+TRAFFIC tiny-stream path=3793280 other=0
+STAGES tiny-stream misses=5120 hits=0 cover=6266489 cut=1368326 keep=605396 write=2565174 calls=160 bytes=1114528 rotates=0 submits=160 runs=480 quad=3793280 mask=0 fallback=0
+TIME tiny-stream sumie 160 291708 583334 801709
+TIME tiny-stream compute 160 441625 661000 788875
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 1 filtered out; finished in 0.21s
+DIFF layers4 max=2 above8=0 active=61440 mean=0.0096
+DIFF layers4 max=2 above8=0 active=61440 mean=0.0102
+TRAFFIC layers4 path=15752960 other=0
+STAGES layers4 misses=20480 hits=0 cover=22891620 cut=4859159 keep=1752143 write=2289119 calls=160 bytes=4600192 rotates=0 submits=160 runs=480 quad=15752960 mask=0 fallback=0
+TIME layers4 sumie 160 464458 700416 938375
+TIME layers4 compute 160 432792 700875 766250
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 1 filtered out; finished in 0.24s
+DIFF layers16 max=6 above8=0 active=61440 mean=0.0128
+DIFF layers16 max=6 above8=0 active=61440 mean=0.0149
+TRAFFIC layers16 path=57152640 other=0
+STAGES layers16 misses=81920 hits=0 cover=96193647 cut=19615346 keep=7129283 write=5069874 calls=162 bytes=18173376 rotates=2 submits=162 runs=482 quad=57152640 mask=0 fallback=0
+TIME layers16 sumie 160 1358125 2297166 4368708
+TIME layers16 compute 160 687708 1872584 3198333
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 1 filtered out; finished in 0.50s
+## ps
+SHADOW base 0
+TIME base cpu 160 2333 2791 3042
+TIME base gpu 160 190500 984541 1644250
+SENT base 0
+PROFILE base shader_fallback=0 cpu_callbacks=0 staged_runs=0 staged_pixels=0 draw_submits=160
+DIFF base max=0 above8=0 active=0 mean=0.0000
+SHADOW soft 160
+TIME soft cpu 160 33250 41417 59291
+TIME soft gpu 160 242584 609583 1859709
+SENT soft 15372
+PROFILE soft shader_fallback=0 cpu_callbacks=0 staged_runs=0 staged_pixels=0 draw_submits=160
+DIFF soft max=0 above8=0 active=29204 mean=0.0000
+SHADOW soft32 160
+TIME soft32 cpu 160 79166 96792 118375
+TIME soft32 gpu 160 209666 401500 600500
+SENT soft32 25232
+PROFILE soft32 shader_fallback=0 cpu_callbacks=0 staged_runs=0 staged_pixels=0 draw_submits=160
+DIFF soft32 max=0 above8=0 active=40304 mean=0.0000
+SHADOW soft12 1920
+TIME soft12 cpu 160 147042 181625 198875
+TIME soft12 gpu 160 229500 350875 541791
+SENT soft12 40320
+PROFILE soft12 shader_fallback=0 cpu_callbacks=0 staged_runs=0 staged_pixels=0 draw_submits=160
+DIFF soft12 max=0 above8=0 active=47232 mean=0.0000
+SHADOW asym12 0
+TIME asym12 cpu 160 215291 265959 284500
+TIME asym12 gpu 160 433583 764917 943125
+SENT asym12 53760
+PROFILE asym12 shader_fallback=0 cpu_callbacks=1920 staged_runs=0 staged_pixels=0 draw_submits=160
+DIFF asym12 max=0 above8=0 active=22788 mean=0.0000
+SHADOW inner12 0
+TIME inner12 cpu 160 173500 201458 235750
+TIME inner12 gpu 160 382709 664042 806250
+SENT inner12 26448
+PROFILE inner12 shader_fallback=0 cpu_callbacks=1920 staged_runs=0 staged_pixels=0 draw_submits=160
+DIFF inner12 max=0 above8=0 active=15000 mean=0.0000
+SHADOW pair12 0
+TIME pair12 cpu 160 375208 409250 449125
+TIME pair12 gpu 160 668750 1298584 1508125
+SENT pair12 102624
+PROFILE pair12 shader_fallback=0 cpu_callbacks=1920 staged_runs=0 staged_pixels=0 draw_submits=160
+DIFF pair12 max=0 above8=0 active=22788 mean=0.0000
+SHADOW group 0
+TIME group cpu 160 997875 1068916 1106292
+TIME group gpu 160 996750 2717542 4330500
+SENT group 0
+PROFILE group shader_fallback=0 cpu_callbacks=0 staged_runs=0 staged_pixels=0 draw_submits=320
+DIFF group max=0 above8=0 active=31328 mean=0.0000
+SHADOW tight 0
+TIME tight cpu 160 888125 972750 1002333
+TIME tight gpu 160 984041 2527459 3958458
+SENT tight 0
+PROFILE tight shader_fallback=0 cpu_callbacks=0 staged_runs=0 staged_pixels=0 draw_submits=320
+DIFF group-vs-tight max=0 above8=0 active=31328 mean=0.0000
+DIFF tight max=0 above8=0 active=31328 mean=0.0000
+SHADOW glass 0
+TIME glass cpu 160 196417 226541 244542
+TIME glass gpu 160 655375 1263833 2648250
+SENT glass 256
+PROFILE glass shader_fallback=0 cpu_callbacks=0 staged_runs=0 staged_pixels=0 draw_submits=320
+DIFF glass max=0 above8=0 active=22078 mean=0.0000
+SHADOW rust 0
+TIME rust cpu 160 42583 51750 56625
+TIME rust gpu 160 333416 539833 685208
+SENT rust 245760
+PROFILE rust shader_fallback=160 cpu_callbacks=160 staged_runs=960 staged_pixels=9830400 draw_submits=160
+DIFF rust max=0 above8=0 active=61440 mean=0.0000
+SHADOW wgsl 0
+TIME wgsl cpu 160 44917 54584 65833
+TIME wgsl gpu 160 228250 402208 655250
+SENT wgsl 256
+PROFILE wgsl shader_fallback=0 cpu_callbacks=0 staged_runs=0 staged_pixels=0 draw_submits=160
+DIFF wgsl max=0 above8=0 active=61440 mean=0.0000
+SHADOW text 0
+TIME text cpu 160 726792 779750 799916
+TIME text gpu 160 1173250 1897917 2240125
+SENT text 245760
+PROFILE text shader_fallback=160 cpu_callbacks=160 staged_runs=960 staged_pixels=9830400 draw_submits=160
+DIFF text max=0 above8=0 active=61440 mean=0.0000
+SHADOW wgsl12 0
+TIME wgsl12 cpu 160 21083 27291 108833
+TIME wgsl12 gpu 160 290500 1249125 2089375
+SENT wgsl12 3072
+PROFILE wgsl12 shader_fallback=0 cpu_callbacks=0 staged_runs=0 staged_pixels=0 draw_submits=160
+DIFF wgsl12 max=0 above8=0 active=26448 mean=0.0000
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 1 filtered out; finished in 2.30s
+## e1
+SHADOW base 0
+TIME base cpu 160 2792 3666 8083
+TIME base gpu 160 226666 1044250 1651916
+SENT base 0
+DIFF base max=0 above8=0 active=0 mean=0.0000
+SHADOW soft 0
+TIME soft cpu 160 37500 43417 47125
+TIME soft gpu 160 293334 710208 1285792
+SENT soft 15372
+DIFF soft max=0 above8=0 active=29204 mean=0.0000
+SHADOW soft32 0
+TIME soft32 cpu 160 82375 97958 117541
+TIME soft32 gpu 160 264208 455916 539542
+SENT soft32 25232
+DIFF soft32 max=0 above8=0 active=40304 mean=0.0000
+SHADOW soft12 0
+TIME soft12 cpu 160 146541 172833 184666
+TIME soft12 gpu 160 368875 650084 824125
+SENT soft12 40320
+DIFF soft12 max=0 above8=0 active=47232 mean=0.0000
+SHADOW asym12 0
+TIME asym12 cpu 160 211167 237792 254958
+TIME asym12 gpu 160 445958 864583 1151542
+SENT asym12 53760
+DIFF asym12 max=0 above8=0 active=22788 mean=0.0000
+SHADOW inner12 0
+TIME inner12 cpu 160 163625 194042 206125
+TIME inner12 gpu 160 394541 666084 1026125
+SENT inner12 26448
+DIFF inner12 max=0 above8=0 active=15000 mean=0.0000
+SHADOW pair12 0
+TIME pair12 cpu 160 371083 409250 426875
+TIME pair12 gpu 160 677500 1211291 1571000
+SENT pair12 102624
+DIFF pair12 max=0 above8=0 active=22788 mean=0.0000
+SHADOW group 0
+TIME group cpu 160 988666 1082083 1125334
+TIME group gpu 160 1001333 2383541 3406000
+SENT group 0
+DIFF group max=0 above8=0 active=31328 mean=0.0000
+SHADOW tight 0
+TIME tight cpu 160 925125 977916 1004083
+TIME tight gpu 160 1271875 3605083 4398375
+SENT tight 0
+DIFF group-vs-tight max=0 above8=0 active=31328 mean=0.0000
+DIFF tight max=0 above8=0 active=31328 mean=0.0000
+SHADOW glass 0
+TIME glass cpu 160 197083 232125 253042
+TIME glass gpu 160 672250 1318500 1746416
+SENT glass 256
+DIFF glass max=0 above8=0 active=22078 mean=0.0000
+SHADOW rust 0
+TIME rust cpu 160 41833 51166 54834
+TIME rust gpu 160 333333 551417 696166
+SENT rust 245760
+DIFF rust max=0 above8=0 active=61440 mean=0.0000
+SHADOW wgsl 0
+TIME wgsl cpu 160 44292 55583 63291
+TIME wgsl gpu 160 222083 411083 686708
+SENT wgsl 256
+DIFF wgsl max=0 above8=0 active=61440 mean=0.0000
+SHADOW text 0
+TIME text cpu 160 725416 786333 846625
+TIME text gpu 160 1225042 1862375 2065459
+SENT text 245760
+DIFF text max=0 above8=0 active=61440 mean=0.0000
+SHADOW wgsl12 0
+TIME wgsl12 cpu 160 21625 26583 30125
+TIME wgsl12 gpu 160 251083 382667 599208
+SENT wgsl12 3072
+DIFF wgsl12 max=0 above8=0 active=26448 mean=0.0000
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 1 filtered out; finished in 2.46s
+## e2
+SHADOW base 0
+TIME base cpu 160 2208 2375 2459
+TIME base gpu 160 184208 453917 659834
+SENT base 0
+DIFF base max=0 above8=0 active=0 mean=0.0000
+SHADOW soft 160
+TIME soft cpu 160 32375 35083 40334
+TIME soft gpu 160 213125 616125 942000
+SENT soft 15372
+DIFF soft max=0 above8=0 active=29204 mean=0.0000
+SHADOW soft32 160
+TIME soft32 cpu 160 79084 87500 106875
+TIME soft32 gpu 160 198250 368709 611417
+SENT soft32 25232
+DIFF soft32 max=0 above8=0 active=40304 mean=0.0000
+SHADOW soft12 1920
+TIME soft12 cpu 160 155542 173042 196292
+TIME soft12 gpu 160 277666 854667 1670125
+SENT soft12 40320
+DIFF soft12 max=0 above8=0 active=47232 mean=0.0000
+SHADOW asym12 0
+TIME asym12 cpu 160 225333 248083 275416
+TIME asym12 gpu 160 438291 833041 1231084
+SENT asym12 53760
+DIFF asym12 max=0 above8=0 active=22788 mean=0.0000
+SHADOW inner12 0
+TIME inner12 cpu 160 174417 187875 220917
+TIME inner12 gpu 160 398292 779500 954958
+SENT inner12 26448
+DIFF inner12 max=0 above8=0 active=15000 mean=0.0000
+SHADOW pair12 0
+TIME pair12 cpu 160 390666 412959 447375
+TIME pair12 gpu 160 698208 1221125 2112084
+SENT pair12 102624
+DIFF pair12 max=0 above8=0 active=22788 mean=0.0000
+SHADOW group 0
+TIME group cpu 160 1052875 1119250 1150334
+TIME group gpu 160 999833 2221250 5897959
+SENT group 0
+DIFF group max=0 above8=0 active=31328 mean=0.0000
+SHADOW tight 0
+TIME tight cpu 160 918375 976166 1009084
+TIME tight gpu 160 966250 2491292 4141125
+SENT tight 0
+DIFF group-vs-tight max=0 above8=0 active=31328 mean=0.0000
+DIFF tight max=0 above8=0 active=31328 mean=0.0000
+SHADOW glass 0
+TIME glass cpu 160 219334 230500 248375
+TIME glass gpu 160 645459 1233709 1780583
+SENT glass 256
+DIFF glass max=0 above8=0 active=22078 mean=0.0000
+SHADOW rust 0
+TIME rust cpu 160 42541 45458 50042
+TIME rust gpu 160 335833 514417 634375
+SENT rust 245760
+DIFF rust max=0 above8=0 active=61440 mean=0.0000
+SHADOW wgsl 0
+TIME wgsl cpu 160 42667 45667 48084
+TIME wgsl gpu 160 236083 432375 628042
+SENT wgsl 256
+DIFF wgsl max=0 above8=0 active=61440 mean=0.0000
+SHADOW text 0
+TIME text cpu 160 754583 794958 807583
+TIME text gpu 160 1303917 1772167 2126375
+SENT text 245760
+DIFF text max=0 above8=0 active=61440 mean=0.0000
+SHADOW wgsl12 0
+TIME wgsl12 cpu 160 20084 20584 21250
+TIME wgsl12 gpu 160 242375 465542 732583
+SENT wgsl12 3072
+DIFF wgsl12 max=0 above8=0 active=26448 mean=0.0000
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 1 filtered out; finished in 2.33s
+## e3
+SHADOW base 0
+TIME base cpu 160 2583 2792 7708
+TIME base gpu 160 168125 410292 1033250
+SENT base 0
+DIFF base max=0 above8=0 active=0 mean=0.0000
+SHADOW soft 160
+TIME soft cpu 160 33792 43792 50167
+TIME soft gpu 160 215292 326166 504000
+SENT soft 15372
+DIFF soft max=0 above8=0 active=29204 mean=0.0000
+SHADOW soft32 160
+TIME soft32 cpu 160 78084 99542 116250
+TIME soft32 gpu 160 208041 311875 489334
+SENT soft32 25232
+DIFF soft32 max=0 above8=0 active=40304 mean=0.0000
+SHADOW soft12 1920
+TIME soft12 cpu 160 146875 176458 197042
+TIME soft12 gpu 160 225666 341125 416292
+SENT soft12 40320
+DIFF soft12 max=0 above8=0 active=47232 mean=0.0000
+SHADOW asym12 0
+TIME asym12 cpu 160 214292 242792 263167
+TIME asym12 gpu 160 424125 757208 1049584
+SENT asym12 53760
+DIFF asym12 max=0 above8=0 active=22788 mean=0.0000
+SHADOW inner12 0
+TIME inner12 cpu 160 167208 195000 211541
+TIME inner12 gpu 160 378000 634542 763167
+SENT inner12 26448
+DIFF inner12 max=0 above8=0 active=15000 mean=0.0000
+SHADOW pair12 0
+TIME pair12 cpu 160 370542 436000 466417
+TIME pair12 gpu 160 633625 1109834 1386958
+SENT pair12 102624
+DIFF pair12 max=0 above8=0 active=22788 mean=0.0000
+SHADOW group 0
+TIME group cpu 160 995875 1079250 1140416
+TIME group gpu 160 1002125 2352167 3232416
+SENT group 0
+DIFF group max=0 above8=0 active=31328 mean=0.0000
+SHADOW tight 0
+TIME tight cpu 160 895292 981417 1034125
+TIME tight gpu 160 994042 2209917 3912208
+SENT tight 0
+DIFF group-vs-tight max=0 above8=0 active=31328 mean=0.0000
+DIFF tight max=0 above8=0 active=31328 mean=0.0000
+SHADOW glass 0
+TIME glass cpu 160 199667 230083 262375
+TIME glass gpu 160 682541 2106333 3354250
+SENT glass 256
+DIFF glass max=0 above8=0 active=22078 mean=0.0000
+SHADOW rust 0
+TIME rust cpu 160 41750 52000 58917
+TIME rust gpu 160 334875 535875 683625
+SENT rust 245760
+DIFF rust max=0 above8=0 active=61440 mean=0.0000
+SHADOW wgsl 0
+TIME wgsl cpu 160 42875 52917 56125
+TIME wgsl gpu 160 231083 393917 593125
+SENT wgsl 256
+DIFF wgsl max=0 above8=0 active=61440 mean=0.0000
+SHADOW text 0
+TIME text cpu 160 743666 782959 826750
+TIME text gpu 160 1288125 2236250 2557292
+SENT text 245760
+DIFF text max=0 above8=0 active=61440 mean=0.0000
+SHADOW wgsl12 0
+TIME wgsl12 cpu 160 21834 25667 42917
+TIME wgsl12 gpu 160 253459 362208 585542
+SENT wgsl12 3072
+DIFF wgsl12 max=0 above8=0 active=26448 mean=0.0000
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 1 filtered out; finished in 2.26s
+## e4
+SHADOW base 0
+TIME base cpu 160 2375 2833 6875
+TIME base gpu 160 209292 749625 1160708
+SENT base 0
+DIFF base max=0 above8=0 active=0 mean=0.0000
+SHADOW soft 0
+TIME soft cpu 160 31917 40417 50250
+TIME soft gpu 160 237584 483208 700792
+SENT soft 15372
+DIFF soft max=0 above8=0 active=29204 mean=0.0000
+SHADOW soft32 0
+TIME soft32 cpu 160 71042 95208 125375
+TIME soft32 gpu 160 256250 447667 589250
+SENT soft32 25232
+DIFF soft32 max=0 above8=0 active=40304 mean=0.0000
+SHADOW soft12 0
+TIME soft12 cpu 160 140583 179083 199792
+TIME soft12 gpu 160 351291 571916 661834
+SENT soft12 40320
+DIFF soft12 max=0 above8=0 active=47232 mean=0.0000
+SHADOW asym12 0
+TIME asym12 cpu 160 208000 235958 262000
+TIME asym12 gpu 160 451375 842625 1097417
+SENT asym12 53760
+DIFF asym12 max=0 above8=0 active=22788 mean=0.0000
+SHADOW inner12 0
+TIME inner12 cpu 160 159250 188709 204000
+TIME inner12 gpu 160 398542 819459 998834
+SENT inner12 26448
+DIFF inner12 max=0 above8=0 active=15000 mean=0.0000
+SHADOW pair12 0
+TIME pair12 cpu 160 358291 394500 436084
+TIME pair12 gpu 160 662042 1234250 1500167
+SENT pair12 102624
+DIFF pair12 max=0 above8=0 active=22788 mean=0.0000
+SHADOW group 0
+TIME group cpu 160 967000 1074833 1118041
+TIME group gpu 160 997667 3354583 4008708
+SENT group 0
+DIFF group max=0 above8=0 active=31328 mean=0.0000
+SHADOW tight 0
+TIME tight cpu 160 859542 978000 1022500
+TIME tight gpu 160 988791 2419834 4309417
+SENT tight 0
+DIFF group-vs-tight max=0 above8=0 active=31328 mean=0.0000
+DIFF tight max=0 above8=0 active=31328 mean=0.0000
+SHADOW glass 0
+TIME glass cpu 160 189959 231417 260500
+TIME glass gpu 160 693583 1508875 1640333
+SENT glass 256
+DIFF glass max=0 above8=0 active=22078 mean=0.0000
+SHADOW rust 0
+TIME rust cpu 160 41708 49667 52500
+TIME rust gpu 160 338291 576250 687167
+SENT rust 245760
+DIFF rust max=0 above8=0 active=61440 mean=0.0000
+SHADOW wgsl 0
+TIME wgsl cpu 160 42875 52209 67917
+TIME wgsl gpu 160 242667 382500 584250
+SENT wgsl 256
+DIFF wgsl max=0 above8=0 active=61440 mean=0.0000
+SHADOW text 0
+TIME text cpu 160 718542 775834 804792
+TIME text gpu 160 1154208 1863833 2521208
+SENT text 245760
+DIFF text max=0 above8=0 active=61440 mean=0.0000
+SHADOW wgsl12 0
+TIME wgsl12 cpu 160 21750 25083 30833
+TIME wgsl12 gpu 160 248041 442500 630708
+SENT wgsl12 3072
+DIFF wgsl12 max=0 above8=0 active=26448 mean=0.0000
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 1 filtered out; finished in 2.27s
+## b1
+SHADOW base 0
+TIME base cpu 80 25500 37750 52125
+TIME base gpu 80 258959 1152167 1761375
+SENT base 0
+DIFF base max=0 above8=0 active=0 mean=0.0000
+SHADOW group 0
+TIME group cpu 80 11610125 11956625 12391416
+TIME group gpu 80 3455667 5976625 7515917
+SENT group 0
+DIFF group max=0 above8=0 active=31328 mean=0.0000
+SHADOW tight 0
+TIME tight cpu 80 899750 958958 1001042
+TIME tight gpu 80 983708 2414833 3655542
+SENT tight 0
+DIFF group-vs-tight max=0 above8=0 active=31328 mean=0.0000
+DIFF tight max=0 above8=0 active=31328 mean=0.0000
+SHADOW rust 0
+TIME rust cpu 80 390250 439333 449500
+TIME rust gpu 80 1327000 2209250 2419042
+SENT rust 2457600
+DIFF rust max=0 above8=0 active=614400 mean=0.0000
+SHADOW wgsl 0
+TIME wgsl cpu 80 397042 436250 488291
+TIME wgsl gpu 80 291042 652791 1074542
+SENT wgsl 256
+DIFF wgsl max=0 above8=0 active=614400 mean=0.0000
+SHADOW text 0
+TIME text cpu 80 7156750 7308583 7342416
+TIME text gpu 80 9014834 9661583 10226042
+SENT text 2457600
+DIFF text max=0 above8=0 active=614400 mean=0.0000
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 1 filtered out; finished in 3.87s
+## b2
+SHADOW base 0
+TIME base cpu 80 21958 24416 31750
+TIME base gpu 80 155458 408792 693375
+SENT base 0
+DIFF base max=0 above8=0 active=0 mean=0.0000
+SHADOW group 0
+TIME group cpu 80 12224167 12666250 12971167
+TIME group gpu 80 3224292 6553292 7521334
+SENT group 0
+DIFF group max=0 above8=0 active=31328 mean=0.0000
+SHADOW tight 0
+TIME tight cpu 80 939542 1000458 1072667
+TIME tight gpu 80 1022000 2210375 6234125
+SENT tight 0
+DIFF group-vs-tight max=0 above8=0 active=31328 mean=0.0000
+DIFF tight max=0 above8=0 active=31328 mean=0.0000
+SHADOW rust 0
+TIME rust cpu 80 424792 441292 559666
+TIME rust gpu 80 1452333 2164958 5066041
+SENT rust 2457600
+DIFF rust max=0 above8=0 active=614400 mean=0.0000
+SHADOW wgsl 0
+TIME wgsl cpu 80 408750 445875 460708
+TIME wgsl gpu 80 286333 896375 1063708
+SENT wgsl 256
+DIFF wgsl max=0 above8=0 active=614400 mean=0.0000
+SHADOW text 0
+TIME text cpu 80 7077958 7282417 7411125
+TIME text gpu 80 8770584 9670084 9940125
+SENT text 2457600
+DIFF text max=0 above8=0 active=614400 mean=0.0000
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 1 filtered out; finished in 3.92s
+## b3
+SHADOW base 0
+TIME base cpu 80 22209 30125 41625
+TIME base gpu 80 176208 856917 1804208
+SENT base 0
+DIFF base max=0 above8=0 active=0 mean=0.0000
+SHADOW group 0
+TIME group cpu 80 11448375 11647833 11711250
+TIME group gpu 80 3181125 6548959 8006375
+SENT group 0
+DIFF group max=0 above8=0 active=31328 mean=0.0000
+SHADOW tight 0
+TIME tight cpu 80 868083 922208 933417
+TIME tight gpu 80 964791 1791083 3241750
+SENT tight 0
+DIFF group-vs-tight max=0 above8=0 active=31328 mean=0.0000
+DIFF tight max=0 above8=0 active=31328 mean=0.0000
+SHADOW rust 0
+TIME rust cpu 80 391833 436416 492958
+TIME rust gpu 80 1335333 2240916 2712000
+SENT rust 2457600
+DIFF rust max=0 above8=0 active=614400 mean=0.0000
+SHADOW wgsl 0
+TIME wgsl cpu 80 390542 426833 472959
+TIME wgsl gpu 80 298833 742916 1022250
+SENT wgsl 256
+DIFF wgsl max=0 above8=0 active=614400 mean=0.0000
+SHADOW text 0
+TIME text cpu 80 7111708 7243292 7267500
+TIME text gpu 80 8884000 9622167 9752250
+SENT text 2457600
+DIFF text max=0 above8=0 active=614400 mean=0.0000
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 1 filtered out; finished in 3.79s
+## b4
+SHADOW base 0
+TIME base cpu 80 21583 26000 31791
+TIME base gpu 80 168833 442208 1618875
+SENT base 0
+DIFF base max=0 above8=0 active=0 mean=0.0000
+SHADOW group 0
+TIME group cpu 80 11533833 11947875 13268542
+TIME group gpu 80 3273584 7425125 10406292
+SENT group 0
+DIFF group max=0 above8=0 active=31328 mean=0.0000
+SHADOW tight 0
+TIME tight cpu 80 913833 987583 1004625
+TIME tight gpu 80 983084 2304583 4163667
+SENT tight 0
+DIFF group-vs-tight max=0 above8=0 active=31328 mean=0.0000
+DIFF tight max=0 above8=0 active=31328 mean=0.0000
+SHADOW rust 0
+TIME rust cpu 80 387042 428083 472334
+TIME rust gpu 80 1313541 1851417 2620042
+SENT rust 2457600
+DIFF rust max=0 above8=0 active=614400 mean=0.0000
+SHADOW wgsl 0
+TIME wgsl cpu 80 395292 419667 462917
+TIME wgsl gpu 80 307000 758708 1113334
+SENT wgsl 256
+DIFF wgsl max=0 above8=0 active=614400 mean=0.0000
+SHADOW text 0
+TIME text cpu 80 7092042 7227458 7256083
+TIME text gpu 80 8678917 9544041 9858125
+SENT text 2457600
+DIFF text max=0 above8=0 active=614400 mean=0.0000
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 1 filtered out; finished in 3.82s
+## v1-off
+DIFF tiny-stable max=1 above8=0 active=61440 mean=0.0056
+DIFF tiny-stable max=1 above8=0 active=61440 mean=0.0056
+TIME tiny-stable sumie 160 198458 544041 883709
+TIME tiny-stable compute 160 541250 810584 1309625
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 1 filtered out; finished in 0.21s
+DIFF tiny-stream max=1 above8=0 active=61440 mean=0.0058
+DIFF tiny-stream max=1 above8=0 active=61440 mean=0.0089
+TIME tiny-stream sumie 160 288084 476959 726334
+TIME tiny-stream compute 160 423417 714792 967834
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 1 filtered out; finished in 0.20s
+DIFF layers4 max=2 above8=0 active=61440 mean=0.0096
+DIFF layers4 max=2 above8=0 active=61440 mean=0.0102
+TIME layers4 sumie 160 524166 858584 952833
+TIME layers4 compute 160 442625 686709 902583
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 1 filtered out; finished in 0.25s
+DIFF layers16 max=6 above8=0 active=61440 mean=0.0128
+DIFF layers16 max=6 above8=0 active=61440 mean=0.0149
+TIME layers16 sumie 160 1559583 2066833 2717583
+TIME layers16 compute 160 670875 1152250 1408625
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 1 filtered out; finished in 0.49s
+## v1-admission
+DIFF tiny-stable max=1 above8=0 active=61440 mean=0.0056
+DIFF tiny-stable max=1 above8=0 active=61440 mean=0.0056
+TIME tiny-stable sumie 160 186208 329875 511666
+TIME tiny-stable compute 160 419750 704625 835666
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 1 filtered out; finished in 0.18s
+DIFF tiny-stream max=1 above8=0 active=61440 mean=0.0058
+DIFF tiny-stream max=1 above8=0 active=61440 mean=0.0089
+TIME tiny-stream sumie 160 279666 516334 654291
+TIME tiny-stream compute 160 421125 540250 730750
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 1 filtered out; finished in 0.20s
+DIFF layers4 max=2 above8=0 active=61440 mean=0.0096
+DIFF layers4 max=2 above8=0 active=61440 mean=0.0102
+TIME layers4 sumie 160 478834 793834 888083
+TIME layers4 compute 160 433958 688500 889667
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 1 filtered out; finished in 0.24s
+DIFF layers16 max=6 above8=0 active=61440 mean=0.0128
+DIFF layers16 max=6 above8=0 active=61440 mean=0.0149
+TIME layers16 sumie 160 1352125 1844958 2283250
+TIME layers16 compute 160 611542 1070583 1439042
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 1 filtered out; finished in 0.45s
+## v1-compact
+DIFF tiny-stable max=1 above8=0 active=61440 mean=0.0056
+DIFF tiny-stable max=1 above8=0 active=61440 mean=0.0056
+TIME tiny-stable sumie 160 187375 386791 542416
+TIME tiny-stable compute 160 424000 531125 797750
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 1 filtered out; finished in 0.18s
+DIFF tiny-stream max=1 above8=0 active=61440 mean=0.0058
+DIFF tiny-stream max=1 above8=0 active=61440 mean=0.0089
+TIME tiny-stream sumie 160 356500 1509334 1973041
+TIME tiny-stream compute 160 606708 1364084 1911291
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 1 filtered out; finished in 0.29s
+DIFF layers4 max=2 above8=0 active=61440 mean=0.0096
+DIFF layers4 max=2 above8=0 active=61440 mean=0.0102
+TIME layers4 sumie 160 498000 848750 1283500
+TIME layers4 compute 160 433958 730792 860042
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 1 filtered out; finished in 0.25s
+DIFF layers16 max=6 above8=0 active=61440 mean=0.0128
+DIFF layers16 max=6 above8=0 active=61440 mean=0.0149
+TIME layers16 sumie 160 1546167 2316417 3640375
+TIME layers16 compute 160 697833 1538833 3774792
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 1 filtered out; finished in 0.53s
+## v1-both
+DIFF tiny-stable max=1 above8=0 active=61440 mean=0.0056
+DIFF tiny-stable max=1 above8=0 active=61440 mean=0.0056
+TIME tiny-stable sumie 160 183750 274291 460584
+TIME tiny-stable compute 160 411375 584583 921417
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 1 filtered out; finished in 0.17s
+DIFF tiny-stream max=1 above8=0 active=61440 mean=0.0058
+DIFF tiny-stream max=1 above8=0 active=61440 mean=0.0089
+TIME tiny-stream sumie 160 278125 406167 713458
+TIME tiny-stream compute 160 425208 676833 834417
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 1 filtered out; finished in 0.20s
+DIFF layers4 max=2 above8=0 active=61440 mean=0.0096
+DIFF layers4 max=2 above8=0 active=61440 mean=0.0102
+TIME layers4 sumie 160 467917 716250 915042
+TIME layers4 compute 160 430500 656333 793375
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 1 filtered out; finished in 0.24s
+DIFF layers16 max=6 above8=0 active=61440 mean=0.0128
+DIFF layers16 max=6 above8=0 active=61440 mean=0.0149
+TIME layers16 sumie 160 1312083 1736792 1906333
+TIME layers16 compute 160 639208 951292 1271959
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 1 filtered out; finished in 0.44s
+## v2-off
+DIFF tiny-stable max=1 above8=0 active=61440 mean=0.0056
+DIFF tiny-stable max=1 above8=0 active=61440 mean=0.0056
+TIME tiny-stable sumie 160 183209 333375 421750
+TIME tiny-stable compute 160 412334 568667 741250
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 1 filtered out; finished in 0.18s
+DIFF tiny-stream max=1 above8=0 active=61440 mean=0.0058
+DIFF tiny-stream max=1 above8=0 active=61440 mean=0.0089
+TIME tiny-stream sumie 160 287541 531500 697916
+TIME tiny-stream compute 160 419917 569167 780042
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 1 filtered out; finished in 0.20s
+DIFF layers4 max=2 above8=0 active=61440 mean=0.0096
+DIFF layers4 max=2 above8=0 active=61440 mean=0.0102
+TIME layers4 sumie 160 506375 825208 927750
+TIME layers4 compute 160 432000 639625 792584
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 1 filtered out; finished in 0.25s
+DIFF layers16 max=6 above8=0 active=61440 mean=0.0128
+DIFF layers16 max=6 above8=0 active=61440 mean=0.0149
+TIME layers16 sumie 160 1547125 2036708 2549833
+TIME layers16 compute 160 673042 1225209 1387500
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 1 filtered out; finished in 0.50s
+## v2-admission
+DIFF tiny-stable max=1 above8=0 active=61440 mean=0.0056
+DIFF tiny-stable max=1 above8=0 active=61440 mean=0.0056
+TIME tiny-stable sumie 160 186208 304750 485584
+TIME tiny-stable compute 160 421917 598792 728000
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 1 filtered out; finished in 0.18s
+DIFF tiny-stream max=1 above8=0 active=61440 mean=0.0058
+DIFF tiny-stream max=1 above8=0 active=61440 mean=0.0089
+TIME tiny-stream sumie 160 280791 472542 643333
+TIME tiny-stream compute 160 425250 736292 881000
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 1 filtered out; finished in 0.20s
+DIFF layers4 max=2 above8=0 active=61440 mean=0.0096
+DIFF layers4 max=2 above8=0 active=61440 mean=0.0102
+TIME layers4 sumie 160 479042 688833 984625
+TIME layers4 compute 160 427792 604500 777417
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 1 filtered out; finished in 0.24s
+DIFF layers16 max=6 above8=0 active=61440 mean=0.0128
+DIFF layers16 max=6 above8=0 active=61440 mean=0.0149
+TIME layers16 sumie 160 1326083 1652083 1911333
+TIME layers16 compute 160 613917 996917 1132417
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 1 filtered out; finished in 0.44s
+## v2-compact
+DIFF tiny-stable max=1 above8=0 active=61440 mean=0.0056
+DIFF tiny-stable max=1 above8=0 active=61440 mean=0.0056
+TIME tiny-stable sumie 160 187959 324750 496958
+TIME tiny-stable compute 160 415875 644042 731334
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 1 filtered out; finished in 0.18s
+DIFF tiny-stream max=1 above8=0 active=61440 mean=0.0058
+DIFF tiny-stream max=1 above8=0 active=61440 mean=0.0089
+TIME tiny-stream sumie 160 289959 547708 779917
+TIME tiny-stream compute 160 422208 548708 761167
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 1 filtered out; finished in 0.20s
+DIFF layers4 max=2 above8=0 active=61440 mean=0.0096
+DIFF layers4 max=2 above8=0 active=61440 mean=0.0102
+TIME layers4 sumie 160 504542 821542 1104916
+TIME layers4 compute 160 440625 654208 961000
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 1 filtered out; finished in 0.25s
+DIFF layers16 max=6 above8=0 active=61440 mean=0.0128
+DIFF layers16 max=6 above8=0 active=61440 mean=0.0149
+TIME layers16 sumie 160 1569834 3003375 3986500
+TIME layers16 compute 160 682083 1679791 2420875
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 1 filtered out; finished in 0.54s
+## v2-both
+DIFF tiny-stable max=1 above8=0 active=61440 mean=0.0056
+DIFF tiny-stable max=1 above8=0 active=61440 mean=0.0056
+TIME tiny-stable sumie 160 194084 459625 1069750
+TIME tiny-stable compute 160 475667 801416 1446750
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 1 filtered out; finished in 0.20s
+DIFF tiny-stream max=1 above8=0 active=61440 mean=0.0058
+DIFF tiny-stream max=1 above8=0 active=61440 mean=0.0089
+TIME tiny-stream sumie 160 279000 634125 739625
+TIME tiny-stream compute 160 424667 632500 770792
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 1 filtered out; finished in 0.20s
+DIFF layers4 max=2 above8=0 active=61440 mean=0.0096
+DIFF layers4 max=2 above8=0 active=61440 mean=0.0102
+TIME layers4 sumie 160 481416 809375 976708
+TIME layers4 compute 160 440666 746458 912042
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 1 filtered out; finished in 0.24s
+DIFF layers16 max=6 above8=0 active=61440 mean=0.0128
+DIFF layers16 max=6 above8=0 active=61440 mean=0.0149
+TIME layers16 sumie 160 1357583 1984625 2721500
+TIME layers16 compute 160 641375 1303833 3123833
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 1 filtered out; finished in 0.48s
+## v3-off
+DIFF tiny-stable max=1 above8=0 active=61440 mean=0.0056
+DIFF tiny-stable max=1 above8=0 active=61440 mean=0.0056
+TIME tiny-stable sumie 160 186500 380750 527750
+TIME tiny-stable compute 160 419916 631083 769542
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 1 filtered out; finished in 0.18s
+DIFF tiny-stream max=1 above8=0 active=61440 mean=0.0058
+DIFF tiny-stream max=1 above8=0 active=61440 mean=0.0089
+TIME tiny-stream sumie 160 288833 583417 818125
+TIME tiny-stream compute 160 421625 587041 783083
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 1 filtered out; finished in 0.20s
+DIFF layers4 max=2 above8=0 active=61440 mean=0.0096
+DIFF layers4 max=2 above8=0 active=61440 mean=0.0102
+TIME layers4 sumie 160 508208 742750 959208
+TIME layers4 compute 160 431709 636041 826000
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 1 filtered out; finished in 0.25s
+DIFF layers16 max=6 above8=0 active=61440 mean=0.0128
+DIFF layers16 max=6 above8=0 active=61440 mean=0.0149
+TIME layers16 sumie 160 1525458 1985792 2542291
+TIME layers16 compute 160 663417 1101458 1229500
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 1 filtered out; finished in 0.48s
+## v3-admission
+DIFF tiny-stable max=1 above8=0 active=61440 mean=0.0056
+DIFF tiny-stable max=1 above8=0 active=61440 mean=0.0056
+TIME tiny-stable sumie 160 187458 417041 512041
+TIME tiny-stable compute 160 447083 671375 790500
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 1 filtered out; finished in 0.19s
+DIFF tiny-stream max=1 above8=0 active=61440 mean=0.0058
+DIFF tiny-stream max=1 above8=0 active=61440 mean=0.0089
+TIME tiny-stream sumie 160 297625 592250 768125
+TIME tiny-stream compute 160 456333 744000 936792
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 1 filtered out; finished in 0.21s
+DIFF layers4 max=2 above8=0 active=61440 mean=0.0096
+DIFF layers4 max=2 above8=0 active=61440 mean=0.0102
+TIME layers4 sumie 160 666041 1625416 2663875
+TIME layers4 compute 160 688834 1295833 1573209
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 1 filtered out; finished in 0.34s
+DIFF layers16 max=6 above8=0 active=61440 mean=0.0128
+DIFF layers16 max=6 above8=0 active=61440 mean=0.0149
+TIME layers16 sumie 160 1307500 1672583 2029625
+TIME layers16 compute 160 650125 1088125 1363292
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 1 filtered out; finished in 0.45s
+## v3-compact
+DIFF tiny-stable max=1 above8=0 active=61440 mean=0.0056
+DIFF tiny-stable max=1 above8=0 active=61440 mean=0.0056
+TIME tiny-stable sumie 160 186750 268333 487125
+TIME tiny-stable compute 160 418083 530417 790459
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 1 filtered out; finished in 0.18s
+DIFF tiny-stream max=1 above8=0 active=61440 mean=0.0058
+DIFF tiny-stream max=1 above8=0 active=61440 mean=0.0089
+TIME tiny-stream sumie 160 283708 428584 665542
+TIME tiny-stream compute 160 419167 649708 783834
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 1 filtered out; finished in 0.20s
+DIFF layers4 max=2 above8=0 active=61440 mean=0.0096
+DIFF layers4 max=2 above8=0 active=61440 mean=0.0102
+TIME layers4 sumie 160 488916 819333 982792
+TIME layers4 compute 160 427833 751375 812583
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 1 filtered out; finished in 0.25s
+DIFF layers16 max=6 above8=0 active=61440 mean=0.0128
+DIFF layers16 max=6 above8=0 active=61440 mean=0.0149
+TIME layers16 sumie 160 1489709 1994042 2321416
+TIME layers16 compute 160 626542 1146041 1567833
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 1 filtered out; finished in 0.48s
+## v3-both
+DIFF tiny-stable max=1 above8=0 active=61440 mean=0.0056
+DIFF tiny-stable max=1 above8=0 active=61440 mean=0.0056
+TIME tiny-stable sumie 160 229459 697291 1207541
+TIME tiny-stable compute 160 630917 970250 1434583
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 1 filtered out; finished in 0.24s
+DIFF tiny-stream max=1 above8=0 active=61440 mean=0.0058
+DIFF tiny-stream max=1 above8=0 active=61440 mean=0.0089
+TIME tiny-stream sumie 160 280458 561625 756709
+TIME tiny-stream compute 160 428542 714334 875458
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 1 filtered out; finished in 0.21s
+DIFF layers4 max=2 above8=0 active=61440 mean=0.0096
+DIFF layers4 max=2 above8=0 active=61440 mean=0.0102
+TIME layers4 sumie 160 452625 732959 862333
+TIME layers4 compute 160 421959 572458 767417
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 1 filtered out; finished in 0.23s
+DIFF layers16 max=6 above8=0 active=61440 mean=0.0128
+DIFF layers16 max=6 above8=0 active=61440 mean=0.0149
+TIME layers16 sumie 160 1295500 1868458 2303583
+TIME layers16 compute 160 653542 921250 1423125
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 1 filtered out; finished in 0.44s
+## v4-off
+DIFF tiny-stable max=1 above8=0 active=61440 mean=0.0056
+DIFF tiny-stable max=1 above8=0 active=61440 mean=0.0056
+TIME tiny-stable sumie 160 195750 553458 1123166
+TIME tiny-stable compute 160 512292 730041 1137334
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 1 filtered out; finished in 0.21s
+DIFF tiny-stream max=1 above8=0 active=61440 mean=0.0058
+DIFF tiny-stream max=1 above8=0 active=61440 mean=0.0089
+TIME tiny-stream sumie 160 295209 503584 695333
+TIME tiny-stream compute 160 449542 742916 787000
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 1 filtered out; finished in 0.21s
+DIFF layers4 max=2 above8=0 active=61440 mean=0.0096
+DIFF layers4 max=2 above8=0 active=61440 mean=0.0102
+TIME layers4 sumie 160 552916 957333 1850208
+TIME layers4 compute 160 466625 809291 2086125
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 1 filtered out; finished in 0.27s
+DIFF layers16 max=6 above8=0 active=61440 mean=0.0128
+DIFF layers16 max=6 above8=0 active=61440 mean=0.0149
+TIME layers16 sumie 160 1544583 2081084 2441084
+TIME layers16 compute 160 672416 1265250 1499667
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 1 filtered out; finished in 0.51s
+## v4-admission
+DIFF tiny-stable max=1 above8=0 active=61440 mean=0.0056
+DIFF tiny-stable max=1 above8=0 active=61440 mean=0.0056
+TIME tiny-stable sumie 160 186708 409209 523167
+TIME tiny-stable compute 160 419125 574833 774625
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 1 filtered out; finished in 0.18s
+DIFF tiny-stream max=1 above8=0 active=61440 mean=0.0058
+DIFF tiny-stream max=1 above8=0 active=61440 mean=0.0089
+TIME tiny-stream sumie 160 278250 504583 601000
+TIME tiny-stream compute 160 416709 552833 767542
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 1 filtered out; finished in 0.20s
+DIFF layers4 max=2 above8=0 active=61440 mean=0.0096
+DIFF layers4 max=2 above8=0 active=61440 mean=0.0102
+TIME layers4 sumie 160 467292 734208 998375
+TIME layers4 compute 160 422167 693709 829125
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 1 filtered out; finished in 0.24s
+DIFF layers16 max=6 above8=0 active=61440 mean=0.0128
+DIFF layers16 max=6 above8=0 active=61440 mean=0.0149
+TIME layers16 sumie 160 1330000 1847750 2034292
+TIME layers16 compute 160 633208 987417 1331625
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 1 filtered out; finished in 0.44s
+## v4-compact
+DIFF tiny-stable max=1 above8=0 active=61440 mean=0.0056
+DIFF tiny-stable max=1 above8=0 active=61440 mean=0.0056
+TIME tiny-stable sumie 160 184250 319500 512541
+TIME tiny-stable compute 160 409292 562750 766542
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 1 filtered out; finished in 0.18s
+DIFF tiny-stream max=1 above8=0 active=61440 mean=0.0058
+DIFF tiny-stream max=1 above8=0 active=61440 mean=0.0089
+TIME tiny-stream sumie 160 276916 526167 718625
+TIME tiny-stream compute 160 416458 577417 737750
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 1 filtered out; finished in 0.19s
+DIFF layers4 max=2 above8=0 active=61440 mean=0.0096
+DIFF layers4 max=2 above8=0 active=61440 mean=0.0102
+TIME layers4 sumie 160 496250 794292 1025125
+TIME layers4 compute 160 425750 706292 834125
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 1 filtered out; finished in 0.25s
+DIFF layers16 max=6 above8=0 active=61440 mean=0.0128
+DIFF layers16 max=6 above8=0 active=61440 mean=0.0149
+TIME layers16 sumie 160 1505666 1947250 2624625
+TIME layers16 compute 160 610292 1078333 1701166
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 1 filtered out; finished in 0.47s
+## v4-both
+DIFF tiny-stable max=1 above8=0 active=61440 mean=0.0056
+DIFF tiny-stable max=1 above8=0 active=61440 mean=0.0056
+TIME tiny-stable sumie 160 185792 405625 520625
+TIME tiny-stable compute 160 414917 555375 736417
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 1 filtered out; finished in 0.18s
+DIFF tiny-stream max=1 above8=0 active=61440 mean=0.0058
+DIFF tiny-stream max=1 above8=0 active=61440 mean=0.0089
+TIME tiny-stream sumie 160 277500 395792 645583
+TIME tiny-stream compute 160 421250 672625 752584
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 1 filtered out; finished in 0.20s
+DIFF layers4 max=2 above8=0 active=61440 mean=0.0096
+DIFF layers4 max=2 above8=0 active=61440 mean=0.0102
+TIME layers4 sumie 160 454833 710417 821708
+TIME layers4 compute 160 423542 582292 813958
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 1 filtered out; finished in 0.23s
+DIFF layers16 max=6 above8=0 active=61440 mean=0.0128
+DIFF layers16 max=6 above8=0 active=61440 mean=0.0149
+TIME layers16 sumie 160 1295708 1695667 2118042
+TIME layers16 compute 160 595041 1072833 1423459
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 1 filtered out; finished in 0.43s

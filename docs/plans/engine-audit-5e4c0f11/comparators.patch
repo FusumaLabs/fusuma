@@ -1,0 +1,326 @@
+diff --git a/Cargo.lock b/Cargo.lock
+index 3f9a2bff..360b5651 100644
+--- a/Cargo.lock
++++ b/Cargo.lock
+@@ -1304,7 +1304,7 @@ dependencies = [
+  "hashbrown 0.17.2",
+  "linebender_resource_handle",
+  "parlance",
+- "read-fonts",
++ "read-fonts 0.46.0",
+  "smallvec",
+ ]
+ 
+@@ -1652,6 +1652,17 @@ version = "0.3.34"
+ source = "registry+https://github.com/rust-lang/crates.io-index"
+ checksum = "92d699e522242e69e3003b94ecc1f960f3a5e015aa7c5d7486e65ad01dd94f5e"
+ 
++[[package]]
++name = "futures-intrusive"
++version = "0.5.0"
++source = "registry+https://github.com/rust-lang/crates.io-index"
++checksum = "1d930c203dd0b6ff06e0201a4a2fe9149b43c684fd4420555b26d21b1a02956f"
++dependencies = [
++ "futures-core",
++ "lock_api",
++ "parking_lot",
++]
++
+ [[package]]
+ name = "futures-io"
+ version = "0.3.34"
+@@ -1758,7 +1769,7 @@ dependencies = [
+  "log",
+  "peniko",
+  "png",
+- "skrifa",
++ "skrifa 0.49.0",
+  "smallvec",
+  "vello_common",
+ ]
+@@ -1805,6 +1816,7 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
+ checksum = "6b17e70c989c36bad147b27a58d148c0741c51448aa5653436547323e524d0ab"
+ dependencies = [
+  "euclid",
++ "svg_fmt",
+ ]
+ 
+ [[package]]
+@@ -1828,7 +1840,7 @@ dependencies = [
+  "bitflags 2.13.3",
+  "bytemuck",
+  "core_maths",
+- "read-fonts",
++ "read-fonts 0.46.0",
+  "smallvec",
+  "spin",
+  "yoke",
+@@ -2476,7 +2488,7 @@ dependencies = [
+  "naga-types",
+  "num-traits",
+  "once_cell",
+- "rustc-hash",
++ "rustc-hash 1.1.0",
+  "spirv",
+  "thiserror 2.0.27",
+  "unicode-ident",
+@@ -2490,7 +2502,7 @@ checksum = "14474170feb673cfb18b3565111a9869797cc1d290fb9ec969c53f5e1e231c6d"
+ dependencies = [
+  "hashbrown 0.17.2",
+  "indexmap",
+- "rustc-hash",
++ "rustc-hash 1.1.0",
+  "thiserror 2.0.27",
+ ]
+ 
+@@ -2551,9 +2563,9 @@ dependencies = [
+ 
+ [[package]]
+ name = "num_enum"
+-version = "0.7.7"
++version = "0.7.6"
+ source = "registry+https://github.com/rust-lang/crates.io-index"
+-checksum = "3366ff2f9d8e9a371fafcbf03e1b747312f1f0cbdb188bfab2dd17e97f825a24"
++checksum = "5d0bca838442ec211fa11de3a8b0e0e8f3a4522575b5c4c06ed722e005036f26"
+ dependencies = [
+  "num_enum_derive",
+  "rustversion",
+@@ -2561,14 +2573,14 @@ dependencies = [
+ 
+ [[package]]
+ name = "num_enum_derive"
+-version = "0.7.7"
++version = "0.7.6"
+ source = "registry+https://github.com/rust-lang/crates.io-index"
+-checksum = "b91242475ccaa0ffebbaf838d3d463cb942504f3300d4db21288b8b9adefea68"
++checksum = "680998035259dcfcafe653688bf2aa6d3e2dc05e98be6ab46afb089dc84f1df8"
+ dependencies = [
+  "proc-macro-crate",
+  "proc-macro2",
+  "quote",
+- "syn 3.0.12",
++ "syn 2.0.119",
+ ]
+ 
+ [[package]]
+@@ -3020,7 +3032,7 @@ dependencies = [
+  "parlance",
+  "parley_data",
+  "parley_emoji",
+- "skrifa",
++ "skrifa 0.49.0",
+ ]
+ 
+ [[package]]
+@@ -3352,6 +3364,20 @@ dependencies = [
+  "yoke",
+ ]
+ 
++[[package]]
++name = "read-fonts"
++version = "0.47.0"
++source = "registry+https://github.com/rust-lang/crates.io-index"
++checksum = "a39d2f8f681030a7bcbbcf3e8568775ac2393afd51401a2e2133ee89e3953897"
++dependencies = [
++ "bytemuck",
++ "foldhash 0.2.0",
++ "font-types",
++ "once_cell",
++ "smallvec",
++ "yoke",
++]
++
+ [[package]]
+ name = "redox_syscall"
+ version = "0.4.1"
+@@ -3420,6 +3446,12 @@ version = "1.1.0"
+ source = "registry+https://github.com/rust-lang/crates.io-index"
+ checksum = "08d43f7aa6b08d49f382cde6a7982047c3426db949b1424bc4b7ec9ae12c6ce2"
+ 
++[[package]]
++name = "rustc-hash"
++version = "2.1.5"
++source = "registry+https://github.com/rust-lang/crates.io-index"
++checksum = "2af34bff64b5830c0d8e220b4e63492bc310b6abc7a97cd7dd4e28899b98ffbf"
++
+ [[package]]
+ name = "rustc_version"
+ version = "0.4.1"
+@@ -3631,7 +3663,20 @@ dependencies = [
+  "bytemuck",
+  "core_maths",
+  "once_cell",
+- "read-fonts",
++ "read-fonts 0.46.0",
++ "smallvec",
++ "yoke",
++]
++
++[[package]]
++name = "skrifa"
++version = "0.50.0"
++source = "registry+https://github.com/rust-lang/crates.io-index"
++checksum = "e85ba678a6023a063d0a78c8770f1c166674ef46af13523d05eff67430f79dfe"
++dependencies = [
++ "bytemuck",
++ "once_cell",
++ "read-fonts 0.47.0",
+  "smallvec",
+  "yoke",
+ ]
+@@ -3776,12 +3821,18 @@ dependencies = [
+  "log",
+  "png",
+  "pollster",
+- "skrifa",
++ "skrifa 0.49.0",
+  "vello-oracle",
+  "vello_cpu",
+  "wgpu",
+ ]
+ 
++[[package]]
++name = "svg_fmt"
++version = "0.4.5"
++source = "registry+https://github.com/rust-lang/crates.io-index"
++checksum = "0193cc4331cfd2f3d2011ef287590868599a2f33c3e69bc22c1a3d3acf9e02fb"
++
+ [[package]]
+ name = "syn"
+ version = "2.0.119"
+@@ -3817,10 +3868,11 @@ dependencies = [
+ 
+ [[package]]
+ name = "taffy"
+-version = "0.15.1"
++version = "0.16.1"
+ source = "registry+https://github.com/rust-lang/crates.io-index"
+-checksum = "31f7bd2d97198df05186f93a3a3c306845f40e8b3c22bf9279cdd7e5cf5fea7d"
++checksum = "0540afe6467b1fe9ac55f748212d517f3ae349e77c00aaafb3e57095576c2c8b"
+ dependencies = [
++ "rustc-hash 2.1.5",
+  "serde",
+  "slotmap",
+  "smallvec",
+@@ -4116,6 +4168,25 @@ dependencies = [
+  "wasm-bindgen",
+ ]
+ 
++[[package]]
++name = "vello"
++version = "0.12.1"
++source = "registry+https://github.com/rust-lang/crates.io-index"
++checksum = "84afccdc4b167bcaceb71833070c7429d6903773bab2d05735506efdff77152d"
++dependencies = [
++ "bytemuck",
++ "futures-intrusive",
++ "log",
++ "peniko",
++ "png",
++ "skrifa 0.50.0",
++ "static_assertions",
++ "thiserror 2.0.27",
++ "vello_encoding",
++ "vello_shaders",
++ "wgpu",
++]
++
+ [[package]]
+ name = "vello-oracle"
+ version = "0.4.0"
+@@ -4130,6 +4201,7 @@ dependencies = [
+  "glifo",
+  "pollster",
+  "sumie",
++ "vello",
+  "vello_common",
+  "vello_cpu",
+  "vello_gpu",
+@@ -4173,6 +4245,20 @@ dependencies = [
+  "vello_common",
+ ]
+ 
++[[package]]
++name = "vello_encoding"
++version = "0.12.1"
++source = "registry+https://github.com/rust-lang/crates.io-index"
++checksum = "ab70f080aabe06f8cba8283491fff132e0d1c5aede9f2d7e8b2d40c9c4a5f6fb"
++dependencies = [
++ "bytemuck",
++ "guillotiere",
++ "hashbrown 0.17.2",
++ "peniko",
++ "skrifa 0.50.0",
++ "smallvec",
++]
++
+ [[package]]
+ name = "vello_gpu"
+ version = "0.4.0"
+@@ -4202,6 +4288,19 @@ dependencies = [
+  "wgsl-types",
+ ]
+ 
++[[package]]
++name = "vello_shaders"
++version = "0.12.1"
++source = "registry+https://github.com/rust-lang/crates.io-index"
++checksum = "8fdaff6a2d0c6649be17a2a454ad38323f5e733c7c9a8ec43f857232d5cd6df8"
++dependencies = [
++ "bytemuck",
++ "log",
++ "naga",
++ "thiserror 2.0.27",
++ "vello_encoding",
++]
++
+ [[package]]
+ name = "version_check"
+ version = "0.9.5"
+@@ -4490,7 +4589,7 @@ dependencies = [
+  "portable-atomic",
+  "profiling",
+  "raw-window-handle",
+- "rustc-hash",
++ "rustc-hash 1.1.0",
+  "smallvec",
+  "thiserror 2.0.27",
+  "wgpu-core-deps-apple",
+diff --git a/crates/fusuma-ui/Cargo.toml b/crates/fusuma-ui/Cargo.toml
+index 9f0e60e7..9734b1b6 100644
+--- a/crates/fusuma-ui/Cargo.toml
++++ b/crates/fusuma-ui/Cargo.toml
+@@ -41,7 +41,7 @@ unicode-segmentation.workspace = true
+ sumie = { workspace = true, features = ["alloc"] }
+ fusuma-fonts = { workspace = true, default-features = false }
+ # The oracle of the layout tests: the same trees laid out by Taffy (CSS flexbox, checked against browsers) must agree with ours.
+-taffy = { version = "0.15", default-features = false, features = ["std", "taffy_tree", "flexbox", "grid"] }
++taffy = { version = "=0.16.1", default-features = false, features = ["std", "taffy_tree", "flexbox", "grid"] }
+ allocation-counter = "0.8.1"
+ 
+ [lints]
+diff --git a/crates/tsubo/Cargo.toml b/crates/tsubo/Cargo.toml
+index 345344e0..dec09e89 100644
+--- a/crates/tsubo/Cargo.toml
++++ b/crates/tsubo/Cargo.toml
+@@ -14,7 +14,7 @@ categories = ["gui", "embedded", "no-std::no-alloc"]
+ 
+ [dev-dependencies]
+ # The oracle of `tests/taffy_oracle.rs` only: the crate itself depends on nothing.
+-taffy = { version = "0.15", default-features = false, features = ["std", "taffy_tree", "flexbox", "grid"] }
++taffy = { version = "=0.16.1", default-features = false, features = ["std", "taffy_tree", "flexbox", "grid"] }
+ 
+ [lints]
+ workspace = true
+diff --git a/crates/vello-oracle/Cargo.toml b/crates/vello-oracle/Cargo.toml
+index 4f73aee6..bfe5e558 100644
+--- a/crates/vello-oracle/Cargo.toml
++++ b/crates/vello-oracle/Cargo.toml
+@@ -37,6 +37,7 @@ glifo = { version = "0.5", default-features = false, features = ["std"], optiona
+ sumie = { workspace = true, optional = true }
+ 
+ [dev-dependencies]
++vello = "=0.12.1"
+ fusuma = { workspace = true, features = ["std", "sumie", "text", "fonts-fusuma"] }
+ fusuma-gallery = { path = "../../examples/gallery" }
+ fusuma-fonts = { workspace = true, features = ["preset-fusuma"] }

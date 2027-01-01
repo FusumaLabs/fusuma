@@ -1,0 +1,111 @@
+diff --git a/crates/tsubo/tests/walk.rs b/crates/tsubo/tests/walk.rs
+index 01410d96..3c923534 100644
+--- a/crates/tsubo/tests/walk.rs
++++ b/crates/tsubo/tests/walk.rs
+@@ -2425,18 +2425,20 @@ fn speed_of_dense_grid_median() {
+         core::mem::size_of::<Option<DenseEntry<usize>>>()
+     );
+     for (name, n, dense, backfill, row_spans, indexed) in [
+-        ("plain-matched", 6400, false, true, true, false),
+-        ("dense-ordered", 6400, true, false, false, false),
+-        ("dense-holes-fallback", 6400, true, true, true, false),
+-        ("dense-holes-indexed", 1600, true, true, true, true),
+-        ("dense-holes-indexed", 6400, true, true, true, true),
++        ("span2", 400, true, true, false, true),
++        ("span2", 800, true, true, false, true),
++        ("span2", 1600, true, true, false, true),
++        ("span2", 3200, true, true, false, true),
++        ("span2", 6400, true, true, false, true),
++        ("span2-no-index", 6400, true, true, false, false),
++        ("span2-four-cols", 6400, true, true, false, true),
+     ] {
+         let mut tree = Tree::new();
+         tree.rows = vec![0; n * 2];
+         let root = tree.add(
+             None,
+             Style {
+-                cols: 4,
++                cols: if name == "span2-four-cols" { 4 } else { 3 },
+                 dense,
+                 width: Length::Fixed(400),
+                 align: CrossAlign::Stretch,
+@@ -2455,7 +2457,7 @@ fn speed_of_dense_grid_median() {
+                     } else {
+                         Length::Fixed(10 + (k % 3) as u32)
+                     },
+-                    span: if backfill { [3, 2, 1][k % 3] } else { 1 },
++                    span: if backfill { 2 } else { 1 },
+                     row_span: if row_spans && k % 5 == 0 { 2 } else { 1 },
+                     ..Style::DEFAULT
+                 },
+diff --git a/crates/tsubo/tests/wrap_oracle.rs b/crates/tsubo/tests/wrap_oracle.rs
+index 4662e6d5..a4097005 100644
+--- a/crates/tsubo/tests/wrap_oracle.rs
++++ b/crates/tsubo/tests/wrap_oracle.rs
+@@ -906,6 +906,8 @@ fn rows_that_wrap_agree_with_taffys_flex_wrap() {
+ 
+ #[test]
+ fn grids_agree_with_taffys_css_grid() {
++    let mut split = [[0usize; 3]; 2];
++    let (mut exact, mut one, mut narrowed_cases, mut max_delta) = (0, 0, 0, 0);
+     let (seed, cases) = plan();
+     let mut r = Rng(seed);
+     let (mut bad, mut first) = (0u32, String::new());
+@@ -1061,6 +1063,32 @@ fn grids_agree_with_taffys_css_grid() {
+             .unwrap();
+         taffy.compute_layout(root, t::Size::MAX_CONTENT).unwrap();
+         let (a, b) = (ours.run(), read(&taffy, &ids));
++        let delta = a
++            .iter()
++            .zip(&b)
++            .map(|(x, y)| {
++                [
++                    x.x.abs_diff(y.x),
++                    x.y.abs_diff(y.y),
++                    u32::from(x.w.abs_diff(y.w)),
++                    u32::from(x.h.abs_diff(y.h)),
++                ]
++                .into_iter()
++                .max()
++                .unwrap()
++            })
++            .max()
++            .unwrap_or(0);
++        exact += usize::from(delta == 0);
++        one += usize::from(delta <= 1);
++        max_delta = max_delta.max(delta);
++        let narrow = usize::from(
++            kids.iter()
++                .zip(a.iter().zip(&b))
++                .any(|(k, (a, b))| a.w < b.w && b.w >= k.0),
++        );
++        narrowed_cases += narrow;
++        split[narrow][delta.min(2) as usize] += 1;
+         let same = kids.iter().zip(a.iter().zip(&b)).all(|(k, (a, b))| {
+             // A child wider than its cell: ours is narrowed to the cell, CSS lets it spill (past both edges for `center`), so only
+             // where it starts is compared, and not at all when it is placed in the middle or at the end.
+@@ -1083,7 +1111,9 @@ fn grids_agree_with_taffys_css_grid() {
+             bad += 1;
+         }
+     }
+-    eprintln!("{bad} of {cases} grids differ (seed {seed})");
++    eprintln!(
++        "{bad} of {cases} grids differ (seed {seed}) exact={exact} within_one={one} narrowed_cases={narrowed_cases} max_delta={max_delta} split={split:?} first={first}"
++    );
+     // Known, as in `fusuma-ui`'s oracle: about 1 in 50 000 grids with several auto columns and children over two or more of them,
+     // where CSS sizes the tracks in more steps than we do, so a column can differ by a pixel or two.
+     assert!(
+diff --git a/crates/fusuma-ui/tests/taffy_bench.rs b/crates/fusuma-ui/tests/taffy_bench.rs
+index f936027a..9e624024 100644
+--- a/crates/fusuma-ui/tests/taffy_bench.rs
++++ b/crates/fusuma-ui/tests/taffy_bench.rs
+@@ -216,6 +216,9 @@ fn ours_against_taffy() {
+     // The screen the page is laid out on: its width is the page's.
+     let bounds = |w: u32| Rect::new(0, 0, w, 20000);
+     let (mut a, mut b) = (ours(), theirs());
++    if std::env::var_os("UNROUNDED").is_some() {
++        b.tree.disable_rounding();
++    }
+     a.tree.update(&screen, &theme, bounds(WIDE));
+     b.tree.compute_layout(b.root, t::Size::MAX_CONTENT).unwrap();
+ 

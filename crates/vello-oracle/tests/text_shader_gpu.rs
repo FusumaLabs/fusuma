@@ -110,7 +110,74 @@ fn cases() -> Vec<Fixture> {
             input(0, 0, 0, 0, 0, [i32::MAX - 1, i32::MIN + 1, 256, 0]),
         ],
     );
-    vec![mixed, extrema]
+    // Dynamic storage inputs prevent constant folding. Test all sign pairings,
+    // including nonzero remainders and quotients truncated toward zero.
+    let mut cases = vec![mixed, extrema];
+    for (lo, hi) in [(1, 7), (-7, -1)] {
+        let mut inputs = Vec::new();
+        for a in -150..=150 {
+            for b in lo..=hi {
+                inputs.push(input(0, 0, 1, 1, 0, [a, b, 0, 0]));
+            }
+        }
+        cases.push(fixture(
+            "p0/p1+128,p0%p1+128,p0,255",
+            [
+                (0, 0),
+                (0, 0),
+                (1, 1),
+                (1, 1),
+                (0, 0),
+                (-150, 150),
+                (lo, hi),
+                (0, 0),
+                (0, 0),
+            ],
+            &inputs,
+        ));
+    }
+    cases.push(fixture(
+        "p0/65536%100+150,p0%255+255,p0/p1%200+50",
+        [
+            (0, 0),
+            (0, 0),
+            (1, 1),
+            (1, 1),
+            (0, 0),
+            (i32::MIN, i32::MAX),
+            (-3, -2),
+            (0, 0),
+            (0, 0),
+        ],
+        &[
+            input(0, 0, 1, 1, 0, [i32::MIN, -2, 0, 0]),
+            input(0, 0, 1, 1, 0, [i32::MIN, -3, 0, 0]),
+            input(0, 0, 1, 1, 0, [i32::MAX, -2, 0, 0]),
+            input(0, 0, 1, 1, 0, [i32::MAX, -3, 0, 0]),
+        ],
+    ));
+    let mut ramp = Vec::new();
+    for y in 0..16 {
+        for x in 0..32 {
+            ramp.push(input(x, y, 32, 16, 20, [0; 4]));
+        }
+    }
+    cases.push(fixture(
+        "x*255/w,y*255/h,t",
+        [
+            (0, 31),
+            (0, 15),
+            (32, 32),
+            (16, 16),
+            (20, 20),
+            (0, 0),
+            (0, 0),
+            (0, 0),
+            (0, 0),
+        ],
+        &ramp,
+    ));
+    cases
 }
 
 #[test]

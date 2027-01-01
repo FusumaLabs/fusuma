@@ -1,6 +1,6 @@
+//! Pixel-area rules through the real custom-widget canvas and both Sumie backends.
 #![cfg(feature = "gpu")]
 #![allow(clippy::unwrap_used)]
-//! Pixel-area rules through the real custom-widget canvas and both Sumie backends.
 
 use fusuma::render::{Affine, Color, Point, Probe, Rect, Renderer, Size};
 use fusuma::{Canvas, MeasureCx, PaintCx, Style, Theme, Tree, Widget};

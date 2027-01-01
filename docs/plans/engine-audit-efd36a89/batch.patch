@@ -1,0 +1,78 @@
+diff --git a/crates/sumie/src/gpu/atlas.rs b/crates/sumie/src/gpu/atlas.rs
+index 021544c8..dc327548 100644
+--- a/crates/sumie/src/gpu/atlas.rs
++++ b/crates/sumie/src/gpu/atlas.rs
+@@ -23,6 +23,7 @@ pub(crate) struct Atlas {
+     /// What was placed and is not on the GPU yet, and where in the region it starts.
+     upload: Vec<u8>,
+     upload_from: u32,
++    sent: core::cell::Cell<bool>,
+ }
+ 
+ impl Atlas {
+@@ -41,6 +42,7 @@ impl Atlas {
+         if n > self.size - self.next {
+             return None;
+         }
++        if self.sent.replace(false) { self.upload.clear(); }
+         if self.upload.is_empty() {
+             self.upload_from = self.next;
+         }
+@@ -73,12 +75,12 @@ impl Atlas {
+ 
+     /// What was placed and is not on the GPU yet, and where in the buffer it goes.
+     pub fn upload(&self) -> Option<(u32, &[u8])> {
+-        (!self.upload.is_empty()).then_some((self.base + self.upload_from, self.upload.as_slice()))
++        (!self.sent.get() && !self.upload.is_empty()).then_some((self.base + self.upload_from, self.upload.as_slice()))
+     }
+ 
+     /// After [`upload`](Self::upload): the bytes went up.
+-    pub fn uploaded(&mut self) {
+-        self.upload.clear();
++    pub fn uploaded(&self) {
++        self.sent.set(true);
+     }
+ }
+ 
+diff --git a/crates/sumie/src/gpu/mod.rs b/crates/sumie/src/gpu/mod.rs
+index 61733d4d..ee6f6dad 100644
+--- a/crates/sumie/src/gpu/mod.rs
++++ b/crates/sumie/src/gpu/mod.rs
+@@ -1385,6 +1385,7 @@ impl Gpu {
+ 
+     /// Draws the sprites and quads that are waiting.
+     fn draw_sprites(&self) {
++        if let Some(g) = self.glyphs.as_ref() { self.upload_atlas(&g.atlas); }
+         let mut pending = self.pending.borrow_mut();
+         if pending.runs.is_empty() {
+             return;
+@@ -2168,11 +2169,7 @@ impl Gpu {
+                 .is_none_or(|(generation, _)| generation != g.atlas.generation)
+         {
+             cut.atlas = g.atlas.put(&cut.bytes).map(|at| (g.atlas.generation, at));
+-            let mut atlas = core::mem::take(&mut g.atlas);
+-            self.upload_atlas(&mut atlas);
+-            if let Some(g) = self.glyphs.as_mut() {
+-                g.atlas = atlas;
+-            }
++            // Trial: stage path coverage until the next consuming draw.
+         }
+     }
+ 
+@@ -2688,7 +2685,7 @@ impl Gpu {
+     }
+ 
+     /// Sends what was placed in `atlas` to the GPU: it is there before the next submission's commands.
+-    fn upload_atlas(&self, atlas: &mut atlas::Atlas) {
++    fn upload_atlas(&self, atlas: &atlas::Atlas) {
+         if let Some((at, bytes)) = atlas.upload() {
+             #[cfg(all(feature = "gpu-profile", not(target_arch = "wasm32")))]
+             let begin = std::time::Instant::now();
+@@ -3356,6 +3353,7 @@ impl Renderer for Gpu {
+         // that does not fit the CPU engine draws, and it is put on after).
+         self.put_drawn();
+         self.atlas_room();
++        if let Some(g) = self.glyphs.as_ref() { self.upload_atlas(&g.atlas); }
+         let mut sink = self.glyphs.take().unwrap_or_default();
+         sink.glyphs.clear();
+         sink.alpha.clear();

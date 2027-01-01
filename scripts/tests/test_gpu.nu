@@ -19,9 +19,9 @@ def "test gpu: the engine tests run one at a time, then the gallery" [] {
     assert equal $c.6 [cargo test --release -p vello-oracle --features gpu --test gpu_pages -- --test-threads "1"]
     assert equal $c.7 [cargo test --release -p vello-oracle --test gallery_pages sumie_draws_every_page_as_vello -- --ignored --exact --nocapture]
     let trial_features = "gpu-profile,gpu-admission-trial,gpu-compact-path-trial,gpu-shadow-cache-trial"
-    assert equal $c.8 [cargo test --release --locked -p sumie --features $trial_features --test gpu --test compact_mixed_runs -- --test-threads "1"]
+    assert equal $c.8 [cargo test --release --locked -p sumie --features $trial_features --test gpu --test compact_mixed_runs --test text_shader_gpu_paint --test shadow_cache_scan_gpu -- --test-threads "1"]
     assert equal $c.9 [cargo test --release --locked -p sumie --features $trial_features --lib]
-    assert equal $c.10 [cargo test --release --locked -p vello-oracle --features gpu --test text_shader_gpu --test text_shader_runtime_adapter --test clipped_effect_gpu -- --test-threads "1"]
+    assert equal $c.10 [cargo test --release --locked -p vello-oracle --features gpu --test text_shader_gpu --test text_shader_runtime_adapter --test text_shader_division_adapter --test clipped_effect_gpu -- --test-threads "1"]
     assert ($c | all {|l| ($l | first 2) == [cargo test] and ("--release" in $l) })
 }
 
@@ -34,7 +34,7 @@ def "test gpu: github and gitea use the shared gate" [] {
 }
 
 def "test gpu: trial gate requires all exact successful named tests" [] {
-    let good = {exit_code: 0, stdout: "running 1 test\ntest regression_planned_filter_bounds_match_full_gpu_pixels ... ok\nrunning 1 test\ntest mixed_path_and_full_quads_count_ordered_runs_and_actual_uploads ... ok\ntest regression_streaming_path_keys_insert_and_retain_fresh_gpu_pixels ... ok\ntest regression_clipped_shifted_shadow_matches_padded_cpu_and_integer_oracle ... ok\n"}
+    let good = {exit_code: 0, stdout: "test mixed_shadow_scans_match_trial_disabled_pixels ... ok\ntest checked_text_shader_paints_ordered_clipped_pixels_and_falls_back ... ok\nrunning 1 test\ntest regression_planned_filter_bounds_match_full_gpu_pixels ... ok\nrunning 1 test\ntest mixed_path_and_full_quads_count_ordered_runs_and_actual_uploads ... ok\ntest regression_streaming_path_keys_insert_and_retain_fresh_gpu_pixels ... ok\ntest regression_clipped_shifted_shadow_matches_padded_cpu_and_integer_oracle ... ok\n"}
     require-trial-result $good
     assert error {|| require-trial-result ($good | upsert exit_code 1) }
     assert error {|| require-trial-result ($good | update stdout { str replace 'test regression_planned_filter_bounds_match_full_gpu_pixels ... ok' 'running 0 tests' }) }
@@ -53,7 +53,8 @@ def "test gpu: text shader gate requires CPU control and actual GPU test" [] {
     let adapter = 'test checked_adapter_dispatches_clipped_local_coordinates_and_declines_bad_frames ... ok'
     let opacity = 'test clipped_opacity_sumie_gpu_and_vello_hybrid_match_integer_scene ... ok'
     let capability = 'test hybrid_declines_drop_shadow_instead_of_claiming_effect_support ... ok'
-    let good = {exit_code: 0, stdout: (([$gpu $cpu $adapter $opacity $capability] | str join "\n") + "\n")}
+    let division = 'test division_ramp_runs_on_gpu_and_out_of_domain_frames_fall_back ... ok'
+    let good = {exit_code: 0, stdout: (([$gpu $cpu $adapter $opacity $capability $division] | str join "\n") + "\n")}
     assert error {|| require-text-shader-result ($good | upsert stdout ([$gpu $cpu $adapter $capability] | str join "\n")) }
     require-text-shader-result $good
     for stdout in [$gpu $cpu ($gpu + "\n" + $cpu) ($good.stdout + $gpu) 'running 0 tests'] {

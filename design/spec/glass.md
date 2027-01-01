@@ -16,10 +16,10 @@ Generated from `Theme` and `Palette` by `crates/fusuma-ui/tests/design.rs`; do n
 | `text` | `#f2f1ff` | `#14142b` | 14.6 | 18.0 |
 | `text-muted` | `#b4b1e0` | `#4c4d78` | 8.0 | 8.0 |
 | `text-disabled` | `#6f6c9e` | `#9a9bc4` | 3.4 | 2.7 |
-| `primary` | `#8080ff` | `#4a4ad8` | 5.0 | 6.4 |
+| `primary` | `#8c8cff` | `#4a4ad8` | 5.7 | 6.4 |
 | `primary-hover` | `#9a9aff` | `#3d3dc4` | 7.8 | 6.6 |
 | `primary-active` | `#6a6af0` | `#3030a8` | 4.5 | 8.3 |
-| `on-primary` | `#0b0b1a` | `#ffffff` | 6.0 | 6.4 |
+| `on-primary` | `#0b0b1a` | `#ffffff` | 6.8 | 6.4 |
 | `danger` | `#ff6b8b` | `#c2214a` | 6.0 | 5.8 |
 | `success` | `#5fe3a1` | `#12804a` | 10.1 | 5.0 |
 | `warning` | `#ffcf5c` | `#8a6200` | 11.1 | 5.5 |
@@ -90,11 +90,11 @@ Page cards blur the backdrop by 14 px and raise its saturation to 1400 thousandt
 | ghost button, hover | `surface-raised` fill, no outline, `text` text, radius 22 |
 | ghost button, pressed | #4a4690 fill, no outline, `text` text, radius 22 |
 | ghost button, disabled | `surface` fill, `border` outline, `text-disabled` text, radius 22 |
-| list item, chosen | #8080ff fill, `text` text |
+| list item, chosen | #8c8cff fill, `text` text |
 | list item, idle | no fill, `text` text |
 | list item, hover | `surface-raised` fill, `text` text |
 | list item, pressed | #4a4690 fill, `text` text |
-| tab, chosen | #8080ff fill, `text` text |
+| tab, chosen | #8c8cff fill, `text` text |
 | tab, idle | no fill, `text-muted` text |
 | tab, hover | `surface-raised` fill, `text` text |
 | dialog | #2c2866 fill, `border` outline, radius 16, no shadow |

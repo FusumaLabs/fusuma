@@ -206,6 +206,45 @@ fn profile_path_trial() {
     );
 }
 
+// A real 32-phase animation should settle after probation rather than
+// permanently missing on overloaded admission sets. This is separate from
+// the pixel-parity and uninstrumented throughput runs above.
+#[cfg(feature = "gpu-profile")]
+#[test]
+#[ignore = "required-GPU admission convergence regression"]
+fn regression_admission_cycle_settles() {
+    let case = CASES
+        .into_iter()
+        .find(|case| case.name() == "tiny-cycle")
+        .expect("tiny-cycle fixture");
+    let mut r = sumie::gpu::Gpu::new(W, H).expect("GPU adapter required");
+    Trial {
+        admission: true,
+        compact: false,
+    }
+    .apply(&mut r);
+    let target = shown(r.device(), r.texture().format());
+    for i in 0..(PHASES * 8) {
+        draw(&mut r, &paths(case, i));
+        let index = present_sumie(&r, &target);
+        wait_for(r.device(), index);
+    }
+    let before = r.trace();
+    for i in (PHASES * 8)..(PHASES * 9) {
+        draw(&mut r, &paths(case, i));
+        let index = present_sumie(&r, &target);
+        wait_for(r.device(), index);
+    }
+    let after = r.trace();
+    assert_eq!(
+        after.path_misses - before.path_misses,
+        0,
+        "warm cycle must converge"
+    );
+    assert_eq!(after.path_hits - before.path_hits, (PHASES * 32) as u64);
+    r.status().expect("GPU failed");
+}
+
 #[cfg(feature = "gpu-profile")]
 #[path = "admission_receipt.rs"]
 mod admission_receipt;

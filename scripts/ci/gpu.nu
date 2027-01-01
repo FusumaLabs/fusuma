@@ -12,11 +12,11 @@
 
 # Trial features share one GPU run; explicitly include the separate compact target.
 export def trial-command []: nothing -> list<string> {
-    [cargo test --release --locked -p sumie --features "gpu-profile,gpu-admission-trial,gpu-compact-path-trial,gpu-shadow-cache-trial" --test gpu --test compact_mixed_runs -- --test-threads "1"]
+    [cargo test --release --locked -p sumie --features "gpu-profile,gpu-admission-trial,gpu-compact-path-trial,gpu-shadow-cache-trial" --test gpu --test compact_mixed_runs --test text_shader_gpu_paint --test shadow_cache_scan_gpu -- --test-threads "1"]
 }
 
 export def text-shader-command []: nothing -> list<string> {
-    [cargo test --release --locked -p vello-oracle --features gpu --test text_shader_gpu --test text_shader_runtime_adapter --test clipped_effect_gpu -- --test-threads "1"]
+    [cargo test --release --locked -p vello-oracle --features gpu --test text_shader_gpu --test text_shader_runtime_adapter --test text_shader_division_adapter --test clipped_effect_gpu -- --test-threads "1"]
 }
 
 # A successful Cargo exit alone can mean zero selected tests after a cfg or rename.
@@ -32,11 +32,11 @@ def require-named-results [result: record, names: list<string>] {
 }
 
 export def require-trial-result [result: record] {
-    require-named-results $result [regression_planned_filter_bounds_match_full_gpu_pixels mixed_path_and_full_quads_count_ordered_runs_and_actual_uploads regression_streaming_path_keys_insert_and_retain_fresh_gpu_pixels regression_clipped_shifted_shadow_matches_padded_cpu_and_integer_oracle]
+    require-named-results $result [mixed_shadow_scans_match_trial_disabled_pixels checked_text_shader_paints_ordered_clipped_pixels_and_falls_back regression_planned_filter_bounds_match_full_gpu_pixels mixed_path_and_full_quads_count_ordered_runs_and_actual_uploads regression_streaming_path_keys_insert_and_retain_fresh_gpu_pixels regression_clipped_shifted_shadow_matches_padded_cpu_and_integer_oracle]
 }
 
 export def require-text-shader-result [result: record] {
-    require-named-results $result [checked_text_shader_compute_matches_cpu_integer_channels text_shader_fixtures_are_domain_checked_and_have_expected_cpu_edges checked_adapter_dispatches_clipped_local_coordinates_and_declines_bad_frames clipped_opacity_sumie_gpu_and_vello_hybrid_match_integer_scene hybrid_declines_drop_shadow_instead_of_claiming_effect_support]
+    require-named-results $result [division_ramp_runs_on_gpu_and_out_of_domain_frames_fall_back checked_text_shader_compute_matches_cpu_integer_channels text_shader_fixtures_are_domain_checked_and_have_expected_cpu_edges checked_adapter_dispatches_clipped_local_coordinates_and_declines_bad_frames clipped_opacity_sumie_gpu_and_vello_hybrid_match_integer_scene hybrid_declines_drop_shadow_instead_of_claiming_effect_support]
 }
 
 # The cargo command lines this runs.

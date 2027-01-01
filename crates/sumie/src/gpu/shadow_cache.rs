@@ -9,6 +9,9 @@ use crate::raster::soft::Soft;
 /// Retained vector capacity in bytes, excluding allocator metadata and temporary replay copies.
 const BUDGET: usize = 64 * 1024;
 const ENTRIES: usize = 4;
+/// One in this many pressured insertions gets normal MRU admission, letting a
+/// changed working set displace old protected entries. Other newcomers enter at LRU.
+const MRU_INTERVAL: u8 = 16;
 /// Prevent rasterizing a huge complete reach merely to cache it.
 const MAX_AREA: i64 = 256 * 256;
 
@@ -85,6 +88,7 @@ impl Candidate {
 pub(super) struct Cache {
     entries: [Option<Entry>; ENTRIES],
     hits: u64,
+    pressured_inserts: u8,
 }
 
 #[derive(Debug)]
@@ -185,14 +189,34 @@ impl Cache {
             self.entries[ENTRIES - 1] = None;
         }
         // Drop least-recent entries until both the entry count and retained allocation fit.
+        let mut pressured = false;
         while self.entries[ENTRIES - 1].is_some() || self.retained_capacity() > BUDGET - capacity {
             let Some(index) = self.entries.iter().rposition(Option::is_some) else {
                 return;
             };
             self.entries[index] = None;
+            pressured = true;
         }
-        self.entries.rotate_right(1);
-        self.entries[0] = Some(Entry {
+        // Bimodal insertion protects established entries from a scan longer than
+        // the cache while periodic MRU insertion lets an entirely new set warm.
+        // Successful replays still promote exactly as in the original LRU.
+        let promote = if pressured {
+            self.pressured_inserts = (self.pressured_inserts + 1) % MRU_INTERVAL;
+            self.pressured_inserts == 0
+        } else {
+            true
+        };
+        let index = if promote {
+            self.entries.rotate_right(1);
+            0
+        } else {
+            // Eviction above leaves a free slot, and entries remain compact.
+            let Some(index) = self.entries.iter().position(Option::is_none) else {
+                return;
+            };
+            index
+        };
+        self.entries[index] = Some(Entry {
             key: candidate.key,
             anchor: candidate.anchor,
             runs,
@@ -323,6 +347,76 @@ mod tests {
                 .get(candidates[4], shadows[4].color)
                 .is_some()
         );
+    }
+
+    #[test]
+    fn cyclic_styles_keep_useful_hits_and_exact_runs_under_scan_pressure() {
+        let rect = Rect::new(26, 28, 24, 19);
+        let shadow = Shadow::drop(7, 2, 137);
+        for styles in [1, 2, 4, 5, 6] {
+            let mut cache = Cache::default();
+            let fresh: Vec<_> = (0..styles)
+                .map(|style| captured(rect, 3 + style, shadow))
+                .collect();
+            let mut measured_hits = 0;
+            for round in 0..80 {
+                for style in 0..styles {
+                    let candidate =
+                        Candidate::new(rect, 3 + style, shadow, (0, 0), CLIP).expect("whole reach");
+                    if let Some(replay) = cache.get(candidate, shadow.color) {
+                        same_runs(&replay, &fresh[style as usize]);
+                        if round >= 16 {
+                            measured_hits += 1;
+                        }
+                    } else {
+                        cache.insert(candidate, &fresh[style as usize]);
+                    }
+                    assert!(cache.retained_capacity() <= BUDGET);
+                }
+            }
+            std::eprintln!(
+                "styles={styles} steady hits={measured_hits}/{}",
+                64 * styles
+            );
+            if styles <= 4 {
+                assert_eq!(measured_hits, 64 * styles, "styles={styles}");
+            } else {
+                assert!(
+                    measured_hits >= 64 * 2,
+                    "styles={styles} hits={measured_hits}"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn changing_working_set_replaces_old_protected_entries() {
+        let rect = Rect::new(26, 28, 24, 19);
+        let shadow = Shadow::drop(7, 2, 137);
+        let mut cache = Cache::default();
+        let fresh: Vec<_> = (0..8)
+            .map(|style| captured(rect, 3 + style, shadow))
+            .collect();
+        for style in 0..4 {
+            let c = Candidate::new(rect, 3 + style, shadow, (0, 0), CLIP).unwrap();
+            cache.insert(c, &fresh[style as usize]);
+        }
+        for _ in 0..160 {
+            for style in 4..8 {
+                let c = Candidate::new(rect, 3 + style, shadow, (0, 0), CLIP).unwrap();
+                if cache.get(c, shadow.color).is_none() {
+                    cache.insert(c, &fresh[style as usize]);
+                }
+                assert!(cache.retained_capacity() <= BUDGET);
+            }
+        }
+        for style in 4..8 {
+            let c = Candidate::new(rect, 3 + style, shadow, (0, 0), CLIP).unwrap();
+            same_runs(
+                &cache.get(c, shadow.color).expect("new set warmed"),
+                &fresh[style as usize],
+            );
+        }
     }
 
     #[test]

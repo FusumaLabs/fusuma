@@ -4,6 +4,8 @@ For an agent that starts with no memory of how these were written. Four plans an
 
 | File | What |
 |---|---|
+| [ENGINE-FIFTH.md](ENGINE-FIFTH.md) | Reviewed recoveries, dense first-fit, path and shadow trials, checked GPU text paints |
+| [TECTUM-GPU-BACKENDS.md](TECTUM-GPU-BACKENDS.md) | Historical shared-wgpu viewport and native backend investigation |
 | [SHADERS.md](SHADERS.md) | the mechanism in `sumie`, pixshade is a separate library, no adapter |
 | [CRATES.md](CRATES.md) | fewer crates, the half release yanked, phones by target |
 | [REVIEW.md](REVIEW.md) | the state of the project on 2026-12-11: gaps, the API's rough spots, where the roadmap is dated |

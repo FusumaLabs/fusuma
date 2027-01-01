@@ -1,5 +1,7 @@
 # fusuma-render
 
+Checked text shader lowering includes signed division and remainder when the domain rules out zero divisors and signed overflow. Preserve the CPU expression for unsupported frames.
+
 [![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](https://github.com/FusumaLabs/fusuma/blob/main/LICENSE)
 
 A small renderer abstraction for 2D user interfaces. A toolkit draws through one trait,

@@ -19,10 +19,10 @@ default = []
 # Per-OS translation tables over the shared lifecycle. Each is a scaffold (no activity, view or window runs an app yet).
 android = []
 ios = []
-linux = []
+linux = ["dep:fusuma-platform"]
 
 [dependencies]
-fusuma-platform.workspace = true
+fusuma-platform = { workspace = true, optional = true }
 fusuma-ui.workspace = true
 fusuma-render.workspace = true
 

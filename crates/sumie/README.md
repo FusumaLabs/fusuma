@@ -1,5 +1,7 @@
 # sumie
 
+On native `gpu`, compile a checked `gpu::text_shader::TextShaderPaint` once and use `Gpu::draw_text_shader` for ordered GPU painting without readback. The original expression handles failed proofs on CPU. Ordinary `draw_shader` does not implicitly compile text shaders.
+
 [![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](https://github.com/FusumaLabs/fusuma/blob/main/LICENSE)
 
 Fusuma's 2D renderer (墨絵, ink picture) has two engines. The integer CPU engine draws RGB565, RGBA8 and one-bit

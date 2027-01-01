@@ -71,16 +71,27 @@ fn key(module: &str, name: &str) -> Key {
 
 /// A shader's GPU side.
 #[derive(Clone, Copy, Debug)]
-pub(super) enum Src {
+pub(super) enum Src<'a> {
     Function(Wgsl),
     Kernel(Kernel),
+    #[cfg(not(target_arch = "wasm32"))]
+    Checked(&'a wgpu::ComputePipeline),
+    #[cfg(target_arch = "wasm32")]
+    #[expect(
+        dead_code,
+        reason = "the lifetime is used by the native checked-pipeline variant"
+    )]
+    Marker(core::marker::PhantomData<&'a ()>),
 }
 
 /// A job waiting.
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Debug)]
 enum Job {
     /// A function's pipeline, its uniforms' offset, and how many groups across and down.
     Function(Key, u32, u32, u32),
+    /// An explicitly owned checked text pipeline.
+    #[cfg(not(target_arch = "wasm32"))]
+    Checked(wgpu::ComputePipeline, u32, u32, u32),
     /// A kernel's pipeline, its params' offset, its region of the colours (from a pixel, how many), the groups.
     Kernel(Key, u64, u64, u64, u32, u32),
     /// Colours into words: the uniforms' offset and the groups.
@@ -297,8 +308,12 @@ impl Shade {
 
     /// Whether `src` is compiled, compiling it the first time, and a kernel's box of `pixels` fits a binding; `false`
     /// when it does not.
-    pub(super) fn ready(&mut self, device: &wgpu::Device, src: Src, pixels: u64) -> bool {
+    pub(super) fn ready(&mut self, device: &wgpu::Device, src: Src<'_>, pixels: u64) -> bool {
         match src {
+            #[cfg(not(target_arch = "wasm32"))]
+            Src::Checked(_) => true,
+            #[cfg(target_arch = "wasm32")]
+            Src::Marker(_) => false,
             Src::Function(w) => {
                 let layout = &self.pipeline_layout;
                 self.pipelines
@@ -360,6 +375,29 @@ impl Shade {
         }
     }
 
+    /// Compiles a caller-owned program using the same output layout as regular shader jobs.
+    #[cfg(not(target_arch = "wasm32"))]
+    pub(super) fn checked_pipeline(
+        &self,
+        device: &wgpu::Device,
+        expression: &str,
+    ) -> Option<wgpu::ComputePipeline> {
+        checked(device, || {
+            let module = device.create_shader_module(wgpu::ShaderModuleDescriptor {
+                label: Some("checked text shader"),
+                source: wgpu::ShaderSource::Wgsl(source_parts(expression, "text_shader").into()),
+            });
+            device.create_compute_pipeline(&wgpu::ComputePipelineDescriptor {
+                label: Some("checked text shader"),
+                layout: Some(&self.pipeline_layout),
+                module: &module,
+                entry_point: Some("sumie_main"),
+                compilation_options: wgpu::PipelineCompilationOptions::default(),
+                cache: None,
+            })
+        })
+    }
+
     /// Room for `n` words, the first's index; `None` when there is none.
     fn words_for(&mut self, size: (u32, u32)) -> Option<u32> {
         let n = size.0.checked_mul(size.1)?;
@@ -405,6 +443,26 @@ impl Shade {
         let offset = self.uniforms(cx, from, size, at, 0);
         self.list.push(Job::Function(
             key(w.module, w.function),
+            offset,
+            size.0.div_ceil(8),
+            size.1.div_ceil(8),
+        ));
+        Some(at)
+    }
+
+    /// A checked text job. Its pipeline is retained until the queued draw has been submitted.
+    #[cfg(not(target_arch = "wasm32"))]
+    pub(super) fn checked_job(
+        &mut self,
+        pipeline: &wgpu::ComputePipeline,
+        cx: &ShaderCx,
+        from: (u32, u32),
+        size: (u32, u32),
+    ) -> Option<u32> {
+        let at = self.words_for(size)?;
+        let offset = self.uniforms(cx, from, size, at, 0);
+        self.list.push(Job::Checked(
+            pipeline.clone(),
             offset,
             size.0.div_ceil(8),
             size.1.div_ceil(8),
@@ -531,12 +589,18 @@ impl Shade {
             label: Some("sumie shaders"),
             timestamp_writes: None,
         });
-        for &job in &self.list {
-            match job {
+        for job in &self.list {
+            match *job {
                 Job::Function(k, offset, x, y) => {
                     let Some(Some(pipeline)) = self.pipelines.get(&k) else {
                         continue;
                     };
+                    pass.set_pipeline(pipeline);
+                    pass.set_bind_group(0, bind, &[offset]);
+                    pass.dispatch_workgroups(x, y, 1);
+                }
+                #[cfg(not(target_arch = "wasm32"))]
+                Job::Checked(ref pipeline, offset, x, y) => {
                     pass.set_pipeline(pipeline);
                     pass.set_bind_group(0, bind, &[offset]);
                     pass.dispatch_workgroups(x, y, 1);

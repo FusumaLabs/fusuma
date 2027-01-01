@@ -1,0 +1,74 @@
+--- a/crates/tsubo/src/dense.rs
++++ b/crates/tsubo/src/dense.rs
+@@ -18,7 +18,8 @@
+     /// Every row before this one is full: where the search starts, so a long grid is not searched from the top each time.
+     from: usize,
+     /// A width-specific prefix whose rows have no contiguous opening of that width even for a one-row child.
+-    blocked: [usize; 8],
++    blocked: [u32; 8],
++    floor: (u32, u32, u32),
+     // Two exact footprints retain first-fit lower bounds. Eviction loses only a hint.
+     older: (u32, u32, u32),
+     // Occupancy only grows: no identical footprint can start before its previous first-fit row.
+@@ -40,6 +41,7 @@
+             visited: 0,
+             from: 0,
+             blocked: [0; 8],
++            floor: (0, 0, 0),
+             older: (0, 0, 0),
+             previous: (0, 0, 0),
+         }
+@@ -57,12 +59,14 @@
+         let rows = rows.max(1) as usize;
+         let full = ((1u16 << cols) - 1) as u8;
+         let mask = ((1u16 << span) - 1) as u8;
+-        let mut r = self.from.max(self.blocked[span - 1]);
++        let mut r = self.from.max(self.blocked[span - 1] as usize);
+         let mut blocked = r;
+         if rows > 1 && (self.previous.0, self.previous.1) == (span as u32, rows as u32) {
+             r = r.max(self.previous.2 as usize);
+         } else if rows > 1 && (self.older.0, self.older.1) == (span as u32, rows as u32) {
+             r = r.max(self.older.2 as usize);
++        } else if rows > 1 && self.floor.0 <= span as u32 && self.floor.1 <= rows as u32 {
++            r = r.max(self.floor.2 as usize);
+         }
+         let (row, col) = 'found: loop {
+             #[cfg(test)]
+@@ -89,7 +93,7 @@
+             r += 1;
+         };
+         let placed_row = u32::try_from(row).ok()?;
+-        self.blocked[span - 1] = blocked;
++        self.blocked[span - 1] = blocked as u32; // blocked <= placed_row
+         if rows > 1 {
+             self.remember(span as u32, rows as u32, placed_row);
+         }
+@@ -109,6 +113,10 @@
+             self.older = self.previous;
+         }
+         self.previous = (span, rows, row);
++        // Rejecting a smaller footprint also excludes every containing one.
++        if self.floor.0 == 0 || (span <= self.floor.0 && rows <= self.floor.1) {
++            self.floor = self.previous;
++        }
+     }
+ 
+     // Two bytes per row, low byte first; no alignment requirement or allocation.
+@@ -123,6 +131,8 @@
+             row = row.max(self.previous.2 as usize);
+         } else if (self.older.0, self.older.1) == (span as u32, rows as u32) {
+             row = row.max(self.older.2 as usize);
++        } else if self.floor.0 <= span as u32 && self.floor.1 <= rows as u32 {
++            row = row.max(self.floor.2 as usize);
+         }
+         let col = loop {
+             #[cfg(test)]
+@@ -370,7 +380,7 @@
+         for row in 0..6400 {
+             assert_eq!(packer.place(&mut taken, 2, 1), Some((row, 0)));
+             // Each search starts no further than one row behind its answer; the global full-row prefix is still empty.
+-            assert_eq!(packer.blocked[1], row as usize);
++            assert_eq!(packer.blocked[1], row as u32);
+             assert_eq!(packer.from, 0);
+         }
+         assert_eq!(packer.place(&mut taken, 1, 1), Some((0, 2)));

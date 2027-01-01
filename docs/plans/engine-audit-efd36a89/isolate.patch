@@ -1,0 +1,31 @@
+--- a/crates/vello-oracle/tests/isolated_audit.rs
++++ b/crates/vello-oracle/tests/isolated_audit.rs
+@@ -526,6 +526,8 @@
+         "soft12",
+         "tiny-stable",
+         "tiny-stream",
++        "first8",
++        "first16",
+         "large-stream",
+         "layers2",
+         "layers3",
+@@ -537,6 +539,9 @@
+         "layers12",
+         "layers16",
+     ] {
++        if std::env::var("AUDIT_CASE").is_ok_and(|case| case != name) {
++            continue;
++        }
+         let mut a = vec![];
+         let mut b = vec![];
+         #[cfg(feature = "gpu-profile")]
+@@ -557,6 +562,9 @@
+                 },
+                 i,
+             );
++            if let Some(count) = name.strip_prefix("first") {
++                ps.truncate(count.parse::<usize>().unwrap());
++            }
+             if let Some(depth) = name.strip_prefix("layers") {
+                 for k in 1..depth.parse::<usize>().unwrap() {
+                     ps.extend(paths(

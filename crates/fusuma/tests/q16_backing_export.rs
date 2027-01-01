@@ -1,6 +1,6 @@
+//! Operator-only offscreen backing export; not a desktop presentation capture.
 #![allow(clippy::unwrap_used)]
 #![cfg(all(feature = "png", feature = "text", feature = "fonts-fusuma"))]
-//! Operator-only offscreen backing export; not a desktop presentation capture.
 
 use std::{fmt::Write as _, fs, path::Path};
 

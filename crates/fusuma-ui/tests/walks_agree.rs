@@ -1448,6 +1448,23 @@ fn ancestor_column_case(
     );
 }
 
+/// Chrome 154: two 51% children genuinely exceed a 101px parent. This
+/// prevents a fix from silently granting an unconditional pixel of overflow.
+#[test]
+fn browser_fractional_column_overflow_control() {
+    let mut outer = plain(What::Column, None);
+    (outer.width, outer.height) = (Length::Fixed(100), Length::Fixed(202));
+    let mut flow = plain(What::ColumnFlow, Some(0));
+    (flow.width, flow.height) = (Length::Fixed(100), Length::Fixed(101));
+    let mut child = plain(What::Leaf, Some(1));
+    (child.width, child.height) = (Length::Fixed(20), Length::Percent(51));
+    let all = [outer, flow, child, child];
+    let expected = [Rect::new(0, 0, 20, 52), Rect::new(20, 0, 20, 52)];
+    for (walk, rects) in [("toolkit", ours(&all)), ("generic", theirs(&all))] {
+        assert_eq!(&rects[2..], &expected, "{walk}");
+    }
+}
+
 #[test]
 fn browser_column_fixed_height() {
     ancestor_column_case(Length::Fixed(200), Length::Fixed(100), None, 100);

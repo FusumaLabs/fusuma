@@ -1,12 +1,15 @@
-//! Explicit native-only compute adapter for a range-checked text shader.
+//! Explicit native-only checked text shader compute and GPU-resident painting.
 //!
-//! This is not integrated into [`super::Gpu`] painting. A caller must use the
-//! CPU shader when creation or readback returns `None`, and must provide the
-//! correct shape and clip. Rejected frames do not submit GPU work. This opt-in adapter avoids the static-source
-//! identity cache used by the normal shader path.
+//! Normal draw_shader is unchanged. The opt-in TextShaderPaint retains the
+//! original shader for exact fallback and binds its pipeline to one renderer.
+//! The separate readback adapter requires its caller to provide shape and clip.
 
 use alloc::{string::String, vec::Vec};
-use fusuma_render::{shader::ShaderCx, shader_text::lowering::Program};
+use fusuma_render::{
+    Rect, Renderer, TextShader, Uniforms,
+    shader::ShaderCx,
+    shader_text::lowering::{Domain, Program},
+};
 
 #[path = "text_shader_binding.rs"]
 mod binding;
@@ -15,7 +18,111 @@ mod bounds;
 #[path = "text_shader_composite.rs"]
 pub mod composite;
 
-/// An explicitly compiled text program. It is not automatically used by `draw_shader`.
+/// Which path handled a checked text shader draw.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum TextShaderRoute {
+    /// The GPU quad route accepted the draw (including a fully clipped no-op).
+    Gpu,
+    /// The original shader was drawn through the CPU fallback.
+    Cpu,
+}
+
+/// A text shader and its optional range-proven pipeline for one renderer.
+///
+/// Compilation happens at construction, not on each draw. Unsupported
+/// expressions, validation failures, unproven frames, another renderer, and
+/// rendering states the GPU quad path cannot express all use the original
+/// shader as fallback. The output remains GPU-resident on the GPU path; no
+/// texture readback is performed. Drop this object to free the pipeline after
+/// any already queued work completes.
+#[derive(Debug)]
+pub struct TextShaderPaint {
+    shader: TextShader,
+    checked: Option<(Program, wgpu::ComputePipeline)>,
+    owner: std::sync::Arc<()>,
+}
+
+impl TextShaderPaint {
+    /// Proves and compiles the shader for this GPU and domain.
+    ///
+    /// Proof or compilation failures leave a valid CPU-only paint. Construction
+    /// uses a native wgpu validation scope and may block while compiling.
+    #[must_use]
+    pub fn new(gpu: &super::Gpu, shader: TextShader, domain: Domain) -> Self {
+        let checked = Program::new(shader, domain).ok().and_then(|program| {
+            let mut expression = String::new();
+            program.write_wgsl(&mut expression).ok()?;
+            let pipeline = gpu
+                .shade
+                .borrow()
+                .checked_pipeline(&gpu.device, &expression)?;
+            Some((program, pipeline))
+        });
+        Self {
+            shader,
+            checked,
+            owner: gpu.text_shader_owner.clone(),
+        }
+    }
+
+    /// Whether a checked pipeline compiled; individual frames may still fall back.
+    #[must_use]
+    pub const fn compiled(&self) -> bool {
+        self.checked.is_some()
+    }
+}
+
+// A clipped job is never larger than either the box or the target. The
+// conservative height also bounds every band when the shaded buffer is small.
+fn dispatch_fits(rect: Rect, target: [u32; 2], groups: u32) -> bool {
+    rect.w.min(target[0]).div_ceil(8) <= groups && rect.h.min(target[1]).div_ceil(8) <= groups
+}
+
+impl super::Gpu {
+    /// Draws an explicitly compiled text paint in ordinary draw order, including
+    /// existing clips and rounded corners, without a GPU readback.
+    ///
+    /// Revalidates the entire local shader box and every uniform on every draw.
+    /// A paint from another renderer, unsupported frame, or unsupported transform
+    /// uses the paint's original CPU shader, not a caller-supplied substitute.
+    /// The normal Renderer::draw_shader method is not changed.
+    ///
+    /// # Errors
+    /// Returns the same drawing error as the renderer's CPU fallback.
+    pub fn draw_text_shader(
+        &mut self,
+        rect: Rect,
+        radius: u32,
+        paint: &TextShaderPaint,
+        uniforms: Uniforms,
+    ) -> Result<TextShaderRoute, fusuma_render::Error<core::convert::Infallible>> {
+        let frame = ShaderCx::new(rect.w, rect.h, &uniforms);
+        if std::sync::Arc::ptr_eq(&self.text_shader_owner, &paint.owner)
+            && dispatch_fits(
+                rect,
+                [self.target.width(), self.target.height()],
+                self.device.limits().max_compute_workgroups_per_dimension,
+            )
+            && let Some((program, pipeline)) = &paint.checked
+            && program.contains_frame(&frame)
+        {
+            let shape = crate::raster::cover::Shape {
+                outer: crate::cpu::round_rect(rect, i64::from(radius) * 256),
+                inner: None,
+            };
+            if self.quad(
+                shape,
+                super::Fill::Shader(super::shade::Src::Checked(pipeline), uniforms),
+            ) {
+                return Ok(TextShaderRoute::Gpu);
+            }
+        }
+        self.draw_shader(rect, radius, &paint.shader, uniforms)?;
+        Ok(TextShaderRoute::Cpu)
+    }
+}
+
+/// An explicitly compiled text program. It is not automatically used by ordinary draw_shader.
 #[derive(Debug)]
 pub struct TextShaderCompute {
     program: Program,
@@ -246,5 +353,23 @@ impl TextShaderCompute {
             readback.map(|result| (&result.binding, result.bytes.as_slice())),
             fallback,
         )
+    }
+}
+
+#[cfg(test)]
+mod paint_tests {
+    use super::*;
+
+    #[test]
+    fn dispatch_preflight_bounds_each_dimension_without_overflow() {
+        assert!(dispatch_fits(Rect::new(0, 0, 16, 8), [16, 8], 2));
+        assert!(!dispatch_fits(Rect::new(0, 0, 17, 8), [17, 8], 2));
+        assert!(!dispatch_fits(Rect::new(0, 0, 8, 17), [8, 17], 2));
+        assert!(dispatch_fits(
+            Rect::new(0, 0, u32::MAX, u32::MAX),
+            [16, 8],
+            2
+        ));
+        assert!(!dispatch_fits(Rect::new(0, 0, 1, 1), [1, 1], 0));
     }
 }

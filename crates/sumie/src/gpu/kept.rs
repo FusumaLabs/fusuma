@@ -390,7 +390,7 @@ mod tests {
         let trace = k.admission_set_trace(set).unwrap();
         assert_eq!(
             (trace.observations, trace.repeats, trace.occupied),
-            (2, 1, 1)
+            (2, 1, 0)
         );
         assert_eq!((trace.collisions, trace.evictions), (0, 0));
         k.set_admission_trial(false);

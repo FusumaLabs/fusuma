@@ -30,9 +30,29 @@ fn valid(s: Snapshot) -> bool {
     let Some(first) = s.observations.checked_sub(s.repeats) else {
         return false;
     };
-    let empty_to_occupied = u64::from(s.occupied != 0);
-    u64::from(s.occupied).checked_add(s.evictions) == Some(first)
-        && s.collisions.checked_add(empty_to_occupied) == Some(first)
+    // Each first observation adds one slot except on eviction. Each repeat
+    // consumes its slot when the retained cache takes over.
+    feasible_misses(0, first, s.repeats, s.collisions, s.evictions)
+        && u64::from(s.occupied)
+            .checked_add(s.evictions)
+            .and_then(|n| n.checked_add(s.repeats))
+            == Some(first)
+}
+
+// A collision requires a nonempty set. Every insertion into an empty set
+// after the first requires consuming the preceding entry. Eviction requires
+// reaching four occupied slots at least once, even in a short window.
+fn feasible_misses(start: u8, first: u64, repeats: u64, collisions: u64, evictions: u64) -> bool {
+    let Some(starts) = first.checked_sub(collisions) else {
+        return false;
+    };
+    if starts == 0 && start == 0 && first != 0 {
+        return false;
+    }
+    let initial = u64::from(start);
+    (starts == 0 || u128::from(repeats) + 1 >= u128::from(starts) + u128::from(initial))
+        && evictions <= collisions
+        && (evictions == 0 || first - evictions >= 4 - initial)
 }
 
 /// Reject resets, saturated counters, and impossible event/occupancy deltas.
@@ -44,11 +64,12 @@ pub(super) fn window(before: Snapshot, after: Snapshot) -> Option<Window> {
     let repeats = after.repeats.checked_sub(before.repeats)?;
     let collisions = after.collisions.checked_sub(before.collisions)?;
     let evictions = after.evictions.checked_sub(before.evictions)?;
-    let growth = after.occupied.checked_sub(before.occupied)?;
     let first = observations.checked_sub(repeats)?;
-    let empty_to_occupied = u64::from(before.occupied == 0 && growth != 0);
-    if u64::from(growth).checked_add(evictions) != Some(first)
-        || collisions.checked_add(empty_to_occupied) != Some(first)
+    if !feasible_misses(before.occupied, first, repeats, collisions, evictions)
+        || u64::from(before.occupied).checked_add(first)
+            != u64::from(after.occupied)
+                .checked_add(evictions)
+                .and_then(|n| n.checked_add(repeats))
     {
         return None;
     }
@@ -67,33 +88,81 @@ mod tests {
     use super::*;
 
     #[test]
-    fn four_and_five_way_cycles_have_distinct_window_counts() {
+    fn windows_allow_consumed_and_reused_slots() {
         let empty = Snapshot::default();
-        let four = Snapshot {
-            observations: 8,
-            repeats: 4,
+        let warm = Snapshot {
+            observations: 4,
+            repeats: 0,
             collisions: 3,
             evictions: 0,
             occupied: 4,
         };
-        let five = Snapshot {
+        let after = Snapshot {
             observations: 10,
-            repeats: 0,
-            collisions: 9,
-            evictions: 6,
-            occupied: 4,
-        };
-        assert_eq!(window(empty, four).unwrap().repeats, 4);
-        assert_eq!(window(empty, five).unwrap().evictions, 6);
-        let more = Snapshot {
-            observations: 13,
             repeats: 4,
-            collisions: 8,
-            evictions: 5,
-            occupied: 4,
+            collisions: 5,
+            evictions: 0,
+            occupied: 2,
         };
-        assert_eq!(window(four, more).unwrap().collisions, 5);
-        assert_eq!(window(four, four).unwrap().occupied_before, 4);
+        let row = window(warm, after).unwrap();
+        assert_eq!(
+            (row.repeats, row.occupied_before, row.occupied_after),
+            (4, 4, 2)
+        );
+        assert!(window(empty, after).is_some());
+        assert!(window(warm, warm).is_some());
+        // Two empty-to-occupied transitions are possible in one window.
+        let after_more = Snapshot {
+            observations: 14,
+            repeats: 6,
+            collisions: 6,
+            evictions: 0,
+            occupied: 2,
+        };
+        assert!(window(after, after_more).is_some());
+    }
+
+    #[test]
+    fn rejects_collisions_before_first_insert_and_eviction_before_saturation() {
+        let first = Snapshot {
+            observations: 1,
+            occupied: 1,
+            ..Snapshot::default()
+        };
+        assert!(window(Snapshot::default(), first).is_some());
+        assert!(
+            window(
+                Snapshot::default(),
+                Snapshot {
+                    collisions: 1,
+                    ..first
+                }
+            )
+            .is_none()
+        );
+        assert!(
+            window(
+                first,
+                Snapshot {
+                    observations: 2,
+                    collisions: 1,
+                    evictions: 1,
+                    ..first
+                }
+            )
+            .is_none()
+        );
+        assert!(
+            window(
+                first,
+                Snapshot {
+                    observations: 2,
+                    occupied: 2,
+                    ..first
+                }
+            )
+            .is_none()
+        );
     }
 
     #[test]

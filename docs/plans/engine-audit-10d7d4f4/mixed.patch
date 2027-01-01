@@ -1,0 +1,23 @@
+--- a/crates/vello-oracle/tests/mixed_shadow.rs
++++ b/crates/vello-oracle/tests/mixed_shadow.rs
+@@ -289,6 +289,10 @@
+         match name {
+             "base" => {}
+             "soft" | "soft12" | "soft32" => r.draw_shadow(b, 10, s).unwrap(),
++            "two12" | "four12" | "five12" | "six12" => {
++                let styles = match name { "two12" => 2, "four12" => 4, "five12" => 5, _ => 6 };
++                r.draw_shadow(b, 6 + k as u32 % styles, s).unwrap()
++            },
+             "asym12" => r
+                 .draw_elevation(b, asym, s, Shadow::drop(0, 0, 0), true)
+                 .unwrap(),
+@@ -380,8 +384,7 @@
+     let mut group_image = None;
+     let mut ramp_image = None;
+     for name in [
+-        "base", "soft", "soft32", "soft12", "asym12", "inner12", "pair12", "group", "tight",
+-        "glass", "rust", "wgsl", "text", "wgsl12",
++        "soft12", "two12", "four12", "five12", "six12", "asym12", "pair12", "rust", "text", "wgsl",
+     ] {
+         let mut a = vec![];
+         let mut b = vec![];

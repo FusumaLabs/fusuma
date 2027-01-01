@@ -1,0 +1,54 @@
+--- a/crates/vello-oracle/tests/effect_audit.rs
++++ b/crates/vello-oracle/tests/effect_audit.rs
+@@ -530,12 +530,22 @@
+         "layers2",
+         "layers3",
+         "layers4",
++        "layers5",
++        "layers6",
++        "layers7",
+         "layers8",
++        "layers12",
+         "layers16",
+     ] {
+         let mut a = vec![];
+         let mut b = vec![];
++        #[cfg(feature = "gpu-profile")]
++        let mut start_trace = g.trace();
+         for i in 0..N + PRE {
++            #[cfg(feature = "gpu-profile")]
++            if i == PRE {
++                start_trace = g.trace();
++            }
+             let mut ps = paths(
+                 Case {
+                     large: name == "large-stream",
+@@ -680,6 +690,28 @@
+                     &presented_image(&d, &q, &vt),
+                 );
+             }
++        }
++        #[cfg(feature = "gpu-profile")]
++        {
++            let s = start_trace;
++            let t = g.trace();
++            eprintln!(
++                "STAGES {name} misses={} hits={} cover={} cut={} keep={} write={} calls={} bytes={} rotates={} submits={} runs={} quad={} mask={} fallback={}",
++                t.path_misses - s.path_misses,
++                t.path_hits - s.path_hits,
++                t.path_cover_ns - s.path_cover_ns,
++                t.path_cut_ns - s.path_cut_ns,
++                t.path_keep_ns - s.path_keep_ns,
++                t.atlas_upload_ns - s.atlas_upload_ns,
++                t.atlas_uploads - s.atlas_uploads,
++                t.atlas_bytes - s.atlas_bytes,
++                t.atlas_rotations - s.atlas_rotations,
++                t.draw_submits - s.draw_submits,
++                t.runs - s.runs,
++                t.quad_bytes - s.quad_bytes,
++                t.mask_bytes - s.mask_bytes,
++                t.path_cpu_fallbacks - s.path_cpu_fallbacks
++            );
+         }
+         report(name, "sumie", a);
+         report(name, "compute", b);

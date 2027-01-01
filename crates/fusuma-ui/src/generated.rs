@@ -528,7 +528,7 @@ pub(crate) const GLASS: Palette = Palette {
         text: Color::rgb(242, 241, 255),
         text_muted: Color::rgb(180, 177, 224),
         text_disabled: Color::rgb(111, 108, 158),
-        primary: Color::rgb(128, 128, 255),
+        primary: Color::rgb(140, 140, 255),
         primary_hover: Color::rgb(154, 154, 255),
         primary_active: Color::rgb(106, 106, 240),
         on_primary: Color::rgb(11, 11, 26),

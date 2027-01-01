@@ -334,7 +334,7 @@ enum Fill<'a> {
     /// A gradient over this box (local pixels).
     Gradient(&'a Gradient, Rect),
     /// A shader's GPU side, with its uniforms.
-    Shader(shade::Src, Uniforms),
+    Shader(shade::Src<'a>, Uniforms),
 }
 
 /// The bytes on their way into the `drawn` texture, and where each box of them goes.
@@ -643,6 +643,9 @@ pub struct Gpu {
     fade: fade::Fade,
     /// The shaders drawn on the GPU (their WGSL), and their colours.
     shade: RefCell<shade::Shade>,
+    /// Identifies the renderer whose shade layout a checked text pipeline uses.
+    #[cfg(not(target_arch = "wasm32"))]
+    text_shader_owner: std::sync::Arc<()>,
     group_masks: Vec<Vec<u8>>,
     /// The textures from outside, by id.
     outside: std::collections::HashMap<u64, Outside>,
@@ -976,6 +979,8 @@ impl Gpu {
             open: Vec::new(),
             fade,
             shade: RefCell::new(shade),
+            #[cfg(not(target_arch = "wasm32"))]
+            text_shader_owner: std::sync::Arc::new(()),
             group_masks: Vec::new(),
             outside: std::collections::HashMap::new(),
             sent: core::cell::Cell::new(0),
@@ -2114,7 +2119,7 @@ impl Gpu {
     /// than a binding holds (the CPU engine draws it).
     fn shaded_quads(
         &mut self,
-        src: shade::Src,
+        src: shade::Src<'_>,
         u: &Uniforms,
         (o, outer): (cover::RoundRect, [i32; 4]),
         [x0, y0, x1, y1]: [i64; 4],
@@ -2164,7 +2169,7 @@ impl Gpu {
     /// none after that either.
     fn shaded_band(
         &mut self,
-        src: shade::Src,
+        src: shade::Src<'_>,
         cx: &ShaderCx,
         from: (u32, u32),
         size: (u32, u32),
@@ -2174,6 +2179,10 @@ impl Gpu {
             let s = self.shade.get_mut();
             let at = match src {
                 shade::Src::Function(w) => s.job(w, cx, from, size),
+                #[cfg(not(target_arch = "wasm32"))]
+                shade::Src::Checked(pipeline) => s.checked_job(pipeline, cx, from, size),
+                #[cfg(target_arch = "wasm32")]
+                shade::Src::Marker(_) => None,
                 shade::Src::Kernel(k) => {
                     if queued.is_none() {
                         *queued = s.kernel(&k, cx);

@@ -1,0 +1,87 @@
+## geom
+test regression_column_shrink_retained_matches_fresh_and_taffy ... ok
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 49 filtered out; finished in 0.00s
+## grid
+grid buckets (disjoint, seed 42, cases 100000): exact=54796 within_one_nonexact=26510 overflow_policy=18693 zero_width_position=0 tolerated_rounding=0 failure=1; max_component_delta=89; worst=#50544: bucket OverflowPolicy, ours [Rect { x: 0, y: 6, w: 46, h: 49 }, Rect { x: 53, y: 8, w: 113, h: 47 }, Rect { x: 174, y: 20, w: 11, h: 21 }, Rect { x: 177, y: 18, w: 81, h: 26 }, Rect { x: 261, y: 0, w: 81, h: 62 }, Rect { x: 1, y: 73, w: 43, h: 46 }, Rect { x: 52, y: 81, w: 119, h: 37 }, Rect { x: 174, y: 83, w: 0, h: 28 }, Rect { x: 177, y: 67, w: 77, h: 61 }], taffy [Rect { x: 0, y: 7, w: 46, h: 49 }, Rect { x: 53, y: 8, w: 113, h: 47 }, Rect { x: 174, y: 21, w: 11, h: 21 }, Rect { x: 177, y: 18, w: 81, h: 26 }, Rect { x: 261, y: 0, w: 81, h: 62 }, Rect { x: 1, y: 73, w: 43, h: 46 }, Rect { x: 52, y: 81, w: 119, h: 37 }, Rect { x: 174, y: 84, w: 89, h: 28 }, Rect { x: 177, y: 67, w: 77, h: 61 }]; worst_failure=#17849: delta 2, w 620 gap 7/0 Center items Some(Stretch) dense true
+ours  [Rect { x: 0, y: 8, w: 26, h: 49 }, Rect { x: 325, y: 4, w: 169, h: 57 }, Rect { x: 502, y: 4, w: 115, h: 59 }, Rect { x: 0, y: 65, w: 188, h: 63 }, Rect { x: 198, y: 78, w: 41, h: 38 }]
+taffy [Rect { x: 0, y: 8, w: 26, h: 49 }, Rect { x: 326, y: 4, w: 167, h: 57 }, Rect { x: 501, y: 4, w: 116, h: 59 }, Rect { x: 0, y: 65, w: 188, h: 63 }, Rect { x: 198, y: 78, w: 41, h: 38 }]
+test grids_agree_with_taffys_css_grid ... ok
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 33 filtered out; finished in 0.43s
+## pack1
+test audit_dense_vs_taffy ... MATCH cols=3 n=32 tsubo_ns=5000 taffy_ns=23541
+MATCH cols=3 n=128 tsubo_ns=16583 taffy_ns=121208
+MATCH cols=3 n=512 tsubo_ns=51375 taffy_ns=874292
+MATCH cols=3 n=1024 tsubo_ns=65167 taffy_ns=2045625
+MATCH cols=4 n=32 tsubo_ns=1625 taffy_ns=7792
+MATCH cols=4 n=128 tsubo_ns=6125 taffy_ns=38125
+MATCH cols=4 n=512 tsubo_ns=25250 taffy_ns=297417
+MATCH cols=4 n=1024 tsubo_ns=50583 taffy_ns=989958
+test audit_packing ... PACKER_BYTES 144
+WIDE 400 median_ns=86209
+WIDE 800 median_ns=305625
+WIDE 1600 median_ns=1264459
+WIDE 3200 median_ns=5141875
+WIDE 6400 median_ns=20557083
+PACK 400 tall=false median_ns=1166
+PACK 400 tall=true median_ns=96375
+PACK 800 tall=false median_ns=2459
+PACK 800 tall=true median_ns=338750
+PACK 1600 tall=false median_ns=4583
+PACK 1600 tall=true median_ns=1305208
+PACK 3200 tall=false median_ns=8167
+PACK 3200 tall=true median_ns=5266500
+PACK 6400 tall=false median_ns=18708
+PACK 6400 tall=true median_ns=21504792
+test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 43 filtered out; finished in 0.75s
+## pack2
+test audit_dense_vs_taffy ... MATCH cols=3 n=32 tsubo_ns=1917 taffy_ns=9167
+MATCH cols=3 n=128 tsubo_ns=7250 taffy_ns=53042
+MATCH cols=3 n=512 tsubo_ns=29750 taffy_ns=524208
+MATCH cols=3 n=1024 tsubo_ns=57750 taffy_ns=1875375
+MATCH cols=4 n=32 tsubo_ns=1625 taffy_ns=7667
+MATCH cols=4 n=128 tsubo_ns=6333 taffy_ns=39125
+MATCH cols=4 n=512 tsubo_ns=25834 taffy_ns=308167
+MATCH cols=4 n=1024 tsubo_ns=50875 taffy_ns=1044625
+test audit_packing ... PACKER_BYTES 144
+WIDE 400 median_ns=123750
+WIDE 800 median_ns=317541
+WIDE 1600 median_ns=1303209
+WIDE 3200 median_ns=5126541
+WIDE 6400 median_ns=20471875
+PACK 400 tall=false median_ns=1083
+PACK 400 tall=true median_ns=96417
+PACK 800 tall=false median_ns=2417
+PACK 800 tall=true median_ns=381834
+PACK 1600 tall=false median_ns=4833
+PACK 1600 tall=true median_ns=1305125
+PACK 3200 tall=false median_ns=9666
+PACK 3200 tall=true median_ns=5226209
+PACK 6400 tall=false median_ns=19250
+PACK 6400 tall=true median_ns=20561667
+test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 43 filtered out; finished in 0.72s
+## pack3
+test audit_dense_vs_taffy ... MATCH cols=3 n=32 tsubo_ns=1709 taffy_ns=8167
+MATCH cols=3 n=128 tsubo_ns=7542 taffy_ns=54291
+MATCH cols=3 n=512 tsubo_ns=29792 taffy_ns=502959
+MATCH cols=3 n=1024 tsubo_ns=58000 taffy_ns=1855916
+MATCH cols=4 n=32 tsubo_ns=1625 taffy_ns=7667
+MATCH cols=4 n=128 tsubo_ns=6291 taffy_ns=38750
+MATCH cols=4 n=512 tsubo_ns=26208 taffy_ns=304958
+MATCH cols=4 n=1024 tsubo_ns=50792 taffy_ns=1001708
+test audit_packing ... PACKER_BYTES 144
+WIDE 400 median_ns=85875
+WIDE 800 median_ns=317167
+WIDE 1600 median_ns=1303375
+WIDE 3200 median_ns=5049000
+WIDE 6400 median_ns=20494834
+PACK 400 tall=false median_ns=1208
+PACK 400 tall=true median_ns=84042
+PACK 800 tall=false median_ns=2417
+PACK 800 tall=true median_ns=329375
+PACK 1600 tall=false median_ns=4875
+PACK 1600 tall=true median_ns=1305458
+PACK 3200 tall=false median_ns=9625
+PACK 3200 tall=true median_ns=5164167
+PACK 6400 tall=false median_ns=18917
+PACK 6400 tall=true median_ns=20667625
+test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 43 filtered out; finished in 0.71s
