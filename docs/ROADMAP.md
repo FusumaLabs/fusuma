@@ -40,7 +40,7 @@ Waveshare ESP32-S3-Touch-AMOLED-2.06 (410x502), the P4 the Waveshare ESP32-P4 7"
 
 - [x] Reuse first-fit lower bounds across containing dense footprints; prove short-scratch failure atomicity and three-shape scan limits.
 - [x] Support checked signed division/remainder and explicit native GPU-resident text paints. Keep ordinary shader routing unchanged.
-- [x] Improve cyclic probation and mixed shadow retention behind their existing switches. The path fixture settles by lap nine, not by lap two.
+- [x] Improve cyclic probation and mixed shadow retention behind their existing switches. Two-choice admission now settles after two laps on the 32×32 Metal fixture (third lap: 1,024 hits, zero misses). Profile-only `COVERAGE_WORK` counts flattened edges and sums conservative 16px tile boxes; GPU coverage execution remains open.
 - [x] Recover the eight-commit stack through `0eeda495` (including snapshot auto-fit and isolated CPU tile shadows), Glass IME contrast, fractional overflow and independent compositing controls.
 - [ ] Qualify embedded stack and incomparable footprints, mixed workloads at fixed memory, cross-adapter parity, GPU alpha reuse and selective GPU path coverage. Automatic effect planning and automatic shader routing remain separate work.
 

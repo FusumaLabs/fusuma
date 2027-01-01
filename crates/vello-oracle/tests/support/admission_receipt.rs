@@ -23,7 +23,7 @@ pub(super) struct Window {
 
 fn valid(s: Snapshot) -> bool {
     // Saturation destroys exact deltas, even when both endpoint values match.
-    if [s.observations, s.repeats, s.collisions, s.evictions].contains(&u64::MAX) || s.occupied > 4
+    if [s.observations, s.repeats, s.collisions, s.evictions].contains(&u64::MAX) || s.occupied > 7
     {
         return false;
     }
@@ -41,7 +41,7 @@ fn valid(s: Snapshot) -> bool {
 
 // A collision requires a nonempty set. Every insertion into an empty set
 // after the first requires consuming the preceding entry. Eviction requires
-// reaching four occupied slots at least once, even in a short window.
+// reaching seven occupied slots at least once, even in a short window.
 fn feasible_misses(start: u8, first: u64, repeats: u64, collisions: u64, evictions: u64) -> bool {
     let Some(starts) = first.checked_sub(collisions) else {
         return false;
@@ -52,7 +52,7 @@ fn feasible_misses(start: u8, first: u64, repeats: u64, collisions: u64, evictio
     let initial = u64::from(start);
     (starts == 0 || u128::from(repeats) + 1 >= u128::from(starts) + u128::from(initial))
         && evictions <= collisions
-        && (evictions == 0 || first - evictions >= 4 - initial)
+        && (evictions == 0 || first - evictions >= 7 - initial)
 }
 
 /// Reject resets, saturated counters, and impossible event/occupancy deltas.
@@ -123,6 +123,34 @@ mod tests {
     }
 
     #[test]
+    fn seven_way_boundary_accepts_full_set_and_real_eviction() {
+        let empty = Snapshot::default();
+        let full = Snapshot {
+            observations: 7,
+            collisions: 6,
+            occupied: 7,
+            ..empty
+        };
+        let evicted = Snapshot {
+            observations: 8,
+            collisions: 7,
+            evictions: 1,
+            ..full
+        };
+        assert!(window(empty, full).is_some());
+        assert!(window(full, evicted).is_some());
+        assert!(window(empty, evicted).is_some());
+        let too_early = Snapshot {
+            observations: 7,
+            collisions: 6,
+            evictions: 1,
+            occupied: 6,
+            ..empty
+        };
+        assert!(window(empty, too_early).is_none());
+    }
+
+    #[test]
     fn rejects_collisions_before_first_insert_and_eviction_before_saturation() {
         let first = Snapshot {
             observations: 1,
@@ -190,7 +218,7 @@ mod tests {
             window(
                 Snapshot::default(),
                 Snapshot {
-                    occupied: 5,
+                    occupied: 8,
                     ..warm
                 }
             ),

@@ -204,6 +204,20 @@ fn profile_path_trial() {
         after.draw_submits - before.draw_submits,
         after.runs - before.runs
     );
+    // Kept separate so existing trial-counter parsers remain unchanged.
+    println!(
+        "COVERAGE_WORK case={} trial={} profile=true frames={} segments={} tile_box_16={} saturated={}",
+        case.name(),
+        name,
+        count,
+        after
+            .path_coverage_segments
+            .saturating_sub(before.path_coverage_segments),
+        after
+            .path_coverage_tiles
+            .saturating_sub(before.path_coverage_tiles),
+        after.path_coverage_segments == u64::MAX || after.path_coverage_tiles == u64::MAX
+    );
 }
 
 // A real 32-phase animation should settle after probation rather than
@@ -224,13 +238,13 @@ fn regression_admission_cycle_settles() {
     }
     .apply(&mut r);
     let target = shown(r.device(), r.texture().format());
-    for i in 0..(PHASES * 8) {
+    for i in 0..(PHASES * 2) {
         draw(&mut r, &paths(case, i));
         let index = present_sumie(&r, &target);
         wait_for(r.device(), index);
     }
     let before = r.trace();
-    for i in (PHASES * 8)..(PHASES * 9) {
+    for i in (PHASES * 2)..(PHASES * 3) {
         draw(&mut r, &paths(case, i));
         let index = present_sumie(&r, &target);
         wait_for(r.device(), index);
@@ -314,7 +328,7 @@ fn profile_admission_sets() {
         "admission observations cannot exceed path misses"
     );
     println!(
-        "ADMISSION_SETS_BEGIN case={} trial={} profile=true frames={} warm={} sets=256 ways=4 completion=external_copy_wait path_misses={} observations={} scope=kept_admission_only",
+        "ADMISSION_SETS_BEGIN case={} trial={} profile=true frames={} warm={} sets=256 ways=7 completion=external_copy_wait path_misses={} observations={} scope=kept_admission_only",
         case.name(),
         name,
         count,

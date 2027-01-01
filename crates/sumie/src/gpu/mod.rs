@@ -133,6 +133,16 @@ pub struct GpuTrace {
     pub path_misses: u64,
     /// Paths ineligible for complete-path caching and rasterized with a clip.
     pub path_clipped: u64,
+    /// Sum of nonzero flattened outline segments of successful CPU coverage rasterizations,
+    /// including expanded strokes and clipped paths. Cache hits and direct fallbacks are excluded;
+    /// successful rasterization is counted even when later cut or emission fails and falls back.
+    /// Saturates at `u64::MAX`; this is not source command count or GPU work.
+    pub path_coverage_segments: u64,
+    /// Sum of 16×16 tile counts for each successful rasterization's emitted-coverage bounding box.
+    /// Boxes overcount empty/overlapping tiles; cacheable misses use local cache coordinates and
+    /// clipped paths use device coordinates. Not unique screen tiles, bytes or actual GPU work.
+    /// Saturates at `u64::MAX`.
+    pub path_coverage_tiles: u64,
     /// GPU coverage atlas clear-all generations.
     pub atlas_rotations: u64,
     /// Number of atlas buffer write calls.
@@ -145,6 +155,14 @@ pub struct GpuTrace {
     pub path_keep_ns: u64,
     /// Instrumented host nanoseconds writing atlas bytes to the queue; zero on wasm.
     pub atlas_upload_ns: u64,
+}
+
+#[cfg(feature = "gpu-profile")]
+impl GpuTrace {
+    fn add_path_work(&mut self, segments: u64, tiles: u64) {
+        self.path_coverage_segments = self.path_coverage_segments.saturating_add(segments);
+        self.path_coverage_tiles = self.path_coverage_tiles.saturating_add(tiles);
+    }
 }
 
 /// Why there is no GPU engine.
@@ -2312,6 +2330,12 @@ impl Gpu {
                         );
                     });
                     let spans = core::mem::take(self.spans.get_mut());
+                    #[cfg(feature = "gpu-profile")]
+                    if rasterized {
+                        self.trace_event(|t| {
+                            t.add_path_work(spans.path_segments, spans.path_tile_pressure());
+                        });
+                    }
                     #[cfg(all(feature = "gpu-profile", not(target_arch = "wasm32")))]
                     let begin = std::time::Instant::now();
                     self.cut_runs(&spans.runs, &spans.alpha, &mut cut);
@@ -2386,6 +2410,8 @@ impl Gpu {
             return false;
         }
         let spans = core::mem::take(self.spans.get_mut());
+        #[cfg(feature = "gpu-profile")]
+        self.trace_event(|t| t.add_path_work(spans.path_segments, spans.path_tile_pressure()));
         self.cut_runs(&spans.runs, &spans.alpha, cut);
         *self.spans.get_mut() = spans;
         true
@@ -3718,6 +3744,61 @@ mod compact_path_tests;
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[cfg(feature = "gpu-profile")]
+    #[test]
+    fn path_work_saturates_independently() {
+        let mut trace = GpuTrace {
+            path_coverage_segments: u64::MAX - 2,
+            path_coverage_tiles: u64::MAX - 1,
+            ..GpuTrace::default()
+        };
+        trace.add_path_work(3, 5);
+        assert_eq!(trace.path_coverage_segments, u64::MAX);
+        assert_eq!(trace.path_coverage_tiles, u64::MAX);
+    }
+
+    #[cfg(feature = "gpu-profile")]
+    #[test]
+    fn path_work_counts_misses_and_clipped_rasterizations_not_hits() {
+        let mut g = match Gpu::new(32, 32) {
+            Ok(g) => g,
+            Err(e) if std::env::var_os("SUMIE_GPU_REQUIRED").is_some() => panic!("{e}"),
+            Err(_) => return,
+        };
+        let rect = |width, height| {
+            [
+                PathCmd::MoveTo(Point::new(0, 0)),
+                PathCmd::LineTo(Point::new(width, 0)),
+                PathCmd::LineTo(Point::new(width, height)),
+                PathCmd::LineTo(Point::new(0, height)),
+                PathCmd::Close,
+            ]
+        };
+        let p = rect(8, 8);
+        let before = g.trace();
+        g.fill_path(&p, Color::WHITE).unwrap();
+        let first = g.trace();
+        assert_eq!(first.path_misses - before.path_misses, 1);
+        assert_eq!(
+            first.path_coverage_segments - before.path_coverage_segments,
+            4
+        );
+        assert_eq!(first.path_coverage_tiles - before.path_coverage_tiles, 1);
+        g.fill_path(&p, Color::WHITE).unwrap();
+        let hit = g.trace();
+        assert_eq!(hit.path_hits - first.path_hits, 1);
+        assert_eq!(hit.path_coverage_segments, first.path_coverage_segments);
+        assert_eq!(hit.path_coverage_tiles, first.path_coverage_tiles);
+        g.fill_path(&rect(2000, 2000), Color::WHITE).unwrap();
+        let clipped = g.trace();
+        assert_eq!(clipped.path_clipped - hit.path_clipped, 1);
+        assert_eq!(
+            clipped.path_coverage_segments - hit.path_coverage_segments,
+            4
+        );
+        assert_eq!(clipped.path_coverage_tiles - hit.path_coverage_tiles, 4);
+    }
 
     #[test]
     fn regression_atlas_cycling_restages_kept_path_only_after_rotation() {

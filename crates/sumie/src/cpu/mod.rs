@@ -549,6 +549,9 @@ pub(crate) struct Spans {
     pub alpha: alloc::vec::Vec<u8>,
     /// `x0, y0, x1, y1`; empty when `x0 >= x1`.
     pub area: (i32, i32, i32, i32),
+    /// Flattened outline segments for the most recent successful path rasterization.
+    #[cfg(feature = "gpu-profile")]
+    pub path_segments: u64,
 }
 
 #[cfg(feature = "gpu")]
@@ -557,6 +560,26 @@ impl Spans {
         self.runs.clear();
         self.alpha.clear();
         self.area = (i32::MAX, i32::MAX, i32::MIN, i32::MIN);
+        #[cfg(feature = "gpu-profile")]
+        {
+            self.path_segments = 0;
+        }
+    }
+
+    /// Number of 16px tiles in the bounding rectangle of emitted coverage runs.
+    /// Bounding the rectangle rather than unioning tiles intentionally overcounts.
+    #[cfg(feature = "gpu-profile")]
+    pub(crate) fn path_tile_pressure(&self) -> u64 {
+        let (x0, y0, x1, y1) = self.area;
+        if x0 >= x1 || y0 >= y1 {
+            return 0;
+        }
+        let tiles = |a: i32, b: i32| -> u64 {
+            let first = i64::from(a).div_euclid(16);
+            let last = (i64::from(b) - 1).div_euclid(16);
+            (last - first + 1) as u64
+        };
+        tiles(x0, x1).saturating_mul(tiles(y0, y1))
     }
 
     fn push(&mut self, y: i64, x: i64, run: fill::Run<'_>) {
@@ -2346,7 +2369,12 @@ impl<P: Pixel, T: DrawTarget<Color = P> + Blend<P>, L> Embedded<T, L> {
             fill::rasterize_in(&mut sc.rows, &sc.outline, rule, bounds, |y, x, run| {
                 out.push(y, x, run);
             })
-            .ok()
+            .ok()?;
+            #[cfg(feature = "gpu-profile")]
+            {
+                out.path_segments = u64::try_from(sc.outline.segment_count()).unwrap_or(u64::MAX);
+            }
+            Some(())
         })
     }
 
@@ -4435,6 +4463,57 @@ mod tests {
     use std::vec::Vec;
 
     type Backend = Embedded<Frame<Vec<u16>>>;
+
+    #[cfg(feature = "gpu-profile")]
+    #[test]
+    fn path_work_tile_pressure_counts_half_open_bounds_including_negative_coordinates() {
+        let mut spans = Spans::default();
+        for (area, expected) in [
+            ((0, 0, 0, 0), 0),
+            ((0, 0, 16, 16), 1),
+            ((15, 15, 17, 17), 4),
+            ((-17, -1, 1, 16), 6),
+            ((i32::MIN, i32::MIN, i32::MAX, i32::MAX), 1u64 << 56),
+        ] {
+            spans.area = area;
+            assert_eq!(spans.path_tile_pressure(), expected, "{area:?}");
+        }
+        spans.path_segments = 15;
+        spans.clear();
+        assert_eq!(spans.path_segments, 0);
+        assert_eq!(spans.path_tile_pressure(), 0);
+    }
+
+    #[cfg(feature = "gpu-profile")]
+    #[test]
+    fn path_work_uses_completed_flattened_fill_and_expanded_stroke_only() {
+        let mut cpu = crate::new(32, 32).unwrap();
+        let mut spans = Spans::default();
+        let path = [
+            PathCmd::MoveTo(Point::new(2, 2)),
+            PathCmd::QuadTo(Point::new(14, 24), Point::new(26, 2)),
+            PathCmd::Close,
+        ];
+        cpu.gpu_path_cover_at(&path, None, (0, 0), (0, 0, 32, 32), &mut spans)
+            .unwrap();
+        let fill = spans.path_segments;
+        assert!(fill > 2, "curve must be adaptively flattened");
+        assert!(spans.path_tile_pressure() > 0);
+        cpu.gpu_path_cover_at(&path, Some(4), (0, 0), (-16, -16, 48, 48), &mut spans)
+            .unwrap();
+        assert!(spans.path_segments > fill, "stroke expands its outline");
+        // A rejected complete outline must not retain an earlier measurement.
+        assert!(
+            cpu.gpu_path_cover_at(&path, None, (0, 0), (0, 0, 1, 1), &mut spans)
+                .is_none()
+        );
+        assert_eq!(spans.path_segments, 0);
+        assert_eq!(spans.path_tile_pressure(), 0);
+        cpu.gpu_path_cover_at(&[], None, (0, 0), (0, 0, 32, 32), &mut spans)
+            .unwrap();
+        assert_eq!(spans.path_segments, 0);
+        assert_eq!(spans.path_tile_pressure(), 0);
+    }
 
     fn backend(w: u16, h: u16) -> Backend {
         Embedded::new(Frame::new(w, h, vec![0u16; usize::from(w) * usize::from(h)]).unwrap())

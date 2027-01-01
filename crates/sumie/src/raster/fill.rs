@@ -369,6 +369,12 @@ impl Outline {
         })
     }
 
+    /// Number of nonzero segments in the flattened fill or stroke outline.
+    #[cfg(feature = "gpu-profile")]
+    pub(crate) fn segment_count(&self) -> usize {
+        self.segs().len()
+    }
+
     /// Its edges.
     fn segs(&self) -> &[Seg] {
         self.list.as_slice()

@@ -715,6 +715,19 @@ fn profile_vector_counters() {
             r.status().expect("Sumie GPU failed");
         }
         let after = r.trace();
+        // A separate receipt preserves existing STAGES and COUNTERS consumers. Saturation
+        // is explicit: a saturated total cannot safely be differenced into this interval.
+        println!(
+            "COVERAGE_WORK case={} frames=128 segments={} tile_box_16={} saturated={}",
+            case.name(),
+            after
+                .path_coverage_segments
+                .saturating_sub(before.path_coverage_segments),
+            after
+                .path_coverage_tiles
+                .saturating_sub(before.path_coverage_tiles),
+            after.path_coverage_segments == u64::MAX || after.path_coverage_tiles == u64::MAX
+        );
         println!(
             "STAGES case={} cover_ns={} cut_ns={} keep_ns={} atlas_upload_ns={} atlas_uploads={} atlas_bytes={} atlas_rotations={}",
             case.name(),
