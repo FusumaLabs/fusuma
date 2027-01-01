@@ -5922,6 +5922,138 @@ mod extended_tree_tests {
         );
     }
 
+    /// Template sorting must retain the original output offsets, even across a
+    /// short-workspace rejection and a later call with the templates reversed.
+    #[test]
+    fn indexed_batch_reorders_offsets_after_atomic_short_scratch() {
+        use super::{
+            ExtendedIndexSlot, ExtendedTemplate, IndexedExtendedLayoutError,
+            layout_extended_many_indexed,
+        };
+        let root_columns = [Track::Fixed(1202)];
+        let root_rows = [Track::Fixed(300)];
+        let nested_columns = [Track::Fixed(91); 12];
+        let nested_rows = [Track::Fixed(40), Track::Fixed(180), Track::Fixed(64)];
+        let root = ExtendedTemplate {
+            node: 0,
+            tracks: ExtendedTracks {
+                columns: &root_columns,
+                rows: &root_rows,
+            },
+        };
+        let nested = ExtendedTemplate {
+            node: 1,
+            tracks: ExtendedTracks {
+                columns: &nested_columns,
+                rows: &nested_rows,
+            },
+        };
+        let mut tree = Nested::new();
+        tree.styles[0].cols = 1;
+        let mut output = [0; 17];
+        let mut scratch = [Scratch::default(); 17];
+        let mut index = [ExtendedIndexSlot::default(); 2];
+        let bounds = Rect::new(13, 17, 1202, 300);
+        let entries = [nested, root];
+        layout_extended_many_indexed(
+            &mut tree,
+            0,
+            bounds,
+            &entries,
+            ExtendedWorkspace {
+                output: &mut output,
+                scratch: &mut scratch,
+            },
+            &mut index,
+        )
+        .unwrap();
+        assert_eq!(&output[..12], &[91; 12]);
+        assert_eq!(&output[12..15], &[40, 180, 64]);
+        assert_eq!(&output[15..], &[1202, 300]);
+        assert_eq!(tree.rects[0], bounds);
+        assert_eq!(tree.rects[1], bounds);
+        // Independent grid arithmetic: row gap 8, column gap 10, origin (13,17).
+        assert_eq!(tree.rects[2], Rect::new(13, 17, 91, 228));
+        for col in 1..12 {
+            assert_eq!(
+                tree.rects[col + 2],
+                Rect::new(13 + col as i32 * 101, 17, 91, 40)
+            );
+        }
+        let before = tree.clone();
+        let before_output = output;
+        let before_scratch = scratch;
+        let reversed = [root, nested];
+        assert_eq!(
+            layout_extended_many_indexed(
+                &mut tree,
+                0,
+                bounds,
+                &reversed,
+                ExtendedWorkspace {
+                    output: &mut output,
+                    scratch: &mut scratch[..16]
+                },
+                &mut index
+            ),
+            Err(IndexedExtendedLayoutError::Layout(
+                ExtendedLayoutError::Workspace(BatchError::ScratchTooShort)
+            ))
+        );
+        assert_eq!(tree.rects, before.rects);
+        assert_eq!(tree.sizes, before.sizes);
+        assert_eq!(tree.dirty, before.dirty);
+        assert_eq!(output, before_output);
+        assert_eq!(scratch, before_scratch);
+        // Re-run from fresh geometry with the same index and workspaces, but the
+        // opposite template order, proving offsets follow entries, not IDs.
+        let mut next = Nested::new();
+        next.styles[0].cols = 1;
+        layout_extended_many_indexed(
+            &mut next,
+            0,
+            bounds,
+            &reversed,
+            ExtendedWorkspace {
+                output: &mut output,
+                scratch: &mut scratch,
+            },
+            &mut index,
+        )
+        .unwrap();
+        assert_eq!(&output[..2], &[1202, 300]);
+        assert_eq!(&output[2..14], &[91; 12]);
+        assert_eq!(&output[14..], &[40, 180, 64]);
+        assert_eq!(next.rects, before.rects);
+        assert_eq!(next.sizes, before.sizes);
+        let before = next.clone();
+        let before_output = output;
+        let before_scratch = scratch;
+        // Both IDs were marked seen on the preceding call, but root 0 is not
+        // in node 1's subtree. Reusing the index must clear its seen bits.
+        assert_eq!(
+            layout_extended_many_indexed(
+                &mut next,
+                1,
+                bounds,
+                &reversed,
+                ExtendedWorkspace {
+                    output: &mut output,
+                    scratch: &mut scratch
+                },
+                &mut index,
+            ),
+            Err(IndexedExtendedLayoutError::Layout(
+                ExtendedLayoutError::InvalidTemplate
+            ))
+        );
+        assert_eq!(next.rects, before.rects);
+        assert_eq!(next.sizes, before.sizes);
+        assert_eq!(next.dirty, before.dirty);
+        assert_eq!(output, before_output);
+        assert_eq!(scratch, before_scratch);
+    }
+
     #[test]
     fn indexed_reused_slots_reject_template_from_a_previous_larger_subtree() {
         use super::{
