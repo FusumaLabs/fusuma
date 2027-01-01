@@ -1,0 +1,1 @@
+{"name":"fusuma-design-export","private":true,"dependencies":{"@open-pencil/cli":"0.19.0"},"overrides":{"vue":"3.5.48","@vue/compiler-dom":"3.5.48","@vue/server-renderer":"3.5.48"}}

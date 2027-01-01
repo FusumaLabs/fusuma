@@ -11,7 +11,7 @@
 #   nu scripts/design.nu check    fail when the checked-in tokens or spec are stale (what CI runs, no bun needed)
 #
 # A folder under design/tokens is a variable collection, a file a mode; the system's own file (`<system>.tokens.json`)
-# is the default mode. `build` needs bun (it runs `@open-pencil/cli`).
+# is the default mode. For build/verify first run `bun install --cwd design/tooling --frozen-lockfile --ignore-scripts`.
 
 # How many token leaves a parsed token tree holds (a node with `$value` is a leaf).
 export def leaves [node: record]: nothing -> int {
@@ -262,12 +262,25 @@ def "main check" [] {
     print "design tokens and spec: up to date"
 }
 
+def openpencil [...args: string] {
+    let input = $in
+    let entry = ("design/tooling/node_modules/@open-pencil/cli/bin/openpencil.js" | path expand)
+    if not ($entry | path exists) {
+        error make {msg: "OpenPencil is not installed; run bun install --cwd design/tooling --frozen-lockfile --ignore-scripts"}
+    }
+    let result = ($input | ^bun $entry ...$args | complete)
+    if $result.exit_code != 0 {
+        error make {msg: $"OpenPencil failed (exit ($result.exit_code)): ($result.stderr | str trim)"}
+    }
+    $result.stdout
+}
+
 def "main build" [--out: string = "dist/design/fusuma.fig"] {
     let tmp = (mktemp --directory)
     let base = $"($tmp)/base.html"
     "<div></div>" | save --force $base
     let fig = $"($tmp)/fusuma.fig"
-    ^bunx @open-pencil/cli import $base -o $fig | ignore
+    openpencil -- import $base -o $fig | ignore
     # One import per system: each folder is a collection, each file a mode.
     for entry in (ls design/tokens | where type == dir | sort-by name) {
         let dir = ($entry.name | path expand)
@@ -276,7 +289,7 @@ def "main build" [--out: string = "dist/design/fusuma.fig"] {
             { path: $"($system)/($f | path basename)", text: (open --raw $f) }
         })
         { files: $files } | to json | save --force $"($tmp)/args.json"
-        let res = (^bunx @open-pencil/cli tool call import_design_tokens $fig --args-file $"($tmp)/args.json" --write | lines | where { $in !~ '^Written to' } | str join "\n" | from json)
+        let res = (openpencil -- tool call import_design_tokens $fig --args-file $"($tmp)/args.json" --write | lines | where { $in !~ '^Written to' } | str join "\n" | from json)
         print $"($system): ($res.added) variables, ($res.skipped | length) skipped"
     }
     # The palettes: a collection each (dark and light mode), drawn on the Palettes page.
@@ -287,11 +300,11 @@ def "main build" [--out: string = "dist/design/fusuma.fig"] {
             { path: $"palette-($name)/($f | path basename)", text: (open --raw $f) }
         })
         { files: $files } | to json | save --force $"($tmp)/args.json"
-        ^bunx @open-pencil/cli tool call import_design_tokens $fig --args-file $"($tmp)/args.json" --write | ignore
+        openpencil -- tool call import_design_tokens $fig --args-file $"($tmp)/args.json" --write | ignore
     }
     # The component catalog goes in as a constant: the script runs in the editor and reads no files.
     let catalog = (open design/components.json | get components | to json --raw)
-    print ($"const CATALOG = ($catalog);\n(open --raw design/build.js)" | ^bunx @open-pencil/cli eval $fig --stdin --write)
+    print ($"const CATALOG = ($catalog);\n(open --raw design/build.js)" | openpencil -- eval $fig --stdin --write)
     mkdir ($out | path dirname)
     cp $fig $out
     print $"wrote ($out)"
@@ -328,12 +341,12 @@ def variables_of [doc: record, col: list<record>]: nothing -> list<record> {
 # The names of all frames of the file, on all its pages (`open-pencil find` looks at the first page only).
 def frame_names [fig: string]: nothing -> list<string> {
     let js = "const out = []; const walk = (x) => { if (x.type === 'FRAME') out.push(x.name); (x.children || []).forEach(walk); }; figma.root.children.forEach(walk); return JSON.stringify(out);"
-    $js | ^bunx @open-pencil/cli eval $fig --stdin | from json | from json
+    $js | openpencil -- eval $fig --stdin | from json | from json
 }
 
 def "main verify" [--fig: string = "dist/design/fusuma.fig"] {
-    let doc = (^bunx @open-pencil/cli variables $fig --json | from json)
-    let alphas = (open --raw design/alpha.js | ^bunx @open-pencil/cli eval $fig --stdin | from json | from json)
+    let doc = (openpencil -- variables $fig --json | from json)
+    let alphas = (open --raw design/alpha.js | openpencil -- eval $fig --stdin | from json | from json)
     mut errors = []
     mut count = 0
     for entry in (ls design/tokens | where type == dir | sort-by name) {
@@ -379,7 +392,7 @@ def "main verify" [--fig: string = "dist/design/fusuma.fig"] {
     let rows = ($names | where $it == "Palette row" | length)
     if $rows < $palettes { $errors = ($errors | append $"($rows) palette rows for ($palettes) palettes") }
     # What the pages draw follows the decoration tokens: tick arm, hatch step, dot step, lattice inset and seal bar width (design/check.js).
-    let drawn = (open --raw design/check.js | ^bunx @open-pencil/cli eval $fig --stdin | from json | from json)
+    let drawn = (open --raw design/check.js | openpencil -- eval $fig --stdin | from json | from json)
     for entry in (ls design/tokens | where type == dir | sort-by name) {
         let system = ($entry.name | path basename)
         let decor = (open $"($entry.name)/($system).tokens.json" | get decor)

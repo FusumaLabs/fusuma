@@ -133,10 +133,14 @@ jobs:
         with:
           version: "0.116.1"
       - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: '1.4.5'
       - name: Install system packages
         run: nu scripts/ci/apt.nu
       - name: Tokens and spec are up to date
         run: nu scripts/design.nu check
+      - name: Install locked design export tooling
+        run: bun install --cwd design/tooling --frozen-lockfile --ignore-scripts
       - name: Build the .fig
         run: nu scripts/design.nu build
       - name: The .fig carries the tokens
