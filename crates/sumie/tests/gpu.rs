@@ -7,6 +7,9 @@
 use fusuma_render::{Color, Point, Probe, Rect, Renderer, conformance};
 use sumie::gpu::Gpu;
 
+#[path = "support/clipped_shadow_reference.rs"]
+mod clipped_shadow_reference;
+
 /// Whether the device's fixed blend keeps a source that is no whole level (`Gpu::blends_exactly`), asked once. Metal
 /// does and the pictures are the CPU engine's to the bit. Lavapipe turns the source into 8 bits before it blends, so
 /// a quad's `colour × alpha / 65025` is rounded twice there: a level off, either way, on about half the see-through
@@ -2701,6 +2704,89 @@ fn regression_planned_filter_bounds_match_full_gpu_pixels() {
             let planned = frame(&mut gpu, bounds.input, content, clip, filter);
             assert_ne!(full, background, "nonempty {content:?} {filter:?}");
             assert_eq!(full, planned, "full/planned {content:?} {filter:?}");
+        }
+    }
+}
+
+/// Exact opaque control: the output clip cuts a shifted, zero-blur shadow at
+/// nonzero origins. A padded, unclipped CPU render is cropped only after the
+/// effect, and a separate integer rectangle oracle verifies the whole image.
+/// Unlike antialiased or translucent effects, this fixture uses only whole
+/// channel levels and therefore allows no GPU/CPU tolerance on any backend.
+#[test]
+fn regression_clipped_shifted_shadow_matches_padded_cpu_and_integer_oracle() {
+    use clipped_shadow_reference::{Box2, CASES, Pixel, expected};
+    use fusuma_render::Filter;
+
+    const W: u16 = 64;
+    const H: u16 = 48;
+    const PAD: i32 = 24;
+    const BG: Color = Color::rgb(17, 43, 69);
+    const FG: Color = Color::rgb(224, 172, 91);
+    const SHADOW: Color = Color::rgb(39, 101, 198);
+
+    fn rect(b: Box2, pad: i32) -> Rect {
+        Rect::new(b.x + pad, b.y + pad, b.w, b.h)
+    }
+    fn paint<R: Renderer>(r: &mut R, ink: Rect, offset: (i32, i32))
+    where
+        R::Error: core::fmt::Debug,
+    {
+        assert!(
+            r.push_filter_layer(
+                ink,
+                Filter::DropShadow {
+                    offset,
+                    sigma: 0,
+                    color: SHADOW,
+                }
+            )
+            .unwrap()
+        );
+        r.fill_rect(ink, 0, FG).unwrap();
+        r.pop_layer().unwrap();
+    }
+
+    let Some(mut gpu) = gpu(u32::from(W), u32::from(H)) else {
+        return;
+    };
+    for case in CASES {
+        // The reference draws on a larger surface without an input or output
+        // clip; only its final pixels are cropped to the GPU clip below.
+        let mut cpu = cpu_twin(W + 48, H + 48);
+        cpu.clear(BG).unwrap();
+        paint(&mut cpu, rect(case.ink, PAD), case.offset);
+
+        gpu.clear(BG).unwrap();
+        gpu.save().unwrap();
+        gpu.clip(rect(case.clip, 0)).unwrap();
+        paint(&mut gpu, rect(case.ink, 0), case.offset);
+        gpu.restore().unwrap();
+        let pixels = gpu.read();
+        assert_eq!(
+            pixels.len(),
+            usize::from(W) * usize::from(H),
+            "GPU readback required"
+        );
+        for y in 0..i32::from(H) {
+            for x in 0..i32::from(W) {
+                let expected = match expected(case, x, y) {
+                    Pixel::Background => BG,
+                    Pixel::Foreground => FG,
+                    Pixel::Shadow => SHADOW,
+                };
+                let padded = if case.clip.contains(x, y) {
+                    cpu.pixel(x + PAD, y + PAD).unwrap()
+                } else {
+                    BG
+                };
+                assert_eq!(padded, expected, "padded CPU: {case:?} at ({x},{y})");
+                assert_eq!(
+                    gpu.pixel(x, y),
+                    Some(expected),
+                    "GPU: {case:?} at ({x},{y})"
+                );
+            }
         }
     }
 }
