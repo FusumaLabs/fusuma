@@ -13,9 +13,9 @@ fn save_new(name: &str, surface: &fusuma::sumie::Rgba) {
             .write(true)
             .create_new(true)
             .open(path)
-            .unwrap();
-        file.write_all(&fusuma::sumie::png(surface).unwrap())
-            .unwrap();
+            .expect("create fresh capture PNG");
+        let png = fusuma::sumie::png(surface).expect("encode capture PNG");
+        file.write_all(&png).expect("write capture PNG");
     }
 }
 
@@ -134,8 +134,10 @@ fn toolkit_disabled_selected_segment_state() {
                 .unwrap();
             tree.set_class(unselected, SEGMENT);
             tree.set_enabled(unselected, false);
+            // List items sharing a parent are exclusive; this control is a separate group.
+            let enabled_group = tree.column(Some(root), Style::new()).unwrap();
             let enabled = tree
-                .list_item(Some(root), "Selected enabled", true)
+                .list_item(Some(enabled_group), "Selected enabled", true)
                 .unwrap();
             tree.set_class(enabled, SEGMENT);
             let mut surface = fusuma::sumie::new(360, 240).unwrap();
@@ -144,6 +146,9 @@ fn toolkit_disabled_selected_segment_state() {
             let item = tree.semantic(selected).unwrap();
             assert_eq!(item.selected, Some(true));
             assert!(item.disabled);
+            let control = tree.semantic(enabled).unwrap();
+            assert_eq!(control.selected, Some(true));
+            assert!(!control.disabled);
             assert!(!tree.activate_node(selected));
             assert_eq!(tree.pop_action(), None);
             let rect = tree.rect(selected).unwrap();
