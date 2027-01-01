@@ -21,7 +21,7 @@ def "test gpu: the engine tests run one at a time, then the gallery" [] {
     let trial_features = "gpu-profile,gpu-admission-trial,gpu-compact-path-trial,gpu-shadow-cache-trial"
     assert equal $c.8 [cargo test --release --locked -p sumie --features $trial_features --test gpu --test compact_mixed_runs --test text_shader_gpu_paint --test shadow_cache_scan_gpu --test resident_shadow_prototype -- --test-threads "1"]
     assert equal $c.9 [cargo test --release --locked -p sumie --features $trial_features --lib]
-    assert equal $c.10 [cargo test --release --locked -p vello-oracle --features gpu --test text_shader_gpu --test text_shader_runtime_adapter --test text_shader_division_adapter --test text_shader_resident_bench --test compute_triangle_coverage --test clipped_effect_gpu -- --test-threads "1"]
+    assert equal $c.10 [cargo test --release --locked -p vello-oracle --features gpu --test text_shader_gpu --test text_shader_sine_oracle --test text_shader_runtime_adapter --test text_shader_division_adapter --test text_shader_resident_bench --test compute_triangle_coverage --test clipped_effect_gpu -- --test-threads "1"]
     assert ($c | all {|l| ($l | first 2) == [cargo test] and ("--release" in $l) })
 }
 
@@ -54,9 +54,10 @@ def "test gpu: text shader gate requires CPU control and actual GPU test" [] {
     let opacity = 'test clipped_opacity_sumie_gpu_and_vello_hybrid_match_integer_scene ... ok'
     let capability = 'test hybrid_declines_drop_shadow_instead_of_claiming_effect_support ... ok'
     let division = 'test division_ramp_runs_on_gpu_and_out_of_domain_frames_fall_back ... ok'
+    let sine = ['test sine_is_opt_in_so_no_existing_program_gains_a_route ... ok' 'test sine_sweep_of_every_residue_matches_the_cpu_exactly ... ok' 'test sine_at_the_i32_extremes_matches_the_cpu_and_out_of_domain_frames_decline ... ok'] | str join "\n"
     let triangle = 'test compute_triangle_coverage_matches_sumie_cpu_for_dynamic_clipped_cases ... ok'
     let resident = 'test matched_resident_shader_routes_and_domain_fallback ... ok'
-    let good = {exit_code: 0, stdout: (([$gpu $cpu $adapter $opacity $capability $division $resident $triangle] | str join "\n") + "\n")}
+    let good = {exit_code: 0, stdout: (([$gpu $cpu $adapter $opacity $capability $division $resident $triangle $sine] | str join "\n") + "\n")}
     assert error {|| require-text-shader-result ($good | upsert stdout ([$gpu $cpu $adapter $capability] | str join "\n")) }
     require-text-shader-result $good
     for stdout in [$gpu $cpu ($gpu + "\n" + $cpu) ($good.stdout + $gpu) 'running 0 tests'] {

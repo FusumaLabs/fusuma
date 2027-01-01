@@ -16,7 +16,7 @@ export def trial-command []: nothing -> list<string> {
 }
 
 export def text-shader-command []: nothing -> list<string> {
-    [cargo test --release --locked -p vello-oracle --features gpu --test text_shader_gpu --test text_shader_runtime_adapter --test text_shader_division_adapter --test text_shader_resident_bench --test compute_triangle_coverage --test clipped_effect_gpu -- --test-threads "1"]
+    [cargo test --release --locked -p vello-oracle --features gpu --test text_shader_gpu --test text_shader_sine_oracle --test text_shader_runtime_adapter --test text_shader_division_adapter --test text_shader_resident_bench --test compute_triangle_coverage --test clipped_effect_gpu -- --test-threads "1"]
 }
 
 # A successful Cargo exit alone can mean zero selected tests after a cfg or rename.
@@ -36,7 +36,7 @@ export def require-trial-result [result: record] {
 }
 
 export def require-text-shader-result [result: record] {
-    require-named-results $result [compute_triangle_coverage_matches_sumie_cpu_for_dynamic_clipped_cases matched_resident_shader_routes_and_domain_fallback division_ramp_runs_on_gpu_and_out_of_domain_frames_fall_back checked_text_shader_compute_matches_cpu_integer_channels text_shader_fixtures_are_domain_checked_and_have_expected_cpu_edges checked_adapter_dispatches_clipped_local_coordinates_and_declines_bad_frames clipped_opacity_sumie_gpu_and_vello_hybrid_match_integer_scene hybrid_declines_drop_shadow_instead_of_claiming_effect_support]
+    require-named-results $result [sine_is_opt_in_so_no_existing_program_gains_a_route sine_sweep_of_every_residue_matches_the_cpu_exactly sine_at_the_i32_extremes_matches_the_cpu_and_out_of_domain_frames_decline compute_triangle_coverage_matches_sumie_cpu_for_dynamic_clipped_cases matched_resident_shader_routes_and_domain_fallback division_ramp_runs_on_gpu_and_out_of_domain_frames_fall_back checked_text_shader_compute_matches_cpu_integer_channels text_shader_fixtures_are_domain_checked_and_have_expected_cpu_edges checked_adapter_dispatches_clipped_local_coordinates_and_declines_bad_frames clipped_opacity_sumie_gpu_and_vello_hybrid_match_integer_scene hybrid_declines_drop_shadow_instead_of_claiming_effect_support]
 }
 
 # The cargo command lines this runs.

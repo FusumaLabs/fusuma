@@ -6,6 +6,12 @@
 //! particular, proving one frame does not prove a later animation frame. A [`crate::Shader`]
 //! still reports no WGSL for a [`TextShader`]; dynamic shader compilation and GPU parity
 //! are not yet qualified.
+//!
+//! [`Program::new`](crate::shader_text::lowering::Program::new) keeps `sin` on the CPU.
+//! [`Program::with_extras`](crate::shader_text::lowering::Program::with_extras) lowers it,
+//! with [`Extra::Sine`](crate::shader_text::lowering::Extra::Sine), as an exact 256-period
+//! reduction of the CPU's parabola, so that a caller asks for it and no program that
+//! qualified before gains a route.
 
 use core::fmt::{self, Write};
 
@@ -39,10 +45,26 @@ impl Domain {
 /// Why a text expression cannot be emitted with the supplied domain.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Ineligible {
-    /// An operation is unsupported, or its divisor could be zero.
+    /// An operation is not lowered here (`sin` without [`Extra::Sine`]), or its divisor
+    /// could be zero.
     Unsupported,
     /// An intermediate value could overflow `i32`, even if the final value is small.
     Overflow,
+}
+
+/// An operation the CPU text shader defines that [`Program::new`] leaves on the CPU.
+///
+/// A caller names the operations it has qualified into [`Program::with_extras`], so
+/// that every expression that qualified before a lowering was added still qualifies,
+/// with the same domain and the same emitted source.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Extra {
+    /// `sin(a)`: the CPU's 256-step parabola, emitted as an exact 256-period reduction.
+    ///
+    /// It needs nothing the default subset does not already emit (truncating `%` for
+    /// the period, `/` on a nonnegative numerator), and no bound beyond the argument
+    /// being an `i32`, which the other operations already prove.
+    Sine,
 }
 
 /// A shader together with its proved input domain.
@@ -112,7 +134,14 @@ fn bounds(op: Op, a: (i32, i32), b: (i32, i32)) -> Result<(i32, i32), Ineligible
         }
         Op::Min => (a0.min(b0), a1.min(b1)),
         Op::Max => (a0.max(b0), a1.max(b1)),
-        _ => return Err(Ineligible::Unsupported),
+        // `sin256` reduces any integer to 0..=255, folds a quarter turn into
+        // 0..=128, and divides a product that peaks at 16 * 64 * 64 = 65_536, whose
+        // quotient by 257 is 255. So the value is in -255..=255 whatever the
+        // argument is: the argument needs no bound of its own.
+        Op::Sin => (-255, 255),
+        // Leaves are read by the caller, and `clamp` is composed from `min` and
+        // `max` there, so neither reaches this function.
+        Op::Num(_) | Op::Var(_) | Op::Clamp => return Err(Ineligible::Unsupported),
     };
     Ok((
         i32::try_from(lo).map_err(|_| Ineligible::Overflow)?,
@@ -129,9 +158,35 @@ impl Program {
     /// including when bounds are reversed. Otherwise
     /// use the CPU shader, which has defined `i64`/zero-divisor behavior.
     ///
+    /// `sin` stays on the CPU here; [`Self::with_extras`] lowers it when asked.
+    ///
     /// # Errors
     /// Returns [`Ineligible`] if any operation is unsupported or could overflow.
     pub fn new(shader: TextShader, domain: Domain) -> Result<Self, Ineligible> {
+        Self::with_extras(shader, domain, &[])
+    }
+
+    /// [`Self::new`], and also the [extra operations](Extra) `extras` names.
+    ///
+    /// [`Extra::Sine`] emits the CPU's canonical sine: the argument is reduced to
+    /// `0..=255` with the CPU's `rem_euclid(256)`, folded into `u = min(r, 256 - r)`
+    /// (0..=128), scaled by `16 * u * (128 - u) / 257` (at most `65_536 / 257 = 255`)
+    /// and negated on the descending half. Every step is exact in `i32` for every `i32`
+    /// argument: the reduction is the CPU's for negative arguments too (`%` takes the
+    /// dividend's sign, so `((a % 256) + 256) % 256` is the euclidean remainder), and no
+    /// intermediate leaves `i32`. The only bound it needs is the one that already
+    /// proves the argument is an `i32`, so a `sin` argument may span the whole `i32`
+    /// range. It is an [`Extra`] rather than part of `new`'s set so that no existing
+    /// program gains a route or changes its emitted source.
+    ///
+    /// # Errors
+    /// Returns [`Ineligible`] if any operation is unsupported or could overflow.
+    pub fn with_extras(
+        shader: TextShader,
+        domain: Domain,
+        extras: &[Extra],
+    ) -> Result<Self, Ineligible> {
+        let sine = extras.contains(&Extra::Sine);
         for expr in &shader.channels[..shader.count] {
             let mut stack = [(0, 0); MAX_OPS];
             let mut depth = 0;
@@ -141,6 +196,13 @@ impl Program {
                     Op::Var(i) => domain.ranges[usize::from(i)],
                     Op::Neg | Op::Abs => {
                         depth -= 1;
+                        bounds(op, stack[depth], (0, 0))?
+                    }
+                    Op::Sin => {
+                        depth -= 1;
+                        if !sine {
+                            return Err(Ineligible::Unsupported);
+                        }
                         bounds(op, stack[depth], (0, 0))?
                     }
                     Op::Clamp => {
@@ -154,7 +216,6 @@ impl Program {
                         depth -= 2;
                         bounds(op, stack[depth], stack[depth + 1])?
                     }
-                    _ => return Err(Ineligible::Unsupported),
                 };
                 stack[depth] = result;
                 depth += 1;
@@ -214,6 +275,21 @@ impl Program {
             let mut stack = [0; MAX_OPS];
             let mut depth = 0;
             for (index, &op) in expr.ops[..expr.len].iter().enumerate() {
+                if op == Op::Sin {
+                    depth -= 1;
+                    // The CPU's `sin256`, step for step: `%` keeps the dividend's
+                    // sign, so the two remainders are `rem_euclid(256)`, and the
+                    // fold `u` is a quarter turn in 0..=128.
+                    writeln!(
+                        out,
+                        "  let r{channel}_{index}: i32 = ((c{channel}_{} % 256i) + 256i) % 256i;",
+                        stack[depth]
+                    )?;
+                    writeln!(
+                        out,
+                        "  let u{channel}_{index}: i32 = min(r{channel}_{index}, 256i - r{channel}_{index});"
+                    )?;
+                }
                 write!(out, "  let c{channel}_{index}: i32 = ")?;
                 match op {
                     Op::Num(v) => write!(out, "{v}i")?,
@@ -230,6 +306,14 @@ impl Program {
                             "cx.params.w",
                         ][usize::from(v)];
                         write!(out, "{name}")?;
+                    }
+                    Op::Sin => {
+                        // `1 - 2 * [r > 128]` is the sign of the descending half,
+                        // without a branch or a `bool`-to-`i32` conversion.
+                        write!(
+                            out,
+                            "(1i - 2i * min(max(r{channel}_{index} - 128i, 0i), 1i)) * (16i * u{channel}_{index} * (128i - u{channel}_{index}) / 257i)"
+                        )?;
                     }
                     Op::Neg | Op::Abs => {
                         depth -= 1;
@@ -262,7 +346,6 @@ impl Program {
                             _ => unreachable!(),
                         }
                     }
-                    _ => unreachable!("program eligibility excludes unsupported operations"),
                 }
                 writeln!(out, ";")?;
                 stack[depth] = index;
@@ -360,13 +443,148 @@ mod tests {
 
     #[test]
     fn unsupported_operations_never_emit() {
-        for source in ["sin(0),0,0", "abs(sin(0)),0,0", "clamp(0,0,sin(1)),0,0"] {
+        // `sin` is the one operation the CPU defines that this set leaves out: it is
+        // lowered only when a caller names `Extra::Sine`.
+        for source in [
+            "sin(0),0,0",
+            "abs(sin(0)),0,0",
+            "clamp(0,0,sin(1)),0,0",
+            "sin(p0)+x,0,0",
+        ] {
+            let shader = TextShader::parse(source).expect("shader");
             assert_eq!(
-                Program::new(TextShader::parse(source).expect("shader"), domain()).unwrap_err(),
+                Program::new(shader, domain()).unwrap_err(),
                 Ineligible::Unsupported,
                 "{source}"
             );
+            assert_eq!(
+                Program::with_extras(shader, domain(), &[]).unwrap_err(),
+                Ineligible::Unsupported,
+                "{source}"
+            );
+            assert!(
+                Program::with_extras(shader, domain(), &[Extra::Sine]).is_ok(),
+                "{source}"
+            );
         }
+    }
+
+    #[test]
+    fn sine_bounds_hold_for_every_residue_and_every_i32_extreme() {
+        let (lo, hi) = bounds(Op::Sin, (i32::MIN, i32::MAX), (0, 0)).expect("no bound needed");
+        assert_eq!((lo, hi), (-255, 255));
+        for a in -600..=600 {
+            let value = super::super::sin256(i64::from(a));
+            assert!(
+                (lo..=hi).contains(&i32::try_from(value).expect("small")),
+                "sin {a} = {value}"
+            );
+        }
+        for a in [i32::MIN, i32::MIN + 1, i32::MAX - 1, i32::MAX] {
+            let value = super::super::sin256(i64::from(a));
+            assert!(
+                (lo..=hi).contains(&i32::try_from(value).expect("small")),
+                "sin {a} = {value}"
+            );
+        }
+        assert_eq!(super::super::sin256(64), i64::from(hi));
+        assert_eq!(super::super::sin256(192), i64::from(lo));
+    }
+
+    #[test]
+    fn sine_bounds_keep_the_overflow_checks_honest() {
+        let sine = || TextShader::parse("sin(p0),0,0").expect("shader");
+        let mut ranges = [(0, 0); 9];
+        ranges[5] = (i32::MIN, i32::MAX);
+        let wide = Domain::new(ranges).expect("domain");
+        // 255 * 8_000_000 fits; a wider sine bound (300, say) would not.
+        assert!(Program::with_extras(sine(), wide, &[Extra::Sine]).is_ok());
+        // 2_147_483_500 - 255 fits; only a sine lower bound of 0 or more would.
+        for source in ["sin(p0)*9000000,0,0", "2147483500-sin(p0),0,0"] {
+            assert_eq!(
+                Program::with_extras(
+                    TextShader::parse(source).expect("shader"),
+                    wide,
+                    &[Extra::Sine]
+                )
+                .unwrap_err(),
+                Ineligible::Overflow,
+                "{source}"
+            );
+        }
+    }
+
+    #[test]
+    fn sine_emits_the_reduction_the_fold_the_sign_and_the_right_slot() {
+        let shader = TextShader::parse("sin(p0),sin(p0)+1,255").expect("shader");
+        let program = Program::with_extras(shader, domain(), &[Extra::Sine]).expect("eligible");
+        let mut source = String::new();
+        program.write_wgsl(&mut source).expect("write");
+        // `sin` is one value on the stack, and the channel's own last `let` is what the
+        // return reads: `c0_1` is the sine, `c1_3` the sum, not the sine's argument.
+        assert!(source.contains(
+            "return vec4<u32>(u32(clamp(c0_1, 0i, 255i)), u32(clamp(c1_3, 0i, 255i)), u32(clamp(c2_0, 0i, 255i)), 255u);"
+        ));
+    }
+
+    #[test]
+    fn sine_emits_the_reduction_the_fold_and_the_sign() {
+        let shader = TextShader::parse("sin(p0)/2+50,sin(0-sin(p1)),255").expect("shader");
+        let program = Program::with_extras(shader, domain(), &[Extra::Sine]).expect("eligible");
+        let mut source = String::new();
+        program.write_wgsl(&mut source).expect("write");
+        assert!(source.contains("= ((c0_0 % 256i) + 256i) % 256i;"));
+        assert!(source.contains("= min(r0_1, 256i - r0_1);"));
+        assert!(source.contains("* (16i * u0_1 * (128i - u0_1) / 257i)"));
+        assert!(source.contains("min(max(r0_1 - 128i, 0i), 1i)"));
+        // A nested sine reads the inner result (index 3), and the outer reduction has
+        // its own name.
+        assert!(source.contains("= min(r1_2, 256i - r1_2);"));
+        assert!(source.contains("= ((c1_3 % 256i) + 256i) % 256i;"));
+        assert!(source.contains(", 255u)"));
+    }
+
+    // An independent model of the emitted integer arithmetic: truncating `%`, i32
+    // truncating division and i32 range checked, written from the WGSL rather than
+    // from the emitter, and asked to be the CPU's `sin256` everywhere.
+    #[test]
+    fn the_emitted_sine_arithmetic_is_the_cpu_parabola_everywhere() {
+        fn truncating_rem(a: i32, b: i32) -> i32 {
+            a - (a / b) * b
+        }
+        fn emitted(a: i32) -> i32 {
+            let r = (truncating_rem(truncating_rem(a, 256) + 256, 256)) % 256;
+            let u = r.min(256 - r);
+            let sign = 1 - 2 * (r - 128).clamp(0, 1);
+            sign * (16 * u * (128 - u) / 257)
+        }
+        let mut worst = 0;
+        for a in -40_000..=40_000 {
+            let value = emitted(a);
+            assert_eq!(value, super::super::sin256(i64::from(a)) as i32, "sin {a}");
+            worst = worst.max(value.abs());
+        }
+        for a in [
+            i32::MIN,
+            i32::MIN + 1,
+            i32::MIN + 255,
+            -1,
+            0,
+            1,
+            i32::MAX - 255,
+            i32::MAX - 1,
+            i32::MAX,
+        ] {
+            assert_eq!(
+                emitted(a),
+                super::super::sin256(i64::from(a)) as i32,
+                "sin {a}"
+            );
+        }
+        assert_eq!(worst, 255);
+        // The peak product of the fold, which `/ 257` turns into 255. The debug
+        // arithmetic above would have panicked had any intermediate left `i32`.
+        assert_eq!(16 * 64 * (128 - 64), 65_536);
     }
 
     #[test]

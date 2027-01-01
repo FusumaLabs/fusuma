@@ -4,7 +4,7 @@ Continuation of [the fifth audit](../ENGINE-FIFTH.md), base `e009c261`. The timi
 
 ## Resident shader controls
 
-Same opaque integer ramp, clipped draw and external texture copy with completion wait. Eight frame times (including out-of-domain fallback) checked against exact pixels on Metal. `gpu-profile` distinguishes ordinary CPU fallback, resident compute and native WGSL. The default renderer does not automatically compile text shaders. Checked lowering also supports `abs` outside `i32::MIN` and `clamp` including reversed bounds (CPU lower bound wins); `sin` still falls back.
+Same opaque integer ramp, clipped draw and external texture copy with completion wait. Eight frame times (including out-of-domain fallback) checked against exact pixels on Metal. `gpu-profile` distinguishes ordinary CPU fallback, resident compute and native WGSL. The default renderer does not automatically compile text shaders. Checked lowering also supports `abs` outside `i32::MIN` and `clamp` including reversed bounds (CPU lower bound wins); `sin` still falls back by default. Explicit `Program::with_extras(..., &[Extra::Sine])` emits the integer CPU parabola for the full proved i32 argument domain; Metal controls compare all 256 residues and extreme inputs.
 
 M4 Pro, medians of four fresh-process p50/p95 pairs, µs. [Receipts](paint.txt) include construction separately, 16 warm frames and 64 measured per route. Diagnostic only: load ~7 exceeds 2, no automatic threshold or display timing. Shared device initialization and first-frame order make the cold frame numbers unsuitable for route ranking.
 
@@ -22,7 +22,7 @@ RESIDENT_SIZE=320x192 cargo test --locked --release -p vello-oracle --features g
 
 ## GPU experiments (tests only)
 
-- `vello-oracle/tests/compute_triangle_coverage.rs`: integer 45° right triangles, 69 cases across three frames using reused buffers. Compare pre-blend 0/128/255 coverage with Sumie CPU paths. No arbitrary curves, general rasterization or speed claim.
+- `vello-oracle/tests/compute_triangle_coverage.rs`: integer convex polygons (3–8 corners), 94 cases across three frames using reused buffers. The GPU kernel and an independent CPU-side integer twin compare coverage with Sumie CPU paths. Reject coordinates outside ±128 and reduced slope denominators that are neither odd nor a power of two. No arbitrary curves, general rasterization or speed claim.
 - `sumie/tests/resident_shadow_prototype.rs`: fixed 64×64 RGBA lent texture, not an alpha atlas. Translated cards (1, 12, 100), clipping, two color/opacity pairs, intervening translucent draws and texture removal checked on Metal. For 12 cards across three frames at alpha 137, renderer traffic fell from 114,988 to 34,416 bytes. Include the separate 16,384-byte initial upload for 50,800 total. No general color reuse, transforms, transparent-target parity, cache eviction policy or latency claim.
 
 Run `nu scripts/ci/gpu.nu` with a supported native adapter. Both experiments require exact named passes. Neither changes production draw routing.
