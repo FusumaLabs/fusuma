@@ -41,7 +41,9 @@ Waveshare ESP32-S3-Touch-AMOLED-2.06 (410x502), the P4 the Waveshare ESP32-P4 7"
 - [x] Lower checked abs and clamp, gate the clipped resident shader against native and CPU output, and separate initialization from warm completion.
 - [x] Plan old/new damage for caller-declared isolated blur and shadow ink; verify motion, insertion and removal against full CPU frames.
 - [x] Characterize incomparable Tsubo shapes on a quiet host. Reject four floors as a default: higher memory and slower small-item placement.
-- [x] Test-only triangle compute and fixed RGBA shadow replay controls verified against references on Metal. General paths and a bounded alpha atlas remain open.
+- [x] Match opt-in integer sine lowering against CPU residues and extreme inputs. Default routing still falls back.
+- [x] Match bounded convex polygon compute and fixed RGBA shadow replay controls against references. General paths and a bounded alpha atlas remain open.
+- [x] Verify clipped partial redraw against full CPU frames, including ordered background and sibling replay, clip changes, insertion and removal. Test harness only.
 - [ ] Qualify automatic routing on multiple adapters; integrate scene-level bounds only with complete ink and fallback contracts.
 
 ## Fifth engine audit: integration and remaining gates

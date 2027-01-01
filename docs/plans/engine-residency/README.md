@@ -31,6 +31,8 @@ Run `nu scripts/ci/gpu.nu` with a supported native adapter. Both experiments req
 
 `sumie::effect_bounds::plan_motion` accepts complete pre-clip ink with per-edge padding. Plan source capture before clipping; intersect outputs independently with each frame's clip, then union the visible old/new damage. Reconstruct the background for that damage. On `None` use the existing conservative repaint. No automatic scene inspection. Unsupported scopes including nested, transformed and backdrop-dependent content are not safe to narrow. Check motion, insertion and removal against complete frames with `cargo test -p sumie --features alloc --test effect_motion`.
 
+The test-only `sumie/tests/effect_motion_harness.rs` unions per-item old/new damage and replays the whole scene in draw order under that damage clip. Five 200×140 frames cover fixed and changing clips, insertion/removal, blur-radius change and an unchanged frame. The three changing transitions repaint 56%, 17% and 41% of the surface and match full CPU renders byte for byte. Unsupported scope repaints the full surface. No production scene planner or performance claim.
+
 ## Rejected four-floor experiment
 
 Three or four mutually incomparable footprints defeat the shared lower bound. On a quiet M4 Pro (one-minute load 1.62–1.80, AC), [ABBA](dense.txt) at 6,400 placements showed ~16.27 ms → 0.098 ms for three shapes in four columns and ~94.27 ms → 0.188 ms for four in nine. But small 1×1 items in four columns went from 26–28 to 37–40 µs. `Packer` grew 80→104 bytes on M4 and 76→96 bytes on thumbv6m. No bound for five shapes. Only oracle/visit controls ship; do not promote the patch by default.
