@@ -156,6 +156,50 @@ fn cases() -> Vec<Fixture> {
             input(0, 0, 1, 1, 0, [i32::MAX, -3, 0, 0]),
         ],
     ));
+    // Independent dynamic lower/upper bounds include reversed bounds, which
+    // must use the CPU's lower-bound-wins semantics rather than WGSL clamp.
+    let mut clamp_inputs = Vec::new();
+    for value in -3..=3 {
+        for lower in -3..=3 {
+            for upper in -3..=3 {
+                clamp_inputs.push(input(0, 0, 1, 1, 0, [value, lower, upper, 0]));
+            }
+        }
+    }
+    cases.push(fixture(
+        "clamp(p0,p1,p2)+100,abs(p0)+10,clamp(abs(p0),p1,p2)+100",
+        [
+            (0, 0),
+            (0, 0),
+            (1, 1),
+            (1, 1),
+            (0, 0),
+            (-3, 3),
+            (-3, 3),
+            (-3, 3),
+            (0, 0),
+        ],
+        &clamp_inputs,
+    ));
+    cases.push(fixture(
+        "abs(p0)-2147483500,clamp(p1,p2,p3)/10000000+150,abs(p1/10000000)",
+        [
+            (0, 0),
+            (0, 0),
+            (1, 1),
+            (1, 1),
+            (0, 0),
+            (i32::MIN + 1, i32::MIN + 1),
+            (i32::MIN, i32::MAX),
+            (i32::MIN, i32::MAX),
+            (i32::MIN, i32::MAX),
+        ],
+        &[
+            input(0, 0, 1, 1, 0, [i32::MIN + 1, i32::MIN, i32::MAX, i32::MIN]),
+            input(0, 0, 1, 1, 0, [i32::MIN + 1, i32::MAX, i32::MIN, i32::MAX]),
+            input(0, 0, 1, 1, 0, [i32::MIN + 1, -1, 0, 255]),
+        ],
+    ));
     let mut ramp = Vec::new();
     for y in 0..16 {
         for x in 0..32 {

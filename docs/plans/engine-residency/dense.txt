@@ -1,0 +1,52 @@
+---old before:1.80 19:39:25
+size=80
+three 4 p50=16253791 p95=19622375 checksum=185011
+three 9 p50=59394792 p95=61673542 checksum=21088
+four 4 p50=33225708 p95=35302042 checksum=163171
+four 9 p50=93990792 p95=95177000 checksum=114746
+repeated 4 p50=41916 p95=42250 checksum=113
+repeated 9 p50=52625 p95=55834 checksum=32251
+small 4 p50=26000 p95=26125 checksum=25635
+small 9 p50=36833 p95=36958 checksum=11393
+contained 4 p50=58833 p95=65833 checksum=1601
+contained 9 p50=31011459 p95=33108333 checksum=54442
+19:39  up 3 days, 23:30, 8 users, load averages: 1.73 10.01 8.80
+---final before:1.73 19:39:27
+size=104
+three 4 p50=95042 p95=99375 checksum=185011
+three 9 p50=122500 p95=129166 checksum=21088
+four 4 p50=147083 p95=162708 checksum=163171
+four 9 p50=186792 p95=189708 checksum=114746
+repeated 4 p50=47917 p95=49000 checksum=113
+repeated 9 p50=68375 p95=73750 checksum=32251
+small 4 p50=36708 p95=37125 checksum=25635
+small 9 p50=47125 p95=50042 checksum=11393
+contained 4 p50=67334 p95=73875 checksum=1601
+contained 9 p50=87916 p95=96667 checksum=54442
+19:39  up 3 days, 23:30, 8 users, load averages: 1.73 10.01 8.80
+---final before:1.73 19:39:27
+size=104
+three 4 p50=100750 p95=112250 checksum=185011
+three 9 p50=125500 p95=136917 checksum=21088
+four 4 p50=151542 p95=170041 checksum=163171
+four 9 p50=189750 p95=205875 checksum=114746
+repeated 4 p50=52875 p95=52958 checksum=113
+repeated 9 p50=66875 p95=74000 checksum=32251
+small 4 p50=39708 p95=45084 checksum=25635
+small 9 p50=45792 p95=50541 checksum=11393
+contained 4 p50=73875 p95=76916 checksum=1601
+contained 9 p50=85458 p95=117417 checksum=54442
+19:39  up 3 days, 23:30, 8 users, load averages: 1.73 10.01 8.80
+---old before:1.73 19:39:27
+size=80
+three 4 p50=16292667 p95=16576208 checksum=185011
+three 9 p50=58845667 p95=59715500 checksum=21088
+four 4 p50=34439917 p95=35249292 checksum=163171
+four 9 p50=94550083 p95=99755833 checksum=114746
+repeated 4 p50=46500 p95=47250 checksum=113
+repeated 9 p50=57542 p95=57583 checksum=32251
+small 4 p50=27500 p95=27583 checksum=25635
+small 9 p50=37042 p95=41083 checksum=11393
+contained 4 p50=64000 p95=71875 checksum=1601
+contained 9 p50=31343583 p95=35341417 checksum=54442
+19:39  up 3 days, 23:30, 8 users, load averages: 1.73 10.01 8.80

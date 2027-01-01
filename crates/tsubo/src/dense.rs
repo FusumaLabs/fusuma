@@ -527,6 +527,124 @@ mod tests {
     }
 
     #[test]
+    fn profile_three_incomparable_footprints_and_backfill() {
+        const ITEMS: usize = 1600;
+        for cols in [4u8, 9] {
+            let mut taken = [0; ITEMS * 10 + 16];
+            let mut p = Packer::new(cols, &mut taken);
+            assert_eq!(p.place(&mut taken, u32::from(cols) - 1, 1), Some((0, 0)));
+            assert_eq!(p.place(&mut taken, u32::from(cols), 1), Some((1, 0)));
+            assert!(p.place(&mut taken, 1, 5).is_some());
+            let before = p.visited;
+            for i in 0..ITEMS {
+                let (span, rows) = match i % 3 {
+                    0 => (3, 2),
+                    1 => (2, 3),
+                    _ => (1, 4),
+                };
+                assert!(p.place(&mut taken, span, rows).is_some());
+            }
+            let visits = p.visited - before;
+            std::println!("{cols} columns: {visits} visits for {ITEMS} incomparable items");
+            assert!(visits >= ITEMS);
+            assert_eq!(p.place(&mut taken, 1, 1), Some((0, u32::from(cols) - 1)));
+        }
+    }
+
+    #[test]
+    fn profile_four_incomparable_footprints_and_backfill() {
+        const ITEMS: usize = 1600;
+        for cols in [5u8, 9] {
+            let mut taken = [0; ITEMS * 12 + 16];
+            let mut p = Packer::new(cols, &mut taken);
+            assert_eq!(p.place(&mut taken, u32::from(cols) - 1, 1), Some((0, 0)));
+            assert_eq!(p.place(&mut taken, u32::from(cols), 1), Some((1, 0)));
+            assert!(p.place(&mut taken, 1, 6).is_some());
+            let before = p.visited;
+            for i in 0..ITEMS {
+                let (span, rows) = [(4, 2), (3, 3), (2, 4), (1, 5)][i % 4];
+                assert!(p.place(&mut taken, span, rows).is_some());
+            }
+            let visits = p.visited - before;
+            std::println!("{cols} columns: {visits} visits for {ITEMS} incomparable items");
+            assert!(visits >= ITEMS);
+            assert_eq!(p.place(&mut taken, 1, 1), Some((0, u32::from(cols) - 1)));
+        }
+    }
+
+    #[test]
+    fn incomparable_floor_evictions_match_independent_oracle_with_short_scratch() {
+        const ROWS: usize = 512;
+        let mut seed = 0x4ee1_308a_d931_u64;
+        for cols in [4usize, 5, 8, 9, 12, 16] {
+            let stride = if cols > 8 { 2 } else { 1 };
+            for case in 0..12 {
+                let mut bytes = [0u8; ROWS * 2];
+                let mut occupied = [[false; 16]; ROWS];
+                let mut p = Packer::new(cols as u8, &mut bytes);
+                for step in 0..240 {
+                    seed = seed.wrapping_mul(6_364_136_223_846_793_005).wrapping_add(1);
+                    let k = ((seed >> 32) as usize) % 6;
+                    let (span, height) = [(1, 7), (2, 6), (3, 5), (4, 4), (5, 3), (6, 2)][k];
+                    let span = span.min(cols);
+                    let size = if step % 7 == 0 {
+                        ((seed >> 16) as usize) % (ROWS * stride + 1)
+                    } else {
+                        ROWS * stride
+                    };
+                    let cap = size / stride;
+                    let mut expected = None;
+                    if height <= cap {
+                        'search: for row in 0..=cap - height {
+                            for col in 0..=cols - span {
+                                if occupied[row..row + height]
+                                    .iter()
+                                    .all(|line| line[col..col + span].iter().all(|&b| !b))
+                                {
+                                    for line in &mut occupied[row..row + height] {
+                                        line[col..col + span].fill(true);
+                                    }
+                                    expected = Some((row as u32, col as u32));
+                                    break 'search;
+                                }
+                            }
+                        }
+                    }
+                    let before = bytes;
+                    let snapshot = p;
+                    assert_eq!(
+                        p.place(&mut bytes[..size], span as u32, height as u32),
+                        expected,
+                        "cols={cols}, case={case}, step={step}, size={size}"
+                    );
+                    if expected.is_none() {
+                        assert_eq!(bytes, before);
+                        assert_eq!(p.floor, snapshot.floor);
+                        assert_eq!(p.previous, snapshot.previous);
+                        assert_eq!(p.older, snapshot.older);
+                        assert_eq!(p.blocked, snapshot.blocked);
+                        assert_eq!(p.from, snapshot.from);
+                    }
+                    for (row, line) in occupied.iter().enumerate() {
+                        let mask = if stride == 1 {
+                            u16::from(bytes[row])
+                        } else {
+                            u16::from_le_bytes([bytes[2 * row], bytes[2 * row + 1]])
+                        };
+                        for (col, &used) in line[..cols].iter().enumerate() {
+                            assert_eq!(
+                                (mask & (1 << col)) != 0,
+                                used,
+                                "cols={cols}, case={case}, step={step}, row={row}, col={col}"
+                            );
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    #[test]
     fn a_third_footprint_evicts_only_a_hint() {
         for cols in [3u8, 9] {
             let mut taken = [0; 128];

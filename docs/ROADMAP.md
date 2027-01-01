@@ -34,6 +34,16 @@ Waveshare ESP32-S3-Touch-AMOLED-2.06 (410x502), the P4 the Waveshare ESP32-P4 7"
 - [ ] **Published starter:** an isolated locked/offline build runner now binds the starter manifest, lock inventory and Cargo-selected binary to a receipt; synthetic controls only, no published starter build or Tectum qualification yet ([scope](plans/STARTER-PUBLISHED-BUILD.md)).
 - [ ] **Device and consumer acceptance:** execute Android, iOS and named Linux shell/Lomiri acceptance on authorized hosts. Doctor checks are host indicators, not hardware acceptance. Tectum uses published Fusuma; consumer validation against 0.5.0 is separate from main-branch verification.
 
+## Resident paints and effect motion
+
+[Evidence and commands](plans/engine-residency/README.md) · follow-up to the fifth audit.
+
+- [x] Lower checked abs and clamp, gate the clipped resident shader against native and CPU output, and separate initialization from warm completion.
+- [x] Plan old/new damage for caller-declared isolated blur and shadow ink; verify motion, insertion and removal against full CPU frames.
+- [x] Characterize incomparable Tsubo shapes on a quiet host. Reject four floors as a default: higher memory and slower small-item placement.
+- [x] Test-only triangle compute and fixed RGBA shadow replay controls verified against references on Metal. General paths and a bounded alpha atlas remain open.
+- [ ] Qualify automatic routing on multiple adapters; integrate scene-level bounds only with complete ink and fallback contracts.
+
 ## Fifth engine audit: integration and remaining gates
 
 [Implementation plan and controls](plans/ENGINE-FIFTH.md) · [diagnostic baseline](plans/engine-audit-10d7d4f4/README.md). These update the historical fourth-audit queue below; no release or timing qualification is implied.

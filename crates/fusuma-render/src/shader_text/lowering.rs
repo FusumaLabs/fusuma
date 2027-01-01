@@ -65,6 +65,14 @@ fn bounds(op: Op, a: (i32, i32), b: (i32, i32)) -> Result<(i32, i32), Ineligible
     );
     let (lo, hi) = match op {
         Op::Neg => (-a1, -a0),
+        Op::Abs => {
+            let lo = if a0 <= 0 && a1 >= 0 {
+                0
+            } else {
+                a0.abs().min(a1.abs())
+            };
+            (lo, a0.abs().max(a1.abs()))
+        }
         Op::Add => (a0 + b0, a1 + b1),
         Op::Sub => (a0 - b1, a1 - b0),
         Op::Mul => {
@@ -116,7 +124,9 @@ impl Program {
     /// Checks every intermediate operation before constructing a program.
     ///
     /// Division and remainder are emitted only when the divisor cannot be zero
-    /// and `i32::MIN` with `-1` is impossible throughout the domain. Otherwise
+    /// and `i32::MIN` with `-1` is impossible throughout the domain. Absolute
+    /// values must fit in `i32`. Clamp uses the CPU's lower-bound-wins rule,
+    /// including when bounds are reversed. Otherwise
     /// use the CPU shader, which has defined `i64`/zero-divisor behavior.
     ///
     /// # Errors
@@ -129,9 +139,16 @@ impl Program {
                 let result = match op {
                     Op::Num(v) => (v, v),
                     Op::Var(i) => domain.ranges[usize::from(i)],
-                    Op::Neg => {
+                    Op::Neg | Op::Abs => {
                         depth -= 1;
                         bounds(op, stack[depth], (0, 0))?
+                    }
+                    Op::Clamp => {
+                        depth -= 3;
+                        // CPU: max(a, b).min(max(c, b)), even if c < b.
+                        let lower = bounds(Op::Max, stack[depth], stack[depth + 1])?;
+                        let upper = bounds(Op::Max, stack[depth + 2], stack[depth + 1])?;
+                        bounds(Op::Min, lower, upper)?
                     }
                     Op::Add | Op::Sub | Op::Mul | Op::Div | Op::Rem | Op::Min | Op::Max => {
                         depth -= 2;
@@ -214,9 +231,22 @@ impl Program {
                         ][usize::from(v)];
                         write!(out, "{name}")?;
                     }
-                    Op::Neg => {
+                    Op::Neg | Op::Abs => {
                         depth -= 1;
-                        write!(out, "-c{channel}_{}", stack[depth])?;
+                        if op == Op::Neg {
+                            write!(out, "-c{channel}_{}", stack[depth])?;
+                        } else {
+                            write!(out, "abs(c{channel}_{})", stack[depth])?;
+                        }
+                    }
+                    Op::Clamp => {
+                        depth -= 3;
+                        let (a, b, c) = (stack[depth], stack[depth + 1], stack[depth + 2]);
+                        // WGSL clamp has undefined results for reversed bounds.
+                        write!(
+                            out,
+                            "min(max(c{channel}_{a}, c{channel}_{b}), max(c{channel}_{c}, c{channel}_{b}))"
+                        )?;
                     }
                     Op::Add | Op::Sub | Op::Mul | Op::Div | Op::Rem | Op::Min | Op::Max => {
                         depth -= 2;
@@ -330,13 +360,94 @@ mod tests {
 
     #[test]
     fn unsupported_operations_never_emit() {
-        for source in ["sin(0),0,0", "abs(0),0,0", "clamp(0,0,1),0,0"] {
+        for source in ["sin(0),0,0", "abs(sin(0)),0,0", "clamp(0,0,sin(1)),0,0"] {
             assert_eq!(
                 Program::new(TextShader::parse(source).expect("shader"), domain()).unwrap_err(),
                 Ineligible::Unsupported,
                 "{source}"
             );
         }
+    }
+
+    #[test]
+    fn abs_bounds_and_overflow_match_cpu() {
+        for lo in -12i32..=12 {
+            for hi in lo..=12 {
+                let (out_lo, out_hi) = bounds(Op::Abs, (lo, hi), (0, 0)).unwrap();
+                for value in lo..=hi {
+                    assert!((out_lo..=out_hi).contains(&value.abs()));
+                }
+            }
+        }
+        assert_eq!(
+            bounds(Op::Abs, (i32::MIN, 0), (0, 0)),
+            Err(Ineligible::Overflow)
+        );
+        assert_eq!(
+            bounds(Op::Abs, (i32::MIN + 1, i32::MIN + 1), (0, 0)),
+            Ok((i32::MAX, i32::MAX))
+        );
+        let mut ranges = [(0, 0); 9];
+        ranges[5] = (i32::MIN, i32::MIN);
+        assert_eq!(
+            Program::new(
+                TextShader::parse("abs(p0),0,0").unwrap(),
+                Domain::new(ranges).unwrap()
+            )
+            .unwrap_err(),
+            Ineligible::Overflow
+        );
+    }
+
+    #[test]
+    fn clamp_bounds_cover_all_small_independent_intervals() {
+        for a0 in -3..=3 {
+            for a1 in a0..=3 {
+                for b0 in -3..=3 {
+                    for b1 in b0..=3 {
+                        for c0 in -3..=3 {
+                            for c1 in c0..=3 {
+                                let lower = bounds(Op::Max, (a0, a1), (b0, b1)).unwrap();
+                                let upper = bounds(Op::Max, (c0, c1), (b0, b1)).unwrap();
+                                let (lo, hi) = bounds(Op::Min, lower, upper).unwrap();
+                                for a in a0..=a1 {
+                                    for b in b0..=b1 {
+                                        for c in c0..=c1 {
+                                            let value = a.max(b).min(c.max(b));
+                                            assert!((lo..=hi).contains(&value), "{a} {b} {c}");
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn clamp_and_abs_emit_and_keep_intermediate_overflow_checks() {
+        let mut ranges = [(0, 0); 9];
+        ranges[5] = (-255, 255);
+        ranges[6] = (-255, 255);
+        ranges[7] = (-255, 255);
+        let d = Domain::new(ranges).unwrap();
+        let shader = TextShader::parse("clamp(p0,p1,p2),abs(p0),clamp(abs(p0),p1,p2)").unwrap();
+        let program = Program::new(shader, d).unwrap();
+        let mut out = String::new();
+        program.write_wgsl(&mut out).unwrap();
+        assert!(out.contains("min(max("));
+        assert!(out.contains("abs("));
+        ranges[5] = (i32::MIN, i32::MAX);
+        assert_eq!(
+            Program::new(
+                TextShader::parse("clamp(abs(p0),0,255),0,0").unwrap(),
+                Domain::new(ranges).unwrap()
+            )
+            .unwrap_err(),
+            Ineligible::Overflow
+        );
     }
 
     #[test]
