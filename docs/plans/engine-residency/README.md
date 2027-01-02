@@ -29,6 +29,8 @@ Run `nu scripts/ci/gpu.nu` with a supported native adapter. Both experiments req
 
 The R8 shadow control uploads 8,192 mask bytes plus 96 tint-uniform bytes for six styles (two opacities, three colours), versus 98,304 RGBA texture bytes. Matching opacity baked into each mask gave exact Metal pixels; scaling a full-opacity mask at draw time differed by up to one channel level for one shadow and four for stacked shadows. The stand-in still allocates and writes an RGBA texture per style on GPU; this is not native R8 sampling, a resident cache, total GPU memory accounting, or a latency result.
 
+`crates/sumie/tests/text_shader_prepared_demo.rs` demonstrates the native host lifecycle: prepare once, use the compiling renderer, fall back outside the declared domain or on a different renderer, and rebuild explicitly between frames. The example does not change `Renderer`, `ShaderBox`, or ordinary shader routing.
+
 ## Motion damage
 
 `sumie::effect_bounds::plan_motion` accepts complete pre-clip ink with per-edge padding. Plan source capture before clipping; intersect outputs independently with each frame's clip, then union the visible old/new damage. Reconstruct the background for that damage. On `None` use the existing conservative repaint. No automatic scene inspection. Unsupported scopes including nested, transformed and backdrop-dependent content are not safe to narrow. Check motion, insertion and removal against complete frames with `cargo test -p sumie --features alloc --test effect_motion`.

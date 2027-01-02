@@ -7,9 +7,9 @@
 //! still reports no WGSL for a [`TextShader`]; dynamic shader compilation and GPU parity
 //! are not yet qualified.
 //!
-//! [`Program::new`](crate::shader_text::lowering::Program::new) keeps `sin` on the CPU.
+//! `Program::new` keeps `sin` on the CPU.
 //! `Program::with_extras` lowers it,
-//! with [`Extra::Sine`](crate::shader_text::lowering::Extra::Sine), as an exact 256-period
+//! with `Extra::Sine`, as an exact 256-period
 //! reduction of the CPU's parabola, so that a caller asks for it and no program that
 //! qualified before gains a route.
 
@@ -166,7 +166,7 @@ impl Program {
         Self::with_extras(shader, domain, &[])
     }
 
-    /// [`Self::new`], and also the [extra operations](Extra) `extras` names.
+    /// [`Self::new`], and also the extra operations named in `extras`.
     ///
     /// [`Extra::Sine`] emits the CPU's canonical sine: the argument is reduced to
     /// `0..=255` with the CPU's `rem_euclid(256)`, folded into `u = min(r, 256 - r)`

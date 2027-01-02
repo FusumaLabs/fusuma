@@ -12,7 +12,7 @@
 
 # Trial features share one GPU run; explicitly include the separate compact target.
 export def trial-command []: nothing -> list<string> {
-    [cargo test --release --locked -p sumie --features "gpu-profile,gpu-admission-trial,gpu-compact-path-trial,gpu-shadow-cache-trial" --test gpu --test compact_mixed_runs --test text_shader_gpu_paint --test shadow_cache_scan_gpu --test resident_shadow_prototype -- --test-threads "1"]
+    [cargo test --release --locked -p sumie --features "gpu-profile,gpu-admission-trial,gpu-compact-path-trial,gpu-shadow-cache-trial" --test gpu --test compact_mixed_runs --test text_shader_gpu_paint --test text_shader_prepared_demo --test shadow_cache_scan_gpu --test resident_shadow_prototype -- --test-threads "1"]
 }
 
 export def text-shader-command []: nothing -> list<string> {
@@ -32,7 +32,7 @@ def require-named-results [result: record, names: list<string>] {
 }
 
 export def require-trial-result [result: record] {
-    require-named-results $result [resident_r8_alpha_mask_colours_one_upload_and_matches_cpu_and_rgba_sprites draw_time_opacity_from_a_full_opacity_mask_is_within_one_level translated_resident_mask_matches_shadow_and_avoids_repeated_uploads mixed_shadow_scans_match_trial_disabled_pixels checked_text_shader_paints_ordered_clipped_pixels_and_falls_back regression_planned_filter_bounds_match_full_gpu_pixels mixed_path_and_full_quads_count_ordered_runs_and_actual_uploads regression_streaming_path_keys_insert_and_retain_fresh_gpu_pixels regression_clipped_shifted_shadow_matches_padded_cpu_and_integer_oracle]
+    require-named-results $result [prepared_paint_compiles_once_and_paints_every_frame_without_a_readback a_frame_the_domain_does_not_cover_falls_back_and_never_recompiles_itself the_route_is_the_proof_and_not_a_size_threshold a_paint_belongs_to_the_renderer_that_compiled_it_and_falls_back_on_any_other prepared_and_fallback_frames_are_the_cpu_picture resident_r8_alpha_mask_colours_one_upload_and_matches_cpu_and_rgba_sprites draw_time_opacity_from_a_full_opacity_mask_is_within_one_level translated_resident_mask_matches_shadow_and_avoids_repeated_uploads mixed_shadow_scans_match_trial_disabled_pixels checked_text_shader_paints_ordered_clipped_pixels_and_falls_back regression_planned_filter_bounds_match_full_gpu_pixels mixed_path_and_full_quads_count_ordered_runs_and_actual_uploads regression_streaming_path_keys_insert_and_retain_fresh_gpu_pixels regression_clipped_shifted_shadow_matches_padded_cpu_and_integer_oracle]
 }
 
 export def require-text-shader-result [result: record] {
