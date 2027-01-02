@@ -7,6 +7,11 @@ use alloc::vec::Vec;
 /// Two-choice seven-way recent fingerprints. Total logical storage is bounded independently of path size.
 const SETS: usize = 256;
 const WAYS: usize = 7;
+/// Logical bytes of the table: `SETS * WAYS` complete fingerprints, plus the occupancy,
+/// rotation-turn and probation-position bytes kept per set. Excludes allocator overhead and the
+/// profiling counters. The figure is also stated in `docs/plans/PATH-CACHE-ADMISSION-TRIAL.md`;
+/// update both when the shape changes.
+pub(super) const LOGICAL_BYTES: usize = SETS * WAYS * core::mem::size_of::<u64>() + SETS * 3;
 // A full set replaces one probation slot for this many misses before rotating.
 // This gives other candidates time to repeat, while bounding stale-slot lifetime.
 // A non-power-of-two window avoids locking rotation to common power-of-two cycles.

@@ -1,5 +1,9 @@
 //! CPU-only validation of the per-set admission snapshot seam.
 
+/// Table bytes stated for the admission filter in `docs/plans/PATH-CACHE-ADMISSION-TRIAL.md`.
+/// Checked against the filter's own report so a shape change cannot leave the prose behind.
+pub(super) const STATED_TABLE_BYTES: usize = 15_104;
+
 /// One set's cumulative counters, copied before and after the profiled window.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub(super) struct Snapshot {
@@ -86,6 +90,15 @@ pub(super) fn window(before: Snapshot, after: Snapshot) -> Option<Window> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    // The prose figure must follow the filter's own dimensions; this runs without an adapter.
+    #[test]
+    fn stated_table_bytes_match_the_admission_filter() {
+        assert_eq!(
+            sumie::gpu::Gpu::path_cache_admission_table_bytes(),
+            STATED_TABLE_BYTES
+        );
+    }
 
     #[test]
     fn windows_allow_consumed_and_reused_slots() {

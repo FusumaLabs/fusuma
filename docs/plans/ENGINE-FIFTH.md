@@ -25,6 +25,7 @@ nu scripts/tests/test_glass_ime_contrast.nu
 export SUMIE_GPU_REQUIRED=1
 cargo test --locked -p sumie --features gpu-profile,gpu-shadow-cache-trial,gpu-admission-trial --lib --test shadow_cache_scan_gpu --test text_shader_gpu_paint -- --test-threads=1
 cargo test --locked -p vello-oracle --features gpu-profile,gpu-vector-trials --test dynamic_vector_bench regression_admission_cycle_settles -- --ignored --nocapture
+cargo test --locked -p vello-oracle --features gpu-profile,gpu-vector-trials --test dynamic_vector_bench profile_admission_cycle_cohorts -- --ignored --nocapture
 nu scripts/ci/gpu.nu
 ```
 

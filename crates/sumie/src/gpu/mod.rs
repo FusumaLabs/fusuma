@@ -730,6 +730,15 @@ impl Gpu {
         self.kept.admission_set_trace(set)
     }
 
+    /// Logical bytes the admission filter holds whether or not it is enabled at runtime: complete
+    /// fingerprints and the per-set occupancy, rotation and probation bytes, without allocator
+    /// overhead or the profiling counters. A constant, not a measurement of the process.
+    #[cfg(feature = "gpu-admission-trial")]
+    #[must_use]
+    pub const fn path_cache_admission_table_bytes() -> usize {
+        admission::LOGICAL_BYTES
+    }
+
     /// Enables experimental compact instances for eligible path quads, off by default.
     /// Already-pending draws keep their original representation and order.
     #[cfg(feature = "gpu-compact-path-trial")]

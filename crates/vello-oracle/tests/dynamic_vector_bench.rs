@@ -91,23 +91,33 @@ fn paths(case: Case, frame: usize) -> Vec<Vec<PathCmd>> {
     let mut result = Vec::new();
     for row in 0..rows {
         for column in 0..columns {
-            let x = 5 + column * (width + 8);
-            let y = 5 + row * (height + 8);
-            let mut path = vec![PathCmd::MoveTo(Point::new(x, y + height))];
-            for i in 0..=segments {
-                let xx = x + width * i / segments;
-                let yy = y
-                    + 3
-                    + ((i as usize * 7 + column as usize) % 9) as i32
-                    + ((phase >> (3 * (i as usize % 5))) & 7) as i32;
-                path.push(PathCmd::LineTo(Point::new(xx, yy)));
-            }
-            path.push(PathCmd::LineTo(Point::new(x + width, y + height)));
-            path.push(PathCmd::Close);
-            result.push(path);
+            result.push(band_path(column, row, width, height, segments, phase));
         }
     }
     result
+}
+
+// One grid cell of `paths`, so a cohort can give each path its own phase. `paths` keeps
+// the row-major order and the single phase per frame.
+fn band_path(
+    column: usize,
+    row: usize,
+    width: i32,
+    height: i32,
+    segments: usize,
+    phase: usize,
+) -> Vec<PathCmd> {
+    let x = 5 + column as i32 * (width + 8);
+    let y = 5 + row as i32 * (height + 8);
+    let mut path = vec![PathCmd::MoveTo(Point::new(x, y + height))];
+    for i in 0..=segments {
+        let xx = x + width * i as i32 / segments as i32;
+        let yy = y + 3 + ((i * 7 + column) % 9) as i32 + ((phase >> (3 * (i % 5))) & 7) as i32;
+        path.push(PathCmd::LineTo(Point::new(xx, yy)));
+    }
+    path.push(PathCmd::LineTo(Point::new(x + width, y + height)));
+    path.push(PathCmd::Close);
+    path
 }
 
 fn draw<R: Renderer>(r: &mut R, scene: &[Vec<PathCmd>])
