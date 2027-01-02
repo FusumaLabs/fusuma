@@ -14,14 +14,16 @@ where
                 4,
                 Gradient::sweep(Color::rgb(0, 0, 0), Color::rgb(255, 255, 255), degrees),
             )
-            .unwrap();
+            .expect("sweep must render");
         let mut samples = Vec::new();
         // Equal radius from the center pixel (19, 21). Include a diagonal so
         // the two cases with a cardinal seam still have four checked samples.
         for (dx, dy) in [(5, 0), (0, 5), (-5, 0), (0, -5), (3, -4)] {
             let turn = (f64::from(dx).atan2(-f64::from(dy)).to_degrees() - f64::from(degrees))
                 .rem_euclid(360.0);
-            let pixel = renderer.pixel(19 + dx, 21 + dy).unwrap();
+            let pixel = renderer
+                .pixel(19 + dx, 21 + dy)
+                .expect("sample lies inside the sweep");
             samples.push(pixel);
             if turn == 0.0 {
                 continue;

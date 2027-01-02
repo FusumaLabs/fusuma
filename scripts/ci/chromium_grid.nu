@@ -73,6 +73,10 @@ def main [expected: string, output: path, browser: path, timer: path] {
     for mode in (modes) {
         let oracle = (log-run ($out | path join $'taffy-($mode.label).json') [cargo test --locked --offline --release -p fusuma-ui --no-default-features --features $mode.features --test astra_intrinsic_grid_oracle])
         if $oracle.exit_code != 0 { error make {msg: $'TEST FAILURE: Taffy differential ($mode.label) failed; see log'} }
-        if not ($oracle.stdout | str contains 'test result: ok. 2 passed; 0 failed;') { error make {msg: $'TEST FAILURE: both Taffy differential tests must run ($mode.label)'} }
+        for name in [q18_reported_intrinsic_spans_match_taffy_in_both_walks q18_named_track_span_cases_match_taffy_in_both_walks competing_partial_and_full_spans_match_taffy_in_both_orders] {
+            if not ($oracle.stdout | lines | any {|line| $line == $'test ($name) ... ok'}) {
+                error make {msg: $'TEST FAILURE: missing Taffy differential ($name) in ($mode.label)'}
+            }
+        }
     }
 }
