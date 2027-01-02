@@ -6,6 +6,11 @@ strips, its blurred rounded box, its image sampler, its filters) and of numbers 
 
 - `crates/sumie/tests/against_vello.rs`: shapes, strokes, shadows, clips, gradients, images, filters, compose modes.
 - `crates/sumie/tests/text_oracle.rs`: text laid out by Parley and drawn by both.
+- `tests/styled_typography.rs`: explicit em and tracking reach the oracle's measurement, drawing and editing.
+- `tests/typography_agreement.rs`: the same `TextStyle` request — line height, explicit em, fractional tracking,
+  face and alignment — gets the same measured box, caret, hit test and selection spans as the CPU engine, on every
+  vector face; an icon style keeps its icon font and its line-height square grid rather than falling back to the
+  bitmap one, and a style this backend cannot shape edits at the width it paints.
 - `tests/gallery_pages.rs` (ignored, run by hand): every gallery page in both designs and themes, pictures and times.
 
 - `tests/gpu_pages.rs` (feature `gpu`, ignored sweep): compares GPU pages with the original page-wide RGB mean bound,

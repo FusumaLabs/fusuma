@@ -119,6 +119,10 @@ pub struct GpuTrace {
     pub clip_pixels: u64,
     /// Padded bytes of clip masks staged; a subset of `staged_bytes` at a flushed boundary.
     pub clip_stage_bytes: u64,
+    /// Calls that drew on the CPU because the open clips by a mask, after the ones whose coverage is opaque
+    /// everywhere are left out, are more than the layers the quad pipeline holds. Counted a call at a time, not a
+    /// pixel; what a decline costs is the `staged_*` bytes and runs of the call's own picture.
+    pub clip_depth_fallbacks: u64,
     /// Dirty tile rectangles transferred from the CPU picture.
     pub staged_runs: u64,
     /// Sum of dirty tile rectangle areas; may overlap and include untouched pixels.
@@ -242,7 +246,8 @@ struct Quad {
     masks: i32,
 }
 
-/// How many clips by a mask, one inside the other, the GPU takes; deeper, the CPU engine draws.
+/// How many clips by a mask, one inside the other, that narrow what is drawn, the GPU takes; deeper, the CPU engine
+/// draws. A mask opaque everywhere the clip reaches takes nothing and is not one of them.
 const MASK_LAYERS: u32 = 4;
 
 impl Quad {
@@ -2004,33 +2009,54 @@ impl Gpu {
     }
 
     /// Puts the open clips by a mask the GPU does not have yet into their layers, in order with what is drawn (what
-    /// waits is drawn with what the layers held); `false` when more are open than it takes.
+    /// waits is drawn with what the layers held); `false` when more of them narrow than it takes.
     fn sync_masks(&mut self) -> bool {
         // A newly wrapped CPU serial can alias any layer still held by the GPU. Forget
         // every tag before comparing; already queued draws and writes remain in order.
         if self.cpu.get_mut().take_mask_serial_wrap() {
             self.mask_layers.fill(None);
         }
+        // A layer is read as the fraction of what it covers, so a mask opaque over all its area takes nothing: the
+        // clip's own rectangle already bounds what is drawn, and `clip_cover` narrows nothing by it. Such a mask — a
+        // clip opened again inside itself — needs no layer, and leaving it out keeps the four for the masks that do
+        // narrow. Whether it is opaque was settled where its bytes were written (`ClipMask::opaque`), so this pass,
+        // which every draw makes, reads a flag a mask and not a mask's area.
+        let mut layers = [None; MASK_LAYERS as usize];
         let mut open = 0;
-        let mut stale = [None; MASK_LAYERS as usize];
-        for (k, (serial, area, _)) in self.cpu.get_mut().gpu_masks().enumerate() {
-            if k as u32 >= MASK_LAYERS {
-                return false;
-            }
-            open = k + 1;
-            if self.mask_layers[k] != Some(serial) && !area.is_empty() {
-                stale[k] = Some(area);
+        {
+            let cpu = self.cpu.get_mut();
+            let leave_out = cpu.gpu_masks().count() > MASK_LAYERS as usize;
+            for (raw, (serial, area, _, opaque)) in cpu.gpu_masks().enumerate() {
+                if leave_out && opaque {
+                    continue;
+                }
+                if open == layers.len() {
+                    open = layers.len() + 1;
+                    break;
+                }
+                layers[open] = Some((raw, serial, area));
+                open += 1;
             }
         }
+        if open > layers.len() {
+            #[cfg(feature = "gpu-profile")]
+            self.trace_event(|t| t.clip_depth_fallbacks += 1);
+            return false;
+        }
         self.masks_open = open as i32;
-        for (k, area) in stale.into_iter().enumerate() {
-            let Some(area) = area else { continue };
+        for (k, layer) in layers.into_iter().enumerate() {
+            let Some((raw, serial, area)) = layer else {
+                continue;
+            };
+            if self.mask_layers[k] == Some(serial) || area.is_empty() {
+                continue;
+            }
             // Layer zero's last queued write remains valid until another write to that
             // layer or resize. Equality is on the complete unpadded coverage and area,
             // not a hash or path identity; all transforms and clipping are already in it.
             if k == 0
                 && let Some(saved) = &self.root_clip
-                && let Some((serial, _, alpha)) = self.cpu.get_mut().gpu_masks().nth(k)
+                && let Some((serial, _, alpha, _)) = self.cpu.get_mut().gpu_masks().nth(raw)
                 && saved.area == area
                 && saved.alpha == alpha
             {
@@ -2042,7 +2068,7 @@ impl Gpu {
             if self.staged.get_mut().bytes.len() as u64 * 4 + more > self.stage.size() {
                 self.draw_sprites();
             }
-            let Some((serial, _, alpha)) = self.cpu.get_mut().gpu_masks().nth(k) else {
+            let Some((serial, _, alpha, _)) = self.cpu.get_mut().gpu_masks().nth(raw) else {
                 continue;
             };
             if k == 0 {
@@ -3959,7 +3985,7 @@ mod tests {
         open(&mut g, &a);
         let (old_id, old_area, old_alpha) = {
             let cpu = g.cpu.borrow();
-            let (id, area, alpha) = cpu.gpu_masks().nth(layer).unwrap();
+            let (id, area, alpha, _) = cpu.gpu_masks().nth(layer).unwrap();
             (id, area, alpha.to_vec())
         };
         g.fill_rect(Rect::new(0, 0, 64, 64), 0, Color::WHITE)
@@ -3976,7 +4002,7 @@ mod tests {
         open(&mut g, &b);
         let (new_id, new_area, new_alpha) = {
             let cpu = g.cpu.borrow();
-            let (id, area, alpha) = cpu.gpu_masks().nth(layer).unwrap();
+            let (id, area, alpha, _) = cpu.gpu_masks().nth(layer).unwrap();
             (id, area, alpha.to_vec())
         };
         assert_eq!(old_area, new_area);

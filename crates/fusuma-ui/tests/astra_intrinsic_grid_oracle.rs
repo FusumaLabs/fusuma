@@ -11,7 +11,7 @@ use fusuma_ui::{CrossAlign, Length, Style, Theme, Tree};
 use taffy::prelude as css;
 use taffy::prelude::TaffyMaxContent as _;
 use tsubo::tree::{Nodes, Style as Plain, layout};
-use tsubo::{Axis, Track};
+use tsubo::{Axis, Track, TrackSize};
 
 #[derive(Clone, Copy, Debug)]
 struct Child {
@@ -23,7 +23,9 @@ struct Child {
 #[derive(Clone, Copy, Debug)]
 struct Case {
     name: &'static str,
-    weights: [u16; 2],
+    /// Every column with its own kind; the slots above `columns` stay unused.
+    tracks: [Track; 4],
+    columns: u8,
     gap: u8,
     children: [Child; 2],
     count: usize,
@@ -37,12 +39,22 @@ const fn child(width: u16, span: u8, left: u8, right: u8) -> Child {
     }
 }
 impl Case {
-    fn tracks(self) -> [Track; 3] {
-        [
-            Track::fixed(20),
-            Track::fill(self.weights[0]),
-            Track::fill(self.weights[1]),
-        ]
+    fn track_list(&self) -> &[Track] {
+        &self.tracks[..usize::from(self.columns)]
+    }
+    /// The same columns as CSS, which is what the oracle is asked for.
+    fn css_columns(&self) -> Vec<css::GridTemplateComponent<String>> {
+        self.track_list()
+            .iter()
+            .map(|track| match track.size() {
+                TrackSize::Fixed(px) => css::length(f32::from(px)),
+                TrackSize::Fill(fr) => css::minmax(css::length(0.), css::fr(f32::from(fr))),
+                TrackSize::MinMax(min, max) => {
+                    css::minmax(css::length(f32::from(min)), css::length(f32::from(max)))
+                }
+                _ => css::auto(),
+            })
+            .collect()
     }
 }
 struct Fake;
@@ -93,8 +105,9 @@ impl Nodes for Flat {
     }
 }
 fn generic(c: Case) -> Vec<Rect> {
+    let list = c.track_list();
     let mut tracks = [Track::EQUAL; 8];
-    tracks[..3].copy_from_slice(&c.tracks());
+    tracks[..list.len()].copy_from_slice(list);
     let item = |ch: Child| Plain {
         width: Length::Fixed(u32::from(ch.width)),
         height: Length::Fixed(10),
@@ -113,7 +126,7 @@ fn generic(c: Case) -> Vec<Rect> {
             },
             Plain {
                 wrap: true,
-                cols: 3,
+                cols: c.columns,
                 tracks,
                 gap: u32::from(c.gap),
                 ..Plain::DEFAULT
@@ -140,7 +153,11 @@ fn toolkit(c: Case) -> Vec<Rect> {
         )
         .unwrap();
     let grid = t
-        .grid_tracks(Some(root), &c.tracks(), Style::new().gap(u32::from(c.gap)))
+        .grid_tracks(
+            Some(root),
+            c.track_list(),
+            Style::new().gap(u32::from(c.gap)),
+        )
         .unwrap();
     let mut children = Vec::new();
     for ch in &c.children[..c.count] {
@@ -189,11 +206,7 @@ fn reference(c: Case) -> Vec<(i32, u32)> {
         .new_with_children(
             css::Style {
                 display: css::Display::Grid,
-                grid_template_columns: vec![
-                    css::length(20.),
-                    css::minmax(css::length(0.), css::fr(f32::from(c.weights[0]))),
-                    css::minmax(css::length(0.), css::fr(f32::from(c.weights[1]))),
-                ],
+                grid_template_columns: c.css_columns(),
                 gap: css::Size {
                     width: css::length(f32::from(c.gap)),
                     height: css::length(f32::from(c.gap)),
@@ -248,28 +261,52 @@ fn q18_reported_intrinsic_spans_match_taffy_in_both_walks() {
     let cases = [
         Case {
             name: "partial_fractional",
-            weights: [3, 2],
+            tracks: [
+                Track::fixed(20),
+                Track::fill(3),
+                Track::fill(2),
+                Track::EQUAL,
+            ],
+            columns: 3,
             gap: 1,
             children: [child(64, 2, 1, 0), child(0, 1, 0, 0)],
             count: 1,
         },
         Case {
             name: "full_equal",
-            weights: [1, 1],
+            tracks: [
+                Track::fixed(20),
+                Track::fill(1),
+                Track::fill(1),
+                Track::EQUAL,
+            ],
+            columns: 3,
             gap: 0,
             children: [child(100, 3, 0, 0), child(0, 1, 0, 0)],
             count: 1,
         },
         Case {
             name: "full_weighted_gap",
-            weights: [2, 1],
+            tracks: [
+                Track::fixed(20),
+                Track::fill(2),
+                Track::fill(1),
+                Track::EQUAL,
+            ],
+            columns: 3,
             gap: 4,
             children: [child(101, 3, 2, 1), child(0, 1, 0, 0)],
             count: 1,
         },
         Case {
             name: "logical_asymmetric_ltr",
-            weights: [2, 1],
+            tracks: [
+                Track::fixed(20),
+                Track::fill(2),
+                Track::fill(1),
+                Track::EQUAL,
+            ],
+            columns: 3,
             gap: 3,
             children: [child(70, 3, 2, 9), child(0, 1, 0, 0)],
             count: 1,
@@ -294,7 +331,13 @@ fn competing_partial_and_full_spans_match_taffy_in_both_orders() {
     // fixed track, while its neighbour sets the intrinsic fraction.
     let offset = Case {
         name: "offset_single_then_span",
-        weights: [2, 1],
+        tracks: [
+            Track::fixed(20),
+            Track::fill(2),
+            Track::fill(1),
+            Track::EQUAL,
+        ],
+        columns: 3,
         gap: 2,
         children: [child(30, 1, 0, 0), child(90, 2, 2, 1)],
         count: 2,
@@ -310,7 +353,13 @@ fn competing_partial_and_full_spans_match_taffy_in_both_orders() {
         for children in [[a, b], [b, a]] {
             let c = Case {
                 name: "competing",
-                weights: [1, 1],
+                tracks: [
+                    Track::fixed(20),
+                    Track::fill(1),
+                    Track::fill(1),
+                    Track::EQUAL,
+                ],
+                columns: 3,
                 gap: 0,
                 children,
                 count: 2,
@@ -318,5 +367,95 @@ fn competing_partial_and_full_spans_match_taffy_in_both_orders() {
             assert_eq!(reference(c)[1].1, expected, "competing Taffy control");
             check(c);
         }
+    }
+}
+#[test]
+fn q18_named_track_span_cases_match_taffy_in_both_walks() {
+    // The named-track cases appended to grid-intrinsic.json, column for column.
+    // None of these is a browser capture: they are the shapes an intrinsic grid
+    // with a bounded column, an auto column and one or more fractions reaches.
+    let cases = [
+        // A span of two over the auto and bounded columns: the auto one takes the
+        // rest of the need, the bounded one then reaches its maximum.
+        Case {
+            name: "span_across_auto_and_bounded",
+            tracks: [
+                Track::AUTO,
+                Track::minmax(20, 100).unwrap(),
+                Track::fill(1),
+                Track::EQUAL,
+            ],
+            columns: 3,
+            gap: 0,
+            children: [child(90, 2, 0, 0), child(10, 1, 0, 0)],
+            count: 2,
+        },
+        // The same columns with a gap, which the span need is net of.
+        Case {
+            name: "span_across_auto_and_bounded_gap",
+            tracks: [
+                Track::AUTO,
+                Track::minmax(20, 100).unwrap(),
+                Track::fill(1),
+                Track::EQUAL,
+            ],
+            columns: 3,
+            gap: 5,
+            children: [child(90, 2, 0, 0), child(10, 1, 0, 0)],
+            count: 2,
+        },
+        // A partial span over two fractions: one fraction for the grid, shared by
+        // weight, and an auto column nothing asks anything of.
+        Case {
+            name: "span_across_two_fills",
+            tracks: [Track::fill(1), Track::fill(1), Track::AUTO, Track::EQUAL],
+            columns: 3,
+            gap: 0,
+            children: [child(50, 2, 0, 0), child(0, 1, 0, 0)],
+            count: 1,
+        },
+        // Two offset spans over four columns: the first sets the auto column, the
+        // second the fraction the two flexible columns share.
+        Case {
+            name: "spans_across_mixed_four_tracks",
+            tracks: [
+                Track::AUTO,
+                Track::minmax(20, 100).unwrap(),
+                Track::fill(1),
+                Track::fill(1),
+            ],
+            columns: 4,
+            gap: 0,
+            children: [child(60, 2, 0, 0), child(40, 2, 0, 0)],
+            count: 2,
+        },
+        // Two bounded columns, both reaching their maximum in an intrinsic grid
+        // that also holds a fraction.
+        Case {
+            name: "span_across_two_bounded",
+            tracks: [
+                Track::AUTO,
+                Track::minmax(20, 100).unwrap(),
+                Track::minmax(10, 40).unwrap(),
+                Track::fill(1),
+            ],
+            columns: 4,
+            gap: 0,
+            children: [child(60, 2, 0, 0), child(10, 1, 0, 0)],
+            count: 2,
+        },
+    ];
+    // The grid's own width, as the CSS grid sizing algorithm gives it: the auto
+    // column takes what the span asks beyond the columns it also crosses, every
+    // bounded column reaches its maximum, and the fractions share one remainder.
+    // These are fixture controls, not browser snapshots.
+    for (c, reported_width) in cases.into_iter().zip([180, 185, 50, 180, 180]) {
+        assert_eq!(
+            reference(c)[1].1,
+            reported_width,
+            "{} Taffy control",
+            c.name
+        );
+        check(c);
     }
 }

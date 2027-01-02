@@ -171,11 +171,14 @@ fn regression_asymmetric_shadow_mask_capacity_restore_uses_the_right_clip() {
     where
         R::Error: core::fmt::Debug,
     {
+        // Its lower edge slants through the clip's rows, so the mask is partial coverage there and
+        // must hold a layer: a mask opaque everywhere the clip reaches takes nothing and is left
+        // out (`sync_masks`), which this fixture is not about.
         let path = [
             PathCmd::MoveTo(Point::new(22, 6)),
             PathCmd::LineTo(Point::new(42, 7)),
-            PathCmd::LineTo(Point::new(42, 55)),
-            PathCmd::LineTo(Point::new(22, 56)),
+            PathCmd::LineTo(Point::new(42, 45)),
+            PathCmd::LineTo(Point::new(22, 53)),
             PathCmd::Close,
         ];
         r.save().unwrap();

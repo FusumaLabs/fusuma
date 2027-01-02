@@ -471,9 +471,15 @@ impl<S: Scene> Backend<S> {
 }
 
 /// Explicit em and tracking share one request across drawing, measurement and editing.
-/// Legacy styles ignore tracking as specified by `TextStyle`.
+/// Legacy styles ignore tracking as specified by `TextStyle`. An icon keeps the icon grid its
+/// face asks for (one line-height square per glyph, as `TextStyle` allows an icon backend):
+/// the shaper refuses explicit metrics for icons, so asking for them would silently drop the
+/// icon font and draw the characters with the bitmap font instead.
 #[cfg(feature = "text")]
 fn text_spacing(style: &TextStyle) -> Option<fusuma_text::TextSpacing> {
+    if style.font == fusuma_render::Font::Icons {
+        return None;
+    }
     style.font_size.map(|em| {
         fusuma_text::TextSpacing::new(
             fusuma_text::TextMetrics::new(em, style.size),
@@ -936,24 +942,32 @@ impl<S: Scene> Renderer for Backend<S> {
                 let reach = (kurbo::Vec2::new(x1 - x0, y1 - y0).hypot() / 2.0) as f32;
                 peniko::Gradient::new_radial((mx, my), reach)
             }
-            // Peniko's sweep starts along +x and turns clockwise on screen, so a CSS sweep from 90 degrees is its own.
-            // (It does not wrap a start angle; other starts are drawn radial, the trait's fallback.)
-            fusuma_render::Direction::Sweep(90) => {
-                peniko::Gradient::new_sweep((mx, my), 0.0, core::f32::consts::TAU)
-            }
             fusuma_render::Direction::Sweep(_) => {
-                let reach = (kurbo::Vec2::new(x1 - x0, y1 - y0).hypot() / 2.0) as f32;
-                peniko::Gradient::new_radial((mx, my), reach)
+                peniko::Gradient::new_sweep((mx, my), 0.0, core::f32::consts::TAU)
             }
             _ => peniko::Gradient::new_linear(start, end),
         }
         .with_stops(&stops[..used + 2]);
         i.scene.set_paint(PaintType::Gradient(gradient));
+        let sweep = if let fusuma_render::Direction::Sweep(deg) = g.direction {
+            // Peniko's full turn starts at +x. Rotate the paint (not the shape)
+            // so its wrap seam falls at the CSS angle measured from north.
+            i.scene.set_paint_transform(Affine::rotate_about(
+                (f64::from(deg % 360) - 90.0).to_radians(),
+                (mx, my),
+            ));
+            true
+        } else {
+            false
+        };
         let r = radius.min(rect.w / 2).min(rect.h / 2);
         if r == 0 {
             i.scene.fill_rect(&kurbo::Rect::new(x0, y0, x1, y1));
         } else {
             i.scene.fill_path(&rounded(rect, r));
+        }
+        if sweep {
+            i.scene.set_paint_transform(Affine::IDENTITY);
         }
         Ok(())
     }
@@ -1130,7 +1144,9 @@ impl<S: Scene> Renderer for Backend<S> {
         {
             return x.max(0.0).round() as u32;
         }
-        fusuma_render::measure::prefix_caret_x(&|s| scaled_text_size(style.size, s).w, text, at)
+        // The default for a style this backend cannot shape (an icon, the bitmap font, a face it has not):
+        // the width before the caret, measured the way this backend paints that style.
+        fusuma_render::measure::prefix_caret_x(&|s| self.measure_text(s, style).w, text, at)
     }
 
     fn index_at(&self, text: &str, style: &TextStyle, x: i32) -> usize {
@@ -1145,7 +1161,7 @@ impl<S: Scene> Renderer for Backend<S> {
         {
             return i;
         }
-        fusuma_render::measure::prefix_index_at(&|s| scaled_text_size(style.size, s).w, text, x)
+        fusuma_render::measure::prefix_index_at(&|s| self.measure_text(s, style).w, text, x)
     }
 
     fn selection_spans(
@@ -1170,18 +1186,7 @@ impl<S: Scene> Renderer for Backend<S> {
             }
             return;
         }
-        let (a, b) = (
-            fusuma_render::measure::prefix_caret_x(
-                &|s| scaled_text_size(style.size, s).w,
-                text,
-                lo,
-            ),
-            fusuma_render::measure::prefix_caret_x(
-                &|s| scaled_text_size(style.size, s).w,
-                text,
-                hi,
-            ),
-        );
+        let (a, b) = (self.caret_x(text, style, lo), self.caret_x(text, style, hi));
         out(a as i32, b as i32);
     }
 

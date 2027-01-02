@@ -1399,7 +1399,9 @@ impl Wrap {
     }
 
     /// How wide a grid's columns are at `avail`: each track as it says, or, with no tracks, equal columns that share the width.
-    /// With no width of its own yet (`natural`) a column is as wide as its widest cell. `avail_h` is the height the grid has,
+    /// With no width of its own yet (`natural`) the grid is as wide as its content: an auto column is as wide as its widest
+    /// cell, a bounded one as wide as its upper bound, and the flexible ones share one fraction — as much as any child needs of
+    /// them once the columns it also covers and the gaps between have taken theirs. `avail_h` is the height the grid has,
     /// when it is being placed: rows that share a height need it.
     pub fn cols<K: Cells>(
         &self,
@@ -1512,6 +1514,112 @@ impl Wrap {
         cols
     }
 
+    /// Gives the bounded tracks the room that is left, up to their maxima, equally and in turn.
+    /// This is CSS "maximize tracks": the room a grid is measured in, or as far as their growth
+    /// limits reach when it is measured for its content.
+    ///
+    /// Returns the room left over once every bounded track has reached its maximum.
+    fn grow_bounded(tracks: &[Track], w: &mut [u32; 8], mut room: u32) -> u32 {
+        loop {
+            let eligible = tracks
+                .iter()
+                .enumerate()
+                .filter(|&(k, track)| matches!(track.size(), TrackSize::MinMax(_, max) if w[k] < u32::from(max)))
+                .count() as u32;
+            if room == 0 || eligible == 0 {
+                return room;
+            }
+            let (each, mut extra) = (room / eligible, room % eligible);
+            for (k, track) in tracks.iter().enumerate() {
+                if let TrackSize::MinMax(_, max) = track.size() {
+                    let cap = u32::from(max).saturating_sub(w[k]);
+                    if cap == 0 {
+                        continue;
+                    }
+                    let share = each + u32::from(extra > 0);
+                    extra = extra.saturating_sub(1);
+                    let add = share.min(cap);
+                    w[k] += add;
+                    room -= add;
+                }
+            }
+        }
+    }
+
+    /// The columns of a grid that has no width of its own: what CSS makes of its
+    /// tracks when the grid is as wide as its content. `widest` holds each
+    /// column's single-track contribution and, for the auto ones, the need of
+    /// the shortest spans over them.
+    ///
+    /// As CSS does when it measures a grid for its content, a fixed column is
+    /// exactly as wide as it says and a bounded one takes the room the grid is
+    /// measured in (`shared`), up to its upper bound. The flexible columns then
+    /// share one fraction: the largest any child needs of them once the columns it
+    /// also covers and the gaps between them have taken theirs. The fraction is
+    /// carried exactly until each column's edge is rounded, so wide weights do
+    /// not lose it.
+    fn intrinsic_columns<K: Cells>(
+        &self,
+        kids: &K,
+        cols: u8,
+        gap: u32,
+        shared: u32,
+        widest: &[u32; 8],
+    ) -> [u32; 8] {
+        let count = usize::from(cols.min(8));
+        let tracks = &self.tracks[..count];
+        let mut w = *widest;
+        let mut taken = 0u32;
+        for (k, track) in tracks.iter().enumerate() {
+            match track.size() {
+                TrackSize::Fixed(px) => w[k] = u32::from(px),
+                TrackSize::MinMax(min, _) => w[k] = u32::from(min),
+                // A flexible column takes its share below, from no room of its own.
+                TrackSize::Fill(_) => continue,
+                _ => {}
+            }
+            taken = taken.saturating_add(w[k]);
+        }
+        // A grid measured for its content gives its bounded columns the room they
+        // have, up to their maxima: with no definite room to share that is their
+        // maximum, as CSS does when the free space is indefinite.
+        Self::grow_bounded(tracks, &mut w, shared.saturating_sub(taken));
+        let (mut numerator, mut denominator) = (0u64, 1u64);
+        self.each(kids, |n, col, span, _| {
+            if col as usize + span as usize > count {
+                return;
+            }
+            let mut weight = 0u64;
+            let mut fixed = u64::from(gap.saturating_mul(span - 1));
+            for (k, track) in tracks
+                .iter()
+                .enumerate()
+                .skip(col as usize)
+                .take(span as usize)
+            {
+                if let TrackSize::Fill(fr) = track.size() {
+                    weight += u64::from(fr);
+                } else {
+                    fixed += u64::from(w[k]);
+                }
+            }
+            let need = u64::from(n.outer_w()).saturating_sub(fixed);
+            if weight > 0 && need * denominator > numerator * weight {
+                (numerator, denominator) = (need, weight);
+            }
+        });
+        let (mut cumulative, mut previous) = (0u64, 0u64);
+        for (k, track) in tracks.iter().enumerate() {
+            if let TrackSize::Fill(fr) = track.size() {
+                cumulative += u64::from(fr);
+                let boundary = (numerator * cumulative + denominator / 2) / denominator;
+                w[k] = boundary.saturating_sub(previous).min(u64::from(u32::MAX)) as u32;
+                previous = boundary;
+            }
+        }
+        w
+    }
+
     /// How wide the columns are (see [`cols`](Self::cols)).
     fn widths<K: Cells>(&self, kids: &K, avail: u32, natural: bool) -> Cols {
         let (cols, tracks) = (self.cols, self.tracks);
@@ -1564,212 +1672,14 @@ impl Wrap {
                 ..Cols::NONE
             };
         }
-        // A natural fixed/flexible grid uses the largest hypothetical flex
-        // fraction required by any item, including partial and offset spans.
-        // Keep the fraction exact until cumulative track boundaries are rounded:
-        // rounding each track's contribution independently changes the total.
-        // A fixed/fixed minmax track reaches its fixed growth limit in a
-        // max-content grid, before the flexible tracks resolve. Auto tracks
-        // have separate intrinsic growth rules and remain on the general path.
-        if natural && (1..=8).contains(&cols) {
-            let active = &tracks[..usize::from(cols)];
-            if active.iter().all(|track| {
-                matches!(
-                    track.size(),
-                    TrackSize::Fixed(_) | TrackSize::MinMax(_, _) | TrackSize::Fill(_)
-                )
-            }) && active
-                .iter()
-                .any(|track| matches!(track.size(), TrackSize::Fill(_)))
-            {
-                let (mut numerator, mut denominator) = (0u64, 1u64);
-                self.each(kids, |n, col, span, _| {
-                    if col >= u32::from(cols) || span > u32::from(cols) - col {
-                        return;
-                    }
-                    let mut fixed = gap.saturating_mul(span - 1);
-                    let mut weight = 0u64;
-                    for track in &active[col as usize..(col + span) as usize] {
-                        match track.size() {
-                            TrackSize::Fixed(px) | TrackSize::MinMax(_, px) => {
-                                fixed = fixed.saturating_add(u32::from(px));
-                            }
-                            TrackSize::Fill(fr) => weight += u64::from(fr),
-                            _ => unreachable!(),
-                        }
-                    }
-                    let need = u64::from(n.outer_w().saturating_sub(fixed));
-                    if weight > 0 && need * denominator > numerator * weight {
-                        numerator = need;
-                        denominator = weight;
-                    }
-                });
-                // The maximum numerator is u32::MAX and at most eight
-                // 32767-weight tracks exist, so all products fit in u64.
-                let (mut cumulative, mut previous) = (0u64, 0u64);
-                let mut w = [0u32; 8];
-                for (width, track) in w.iter_mut().zip(active) {
-                    match track.size() {
-                        TrackSize::Fixed(px) | TrackSize::MinMax(_, px) => *width = u32::from(px),
-                        TrackSize::Fill(fr) => {
-                            cumulative += u64::from(fr);
-                            let boundary = (numerator * cumulative + denominator / 2) / denominator;
-                            *width =
-                                boundary.saturating_sub(previous).min(u64::from(u32::MAX)) as u32;
-                            previous = boundary;
-                        }
-                        _ => unreachable!(),
-                    }
-                }
-                return Cols {
-                    n: cols,
-                    w,
-                    tracks: true,
-                    ..Cols::NONE
-                };
-            }
-        }
         let (mut widest, mut limited) = ([0u32; 8], [false; 8]);
-        let mut separate_items = true;
         self.each(kids, |n, col, span, _| {
-            separate_items &= span == 1;
             if span == 1 && col < 8 {
                 widest[col as usize] = widest[col as usize].max(n.outer_w());
                 // A column that nothing asks for anything of (a percent, an empty box) has no limit to how far it may grow.
                 limited[col as usize] |= n.outer_w() > 0;
             }
         });
-        // Auto tracks are resolved from single-track contributions only.
-        // Spans exclusively over flexible tracks can then contribute their
-        // hypothetical fraction without distributing intrinsic sizes to auto
-        // tracks. All other spans retain the general path below.
-        if natural && (1..=8).contains(&cols) {
-            let active = &tracks[..usize::from(cols)];
-            // One isolated span over auto + fixed-minmax has exactly one
-            // intrinsic track that can absorb its minimum contribution. Keep
-            // all other spans on the existing path: distributing over several
-            // intrinsic tracks requires the full CSS sizing algorithm.
-            let mut mixed_span_count = 0u32;
-            let mut mixed_span_need = 0u32;
-            let mut mixed_span_eligible = active.len() == 4
-                && active[0].size() == TrackSize::Auto
-                && matches!(active[1].size(), TrackSize::MinMax(_, _))
-                && active[2..]
-                    .iter()
-                    .all(|t| matches!(t.size(), TrackSize::Fill(_)));
-            if mixed_span_eligible && !separate_items {
-                self.each(kids, |n, col, span, _| {
-                    if span > 1 {
-                        mixed_span_count = mixed_span_count.saturating_add(1);
-                        if col != 0 || span != 2 {
-                            mixed_span_eligible = false;
-                        } else if let TrackSize::MinMax(min, _) = active[1].size() {
-                            mixed_span_need = n
-                                .outer_w()
-                                .saturating_sub(u32::from(min).saturating_add(gap));
-                        }
-                    }
-                });
-            }
-            let mixed_span = mixed_span_eligible && mixed_span_count == 1;
-            if mixed_span {
-                widest[0] = widest[0].max(mixed_span_need);
-            }
-            let mut flex_only_spans = true;
-            if !separate_items {
-                self.each(kids, |_, col, span, _| {
-                    if span > 1 {
-                        flex_only_spans &= col < u32::from(cols)
-                            && span <= u32::from(cols) - col
-                            && active[col as usize..(col + span) as usize]
-                                .iter()
-                                .all(|track| matches!(track.size(), TrackSize::Fill(_)));
-                    }
-                });
-            }
-            if active.iter().all(|track| {
-                matches!(
-                    track.size(),
-                    TrackSize::Auto
-                        | TrackSize::Fixed(_)
-                        | TrackSize::MinMax(_, _)
-                        | TrackSize::Fill(_)
-                )
-            }) && (flex_only_spans || mixed_span)
-                && (separate_items
-                    || (active.iter().any(|track| track.size() == TrackSize::Auto)
-                        && active
-                            .iter()
-                            .any(|track| matches!(track.size(), TrackSize::MinMax(_, _)))))
-                && active
-                    .iter()
-                    .filter(|track| matches!(track.size(), TrackSize::Fill(_)))
-                    .count()
-                    > 1
-            {
-                let (mut numerator, mut denominator) = (0u64, 1u64);
-                if separate_items {
-                    for (i, track) in active.iter().enumerate() {
-                        if let TrackSize::Fill(fr) = track.size() {
-                            let (need, weight) = (u64::from(widest[i]), u64::from(fr));
-                            if need * denominator > numerator * weight {
-                                (numerator, denominator) = (need, weight);
-                            }
-                        }
-                    }
-                } else {
-                    self.each(kids, |n, col, span, _| {
-                        if col >= u32::from(cols) || span > u32::from(cols) - col {
-                            return;
-                        }
-                        let weight = active[col as usize..(col + span) as usize]
-                            .iter()
-                            .map(|track| match track.size() {
-                                TrackSize::Fill(fr) => u64::from(fr),
-                                _ => 0,
-                            })
-                            .sum::<u64>();
-                        let need =
-                            u64::from(n.outer_w().saturating_sub(gap.saturating_mul(span - 1)));
-                        if weight > 0 && need * denominator > numerator * weight {
-                            (numerator, denominator) = (need, weight);
-                        }
-                    });
-                }
-                let (mut cumulative, mut previous) = (0u64, 0u64);
-                let mut w = [0u32; 8];
-                for (i, track) in active.iter().enumerate() {
-                    match track.size() {
-                        TrackSize::Auto => w[i] = widest[i],
-                        TrackSize::Fixed(px) | TrackSize::MinMax(_, px) => w[i] = u32::from(px),
-                        TrackSize::Fill(fr) => {
-                            cumulative += u64::from(fr);
-                            let boundary = (numerator * cumulative + denominator / 2) / denominator;
-                            w[i] =
-                                boundary.saturating_sub(previous).min(u64::from(u32::MAX)) as u32;
-                            previous = boundary;
-                        }
-                        _ => unreachable!(),
-                    }
-                }
-                return Cols {
-                    n: cols,
-                    w,
-                    tracks: true,
-                    ..Cols::NONE
-                };
-            }
-        }
-        // On the general Auto/MinMax path only a single Fill currently has an
-        // intrinsic span contribution; multiple Fill tracks retain the fallback.
-        let single_fill = if natural {
-            let mut fills = (0..usize::from(cols.min(8)))
-                .filter(|&k| matches!(tracks[k].size(), TrackSize::Fill(_)));
-            let first = fills.next();
-            if fills.next().is_none() { first } else { None }
-        } else {
-            None
-        };
         // A child over several columns asks the auto ones it covers for what the columns it covers do not already give it, equally;
         // the shortest spans first, as CSS does. A column whose children ask for something is as wide as they ask and is only
         // widened when every column the spanning child covers is like that: the others take the need first.
@@ -1788,16 +1698,12 @@ impl Wrap {
                         })
                     })
                     .saturating_add(gap.saturating_mul(span - 1));
-                // At a definite width the fill is assigned later. For an intrinsic
-                // grid with exactly one fill, retain the span's unmet contribution
-                // there; otherwise the measured grid clips the child on placement.
+                // A span that covers a flexible column is settled by the one
+                // fraction at the end, which is where its need goes.
                 if range
                     .clone()
                     .any(|k| matches!(tracks[k].size(), TrackSize::Fill(_)))
                 {
-                    if let Some(k) = single_fill.filter(|k| range.contains(k)) {
-                        widest[k] = widest[k].saturating_add(n.outer_w().saturating_sub(have));
-                    }
                     return;
                 }
                 let auto = |k: usize| tracks[k].size() == TrackSize::Auto;
@@ -1820,62 +1726,41 @@ impl Wrap {
                 }
             });
         }
-        // With only single-track items, an auto track's max-content growth
-        // limit is already in `widest`. On this narrow path, finite minmax
-        // growth limits are reached before the single flexible track expands.
-        // Spanning items require a separate intrinsic contribution algorithm.
-        let grow_separate = separate_items && single_fill.is_some();
+        // A grid with no width of its own is as wide as its columns' content:
+        // there is no width to fill, so the flexible columns take only the share
+        // of what the children over them ask.
+        if natural {
+            let w = self.intrinsic_columns(kids, cols, gap, shared, &widest);
+            return Cols {
+                n: cols,
+                w,
+                tracks: true,
+                ..Cols::NONE
+            };
+        }
         let mut w = [0u32; 8];
-        let (mut taken, mut weights, mut bounded, mut intrinsic_fill) = (0u32, 0u32, false, false);
+        let (mut taken, mut weights, mut bounded) = (0u32, 0u32, false);
         for k in 0..usize::from(cols.min(8)) {
             match tracks[k].size() {
                 TrackSize::Fixed(px) => w[k] = u32::from(px),
-                TrackSize::MinMax(px, max) => {
-                    w[k] = u32::from(if grow_separate { max } else { px });
+                TrackSize::MinMax(px, _) => {
+                    w[k] = u32::from(px);
                     bounded = true;
                 }
-                TrackSize::Fill(f) if !natural => {
+                TrackSize::Fill(f) => {
                     weights = weights.saturating_add(u32::from(f));
                     continue;
-                }
-                TrackSize::Fill(_) => {
-                    intrinsic_fill = true;
-                    w[k] = widest[k];
                 }
                 _ => w[k] = widest[k],
             }
             taken = taken.saturating_add(w[k]);
         }
         let mut room = shared.saturating_sub(taken);
-        if bounded && (!natural || !intrinsic_fill) {
-            // With no fill tracks, intrinsic grids grow bounded tracks within
-            // the available room too. Intrinsic fill tracks retain their old
-            // behavior until their interaction with minmax is solved.
-            // Redistribute a capped track's unused share among the others.
-            loop {
-                let eligible = (0..usize::from(cols.min(8)))
-                    .filter(|&k| matches!(tracks[k].size(), TrackSize::MinMax(_, max) if w[k] < u32::from(max)))
-                    .count() as u32;
-                if room == 0 || eligible == 0 {
-                    break;
-                }
-                let (each, mut extra) = (room / eligible, room % eligible);
-                for k in 0..usize::from(cols.min(8)) {
-                    if let TrackSize::MinMax(_, max) = tracks[k].size() {
-                        let cap = u32::from(max).saturating_sub(w[k]);
-                        if cap == 0 {
-                            continue;
-                        }
-                        let share = each + u32::from(extra > 0);
-                        extra = extra.saturating_sub(1);
-                        let add = share.min(cap);
-                        w[k] += add;
-                        room -= add;
-                    }
-                }
-            }
+        if bounded {
+            let end = usize::from(cols.min(8));
+            room = Self::grow_bounded(&tracks[..end], &mut w, room);
         }
-        if !natural && weights > 0 {
+        if weights > 0 {
             let count = usize::from(cols.min(8));
             // Fixed, bounded and auto tracks already have their widths; only fill tracks share the remainder.
             let flexible = tracks[..count].iter().zip(&mut w[..count]).filter_map(
@@ -1887,7 +1772,7 @@ impl Wrap {
             room = distribute_definite_fill(room, weights, flexible);
         }
         // With nothing to fill, what is left goes to the auto tracks, equally (CSS stretches them, `justify-content: normal`).
-        if weights == 0 && !natural {
+        if weights == 0 {
             let autos = (0..usize::from(cols.min(8)))
                 .filter(|&k| tracks[k].size() == TrackSize::Auto)
                 .count() as u32;
@@ -4677,8 +4562,9 @@ mod tests {
             assert_eq!(cols.width(i as u32), 100);
             assert_eq!((0..3).map(|k| cols.width(k)).sum::<u32>(), 100);
         }
-        // Spanning items are deliberately excluded until their intrinsic
-        // contribution to auto and flex tracks has an independent oracle.
+        // A span over the auto column takes what the bounded column's own
+        // minimum does not, and the bounded column then reaches its maximum:
+        // Taffy gives the same three columns, 130/100/10, for this grid.
         let spanning = [
             Cell {
                 span: 2,
@@ -4687,7 +4573,10 @@ mod tests {
             cell(10, 10),
         ];
         let cols = wrap.cols(&Kids(&spanning), 1000, true, None);
-        assert_eq!(cols.width(1), 20);
+        assert_eq!(
+            [cols.width(0), cols.width(1), cols.width(2)],
+            [130, 100, 10]
+        );
         // Multiple separate flexible tracks use the maximal fraction.
         let mut tracks = [Track::AUTO; 8];
         tracks[..4].copy_from_slice(&[
@@ -4709,13 +4598,20 @@ mod tests {
             [80, 100, 15, 30]
         );
         // A different item sets the common fraction; gaps do not enter a
-        // single-track contribution and remain outside the track widths.
+        // single-track contribution and remain outside the track widths. The
+        // room the grid is measured in is roomy here: a room smaller than the
+        // content stops a bounded column at its minimum (see `intrinsic_minmax`).
         let with_gap = Wrap { gap: 7, ..multiple };
         let other = [cell(80, 10), cell(0, 10), cell(20, 10), cell(10, 10)];
-        let cols = with_gap.cols(&Kids(&other), 5, true, None);
+        let cols = with_gap.cols(&Kids(&other), 1000, true, None);
         assert_eq!(
             [cols.width(0), cols.width(1), cols.width(2), cols.width(3)],
             [80, 100, 20, 40]
+        );
+        let cols = with_gap.cols(&Kids(&other), 5, true, None);
+        assert_eq!(
+            [cols.width(0), cols.width(1), cols.width(2), cols.width(3)],
+            [80, 20, 20, 40]
         );
         let huge = [cell(0, 10), cell(0, 10), cell(u32::MAX, 10), cell(0, 10)];
         let cols = multiple.cols(&Kids(&huge), u32::MAX, true, None);
@@ -4731,7 +4627,9 @@ mod tests {
             ],
             [80, 30, 0, 0]
         );
-        // A span crossing minmax and flex remains on the general path.
+        // A span crossing the bounded column and the first flexible one asks the
+        // fraction for 50 there, and an item over the second asks for 5: the
+        // larger wins. Taffy gives 0/100/50/100 for this grid.
         let spanning = [
             cell(0, 10),
             Cell {
@@ -4741,7 +4639,10 @@ mod tests {
             cell(10, 10),
         ];
         let cols = multiple.cols(&Kids(&spanning), 1000, true, None);
-        assert_eq!(cols.width(1), 20);
+        assert_eq!(
+            [cols.width(0), cols.width(1), cols.width(2), cols.width(3)],
+            [0, 100, 50, 100]
+        );
     }
 
     #[test]
@@ -4805,9 +4706,10 @@ mod tests {
             span(90),
         ];
         assert_eq!(widths(&wrap, &competing, true, 1000), [80, 100, 40, 80]);
-        // A span crossing the bounded track and flex remains on the existing
-        // general path. Definite-basis sizing also remains unchanged.
-        let unsupported = [
+        // A span crossing the bounded column and the first flexible one sets
+        // the grid's fraction: 150 = 100 (the bounded column's maximum) + 50.
+        // Taffy gives 0/100/50/100 for this grid. Definite-basis sizing is unchanged.
+        let across = [
             cell(0, 10),
             Cell {
                 span: 2,
@@ -4815,7 +4717,7 @@ mod tests {
             },
             cell(10, 10),
         ];
-        assert_eq!(widths(&wrap, &unsupported, true, 1000)[1], 20);
+        assert_eq!(widths(&wrap, &across, true, 1000), [0, 100, 50, 100]);
         assert_eq!(widths(&wrap, &cells, false, 110), [80, 30, 0, 0]);
     }
 
@@ -4878,7 +4780,9 @@ mod tests {
             [c.width(0), c.width(1), c.width(2), c.width(3)],
             [130, 20, 0, 0]
         );
-        // Two spanning items are deliberately excluded.
+        // Two spanning rows over the same columns: the second needs nothing more
+        // of the auto column, and the bounded column is its maximum. Taffy
+        // places this grid's children at 130/100/15/30 too.
         let twice = [
             cell(80, 10),
             cell(0, 10),
@@ -4890,7 +4794,10 @@ mod tests {
             spanning,
         ];
         let c = wrap.cols(&Kids(&twice), 1000, true, None);
-        assert_eq!(c.width(1), 20);
+        assert_eq!(
+            [c.width(0), c.width(1), c.width(2), c.width(3)],
+            [130, 100, 15, 30]
+        );
     }
 
     #[test]
@@ -5128,8 +5035,8 @@ mod tests {
         let cols = partial_mixed.cols(&Kids(&[spanning(50)]), 100, true, None);
         assert_eq!(
             [cols.width(0), cols.width(1), cols.width(2)],
-            [0, 0, 0],
-            "a partial span over mixed Fill and Auto tracks retains its fallback"
+            [25, 25, 0],
+            "a partial span over two Fill tracks sets the grid's fraction, as Taffy's 50 px grid does"
         );
         tracks[2] = Track::fill(1);
         let partial_fill = Wrap {

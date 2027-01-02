@@ -102,7 +102,11 @@ not draw a fallback after an error. Ordinary `stroke_path` remains unchanged.
 limit and an optional dash array and phase. The default solid style delegates to the existing stroke unchanged.
 The method returns `false` without drawing on a backend that does not support a requested style. Sumie builds one
 outline on the CPU, also without a heap; on the GPU it normally sends that coverage for GPU mixing. When the GPU's
-clip capacity is exceeded it uses the general CPU sprite fallback, which can round differently over existing pixels.
+clip capacity is exceeded — more clips by a mask that narrow than its four layers — it uses the general CPU sprite
+fallback, which can round differently over existing pixels. A clip by a mask that is opaque everywhere the clip
+reaches takes nothing and spends no layer, so a clip opened again inside itself does not push the next draw to the
+CPU (`clip_depth_fallbacks` in the `gpu-profile` counters counts the calls it does). The CPU engine settles that as the
+clip is made, so a draw under such clips reads a flag a mask and not a mask's area.
 The dash array, zero-length behavior and the complexity bound are documented on `StrokeStyle`.
 
 It passes the shared `fusuma_render::conformance` suite.

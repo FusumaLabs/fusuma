@@ -29,18 +29,55 @@ struct Case {
     percent_height: u8,
     intrinsic_height: u8,
     second: Option<Second>,
+    /// The columns named one by one, when the case gives them: `auto`,
+    /// `fixed:<px>`, `minmax:<min>:<max>` or `fill:<fr>`.
+    named: Option<Vec<Track>>,
 }
 impl Case {
-    fn tracks(&self) -> [Track; 3] {
-        [
-            Track::fixed(self.fixed),
-            Track::fill(self.fr1),
-            if self.last_auto {
-                Track::AUTO
-            } else {
-                Track::fill(self.fr2)
-            },
-        ]
+    /// Every column of this grid, in the compact track the walks take: the
+    /// named ones when the case gives them, else the three-column
+    /// `fixed`/`fr1`/`fr2`/`last_auto` spelling.
+    fn track_list(&self) -> Vec<Track> {
+        self.named.clone().unwrap_or_else(|| {
+            vec![
+                Track::fixed(self.fixed),
+                Track::fill(self.fr1),
+                if self.last_auto {
+                    Track::AUTO
+                } else {
+                    Track::fill(self.fr2)
+                },
+            ]
+        })
+    }
+    fn columns(&self) -> u8 {
+        u8::try_from(self.track_list().len()).expect("at most eight columns")
+    }
+}
+
+/// One column of a named-track case: `auto`, `fixed:20`, `minmax:20:100` or `fill:2`.
+fn track(spec: &str) -> Track {
+    let (kind, rest) = spec.split_once(':').unwrap_or((spec, ""));
+    let number = |s: &str| -> u16 {
+        let n: u16 = s.parse().expect("track number");
+        assert!(n <= 255, "track number above 255");
+        n
+    };
+    match kind {
+        "auto" => {
+            assert!(rest.is_empty(), "auto takes no number");
+            Track::AUTO
+        }
+        "fixed" => Track::fixed(number(rest)),
+        "fill" => {
+            assert!(number(rest) > 0, "a fraction of zero");
+            Track::fill(number(rest))
+        }
+        "minmax" => {
+            let (low, high) = rest.split_once(':').expect("minmax bounds");
+            Track::minmax(number(low), number(high)).expect("minmax bound above 127")
+        }
+        _ => panic!("invalid track spec: {spec}"),
     }
 }
 fn parse(input: &str) -> Vec<Case> {
@@ -65,6 +102,7 @@ fn parse(input: &str) -> Vec<Case> {
             second_left,
             second_right,
             second_span,
+            tracks,
         ] = fields.as_slice()
         else {
             panic!("invalid case: {line}")
@@ -76,8 +114,17 @@ fn parse(input: &str) -> Vec<Case> {
                     .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '_')
         );
         assert!(!cases.iter().any(|c: &Case| c.id == *id), "duplicate case");
+        let named = match *tracks {
+            "-" => None,
+            spec => {
+                let named: Vec<Track> = spec.split('|').map(track).collect();
+                assert!((2..=4).contains(&named.len()), "invalid tracks");
+                Some(named)
+            }
+        };
+        let columns = named.as_ref().map_or(3, |t| t.len() as u8);
         let span: u8 = span.parse().unwrap();
-        assert!((1..=3).contains(&span), "invalid span");
+        assert!((1..=columns).contains(&span), "invalid span");
         let last_auto = match *last_auto {
             "0" => false,
             "1" => true,
@@ -102,7 +149,8 @@ fn parse(input: &str) -> Vec<Case> {
                     && gap == 0
                     && left == 0
                     && right == 0
-                    && *logical == "0"),
+                    && *logical == "0"
+                    && named.is_none()),
             "invalid auto-row case"
         );
         let second_span: u8 = second_span.parse().unwrap();
@@ -110,7 +158,7 @@ fn parse(input: &str) -> Vec<Case> {
         let second_left: u8 = second_left.parse().unwrap();
         let second_right: u8 = second_right.parse().unwrap();
         assert!(
-            second_width <= 255 && second_span <= 3,
+            second_width <= 255 && (second_span == 0 || second_span <= columns),
             "invalid second child"
         );
         let second = if second_span == 0 {
@@ -139,6 +187,7 @@ fn parse(input: &str) -> Vec<Case> {
             percent_height,
             intrinsic_height,
             second,
+            named,
         });
     }
     assert!(!cases.is_empty());
@@ -148,14 +197,14 @@ fn parse(input: &str) -> Vec<Case> {
 #[test]
 fn grid_fixture_parser_preserves_track_type_and_span() {
     let cases = parse(
-        "partial_weighted\t20\t2\t1\t80\t0\t0\t0\t2\t0\t0\t0\t0\t0\t0\t0\t0\n\
-         full_auto_tail\t20\t1\t1\t90\t2\t0\t0\t3\t1\t0\t0\t0\t0\t0\t0\t0\n\
-         auto_row\t100\t1\t1\t20\t0\t0\t0\t1\t1\t0\t50\t40\t0\t0\t0\t0\n",
+        "partial_weighted\t20\t2\t1\t80\t0\t0\t0\t2\t0\t0\t0\t0\t0\t0\t0\t0\t-\n\
+         full_auto_tail\t20\t1\t1\t90\t2\t0\t0\t3\t1\t0\t0\t0\t0\t0\t0\t0\t-\n\
+         auto_row\t100\t1\t1\t20\t0\t0\t0\t1\t1\t0\t50\t40\t0\t0\t0\t0\t-\n",
     );
     assert_eq!(cases[0].span, 2);
-    assert_eq!(cases[0].tracks()[2], Track::fill(1));
+    assert_eq!(cases[0].track_list()[2], Track::fill(1));
     assert_eq!(cases[1].span, 3);
-    assert_eq!(cases[1].tracks()[2], Track::AUTO);
+    assert_eq!(cases[1].track_list()[2], Track::AUTO);
     assert_eq!(
         (cases[2].percent_height, cases[2].intrinsic_height),
         (50, 40)
@@ -165,8 +214,8 @@ fn grid_fixture_parser_preserves_track_type_and_span() {
 #[test]
 fn competing_spans_keep_both_children_and_offset_placement() {
     let cases = parse(
-        "offset\t20\t2\t1\t30\t2\t0\t0\t1\t0\t0\t0\t0\t90\t2\t1\t2\n\
-         reversed\t20\t2\t1\t90\t2\t2\t1\t2\t0\t0\t0\t0\t30\t0\t0\t1\n",
+        "offset\t20\t2\t1\t30\t2\t0\t0\t1\t0\t0\t0\t0\t90\t2\t1\t2\t-\n\
+         reversed\t20\t2\t1\t90\t2\t2\t1\t2\t0\t0\t0\t0\t30\t0\t0\t1\t-\n",
     );
     for c in &cases {
         let a = toolkit(c);
@@ -184,30 +233,30 @@ fn competing_spans_keep_both_children_and_offset_placement() {
 #[test]
 #[should_panic(expected = "invalid second child")]
 fn grid_fixture_parser_rejects_invalid_second_span() {
-    parse("bad\t20\t1\t1\t60\t0\t0\t0\t2\t0\t0\t0\t0\t60\t0\t0\t4\n");
+    parse("bad\t20\t1\t1\t60\t0\t0\t0\t2\t0\t0\t0\t0\t60\t0\t0\t4\t-\n");
 }
 
 #[test]
 #[should_panic(expected = "invalid span")]
 fn grid_fixture_parser_rejects_out_of_range_span() {
-    parse("bad\t20\t1\t1\t60\t0\t0\t0\t4\t0\t0\t0\t0\t0\t0\t0\t0\n");
+    parse("bad\t20\t1\t1\t60\t0\t0\t0\t4\t0\t0\t0\t0\t0\t0\t0\t0\t-\n");
 }
 
 #[test]
 #[should_panic(expected = "invalid auto selector")]
 fn grid_fixture_parser_rejects_unknown_track_kind() {
-    parse("bad\t20\t1\t1\t60\t0\t0\t0\t2\t2\t0\t0\t0\t0\t0\t0\t0\n");
+    parse("bad\t20\t1\t1\t60\t0\t0\t0\t2\t2\t0\t0\t0\t0\t0\t0\t0\t-\n");
 }
 
 #[test]
 #[should_panic(expected = "invalid logical selector")]
 fn grid_fixture_parser_rejects_unknown_logical_selector() {
-    parse("bad\t20\t1\t1\t60\t0\t0\t0\t2\t0\t2\t0\t0\t0\t0\t0\t0\n");
+    parse("bad\t20\t1\t1\t60\t0\t0\t0\t2\t0\t2\t0\t0\t0\t0\t0\t0\t-\n");
 }
 #[test]
 #[should_panic(expected = "invalid auto-row case")]
 fn grid_fixture_parser_rejects_missing_intrinsic_child() {
-    parse("bad\t100\t1\t1\t20\t0\t0\t0\t1\t1\t0\t50\t0\t0\t0\t0\t0\n");
+    parse("bad\t100\t1\t1\t20\t0\t0\t0\t1\t1\t0\t50\t0\t0\t0\t0\t0\t-\n");
 }
 struct Fake;
 impl Measure for Fake {
@@ -261,7 +310,11 @@ fn toolkit(c: &Case) -> Vec<Rect> {
             .collect();
     }
     let grid = t
-        .grid_tracks(Some(root), &c.tracks(), Style::new().gap(u32::from(c.gap)))
+        .grid_tracks(
+            Some(root),
+            &c.track_list(),
+            Style::new().gap(u32::from(c.gap)),
+        )
         .unwrap();
     let child = t
         .spacer(
@@ -337,8 +390,10 @@ impl Nodes for Flat {
     }
 }
 fn generic(c: &Case) -> Vec<Rect> {
+    let tracks_of = c.track_list();
+    let columns = c.columns();
     let mut tracks = [Track::EQUAL; 8];
-    tracks[..3].copy_from_slice(&c.tracks());
+    tracks[..tracks_of.len()].copy_from_slice(&tracks_of);
     let has_leaf = c.percent_height != 0;
     let mut t = Flat {
         styles: [
@@ -351,7 +406,7 @@ fn generic(c: &Case) -> Vec<Rect> {
             },
             Plain {
                 wrap: true,
-                cols: if has_leaf { 1 } else { 3 },
+                cols: if has_leaf { 1 } else { columns },
                 tracks,
                 width: if has_leaf {
                     Length::Fixed(u32::from(c.fixed))
@@ -410,7 +465,7 @@ fn generic(c: &Case) -> Vec<Rect> {
 }
 #[test]
 fn auto_row_percent_case_has_intrinsic_content_and_exact_walk_parity() {
-    let c = parse("auto_row\t100\t1\t1\t20\t0\t0\t0\t1\t1\t0\t50\t40\t0\t0\t0\t0\n");
+    let c = parse("auto_row\t100\t1\t1\t20\t0\t0\t0\t1\t1\t0\t50\t40\t0\t0\t0\t0\t-\n");
     let toolkit = toolkit(&c[0]);
     let generic = generic(&c[0]);
     assert_eq!(toolkit, generic, "both walks must agree exactly");
@@ -418,6 +473,46 @@ fn auto_row_percent_case_has_intrinsic_content_and_exact_walk_parity() {
     assert_eq!(toolkit[1].h, 40, "auto row must see intrinsic content");
     assert_eq!(toolkit[2].h, 20, "percentage resolves against sized row");
     assert_eq!(toolkit[3].h, 40, "in-flow child remains non-shrinking");
+}
+#[test]
+fn named_track_cases_keep_every_column_its_own_kind_and_walk_parity() {
+    // Named-track cases of the manifest, as one row of the generated TSV each.
+    let cases = parse(
+        "auto_minmax_fill\t0\t0\t0\t90\t0\t0\t0\t2\t0\t0\t0\t0\t10\t0\t0\t1\tauto|minmax:20:100|fill:1\n\
+         four_tracks\t0\t0\t0\t60\t0\t0\t0\t2\t0\t0\t0\t0\t40\t0\t0\t2\tauto|minmax:20:100|fill:1|fill:1\n",
+    );
+    assert_eq!(
+        cases[0].track_list(),
+        [Track::AUTO, Track::minmax(20, 100).unwrap(), Track::fill(1)]
+    );
+    assert_eq!(cases[0].columns(), 3);
+    assert_eq!(cases[1].columns(), 4, "a named case may hold four columns");
+    assert_eq!(cases[1].span, 2);
+    assert_eq!(cases[1].second.as_ref().unwrap().span, 2);
+    for c in &cases {
+        let a = toolkit(c);
+        let b = generic(c);
+        assert_eq!(a, b, "{}: the walks must agree", c.id);
+        assert_eq!(a.len(), 4, "{}: grid, spanning child and neighbour", c.id);
+        assert!(
+            a[2].x + i32::try_from(a[2].w).unwrap() <= a[3].x,
+            "{}: the second item starts in a later column",
+            c.id
+        );
+        assert_eq!(a[2].y, a[3].y, "{}: both items share a row", c.id);
+    }
+}
+
+#[test]
+#[should_panic(expected = "invalid track spec")]
+fn grid_fixture_parser_rejects_unknown_named_track() {
+    parse("bad\t0\t0\t0\t60\t0\t0\t0\t2\t0\t0\t0\t0\t0\t0\t0\t0\tauto|fr:1\n");
+}
+
+#[test]
+#[should_panic(expected = "invalid tracks")]
+fn grid_fixture_parser_rejects_a_single_named_track() {
+    parse("bad\t0\t0\t0\t60\t0\t0\t0\t1\t0\t0\t0\t0\t0\t0\t0\t0\tauto\n");
 }
 fn output(cases: &[Case], which: fn(&Case) -> Vec<Rect>) -> String {
     let items = cases

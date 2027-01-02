@@ -305,6 +305,10 @@ struct State {
 struct ClipMask {
     area: Rect,
     from: usize,
+    /// Its coverage is 255 in every pixel of its area, so as a clip it is that area alone. Said once, where the bytes
+    /// are written: the GPU engine reads it a draw at a time, and reading the bytes there would cost a mask's area.
+    #[cfg(feature = "gpu")]
+    opaque: bool,
     /// Which clip this is, of all the renderer made: what the GPU engine knows it has (or not) by.
     #[cfg(feature = "gpu")]
     serial: u32,
@@ -1373,9 +1377,19 @@ impl<P: Pixel, T: DrawTarget<Color = P> + Blend<P>, L> Embedded<T, L> {
         let open = open.min(self.masks.len());
         let start = self.masks[..open].last().map_or(0, ClipMask::end);
         self.mask_data.truncate(start);
+        // Whether it leaves all of its area, asked of each row as it is put away: a clip is made far less often than
+        // drawn under. The question stops at the first byte short of 255, so a clip that narrows pays its first edge
+        // and a clip opaque over all of its area pays one pass over it, once.
+        #[cfg(feature = "gpu")]
+        let mut opaque = true;
         for y in 0..ah {
             let from = (area.y as usize - y0 as usize + y) * w + (area.x as usize - x0 as usize);
-            self.mask_data.extend_from_slice(&alpha[from..from + aw]);
+            let row = &alpha[from..from + aw];
+            #[cfg(feature = "gpu")]
+            if opaque {
+                opaque = row.iter().all(|&a| a == u8::MAX);
+            }
+            self.mask_data.extend_from_slice(row);
         }
         self.masks.truncate(open);
         #[cfg(feature = "gpu")]
@@ -1386,6 +1400,8 @@ impl<P: Pixel, T: DrawTarget<Color = P> + Blend<P>, L> Embedded<T, L> {
         self.masks.push(ClipMask {
             area,
             from: start,
+            #[cfg(feature = "gpu")]
+            opaque,
             #[cfg(feature = "gpu")]
             serial: self.mask_serial,
         });
@@ -1525,13 +1541,19 @@ impl<P: Pixel, T: DrawTarget<Color = P> + Blend<P>, L> Embedded<T, L> {
         self.mask_serial = serial;
     }
 
-    /// For the GPU engine: the clips by a mask that are open, in order (each its serial, its area in device pixels and
-    /// its coverage, row by row). The clip lies inside every one's area: it only narrows while they are open.
+    /// For the GPU engine: the clips by a mask that are open, in order (each its serial, its area in device pixels, its
+    /// coverage row by row, and whether that coverage is opaque over all of the area). The clip lies inside every one's
+    /// area: it only narrows while they are open.
     #[cfg(feature = "gpu")]
-    pub(crate) fn gpu_masks(&self) -> impl Iterator<Item = (u32, Rect, &[u8])> {
+    pub(crate) fn gpu_masks(&self) -> impl Iterator<Item = (u32, Rect, &[u8], bool)> {
         self.open_masks().iter().map(|m| {
             let n = m.area.w as usize * m.area.h as usize;
-            (m.serial, m.area, &self.mask_data[m.from..m.from + n])
+            (
+                m.serial,
+                m.area,
+                &self.mask_data[m.from..m.from + n],
+                m.opaque,
+            )
         })
     }
 
@@ -5380,6 +5402,122 @@ mod tests {
             Color::BLACK,
             "the second clip keeps to its star"
         );
+    }
+
+    #[test]
+    #[cfg(all(feature = "alloc", feature = "gpu"))]
+    fn a_clip_by_a_mask_says_once_whether_it_leaves_all_of_its_area() {
+        // The GPU engine leaves a mask opaque over all of its area out of a layer (`sync_masks`), so it has to know; the
+        // bytes are read as the clip is made, and no draw reads them again.
+        let clip = Rect::new(8, 8, 40, 40);
+        // A point on an edge keeps a shape from being a rectangle, which would be a clip by a rectangle and no mask.
+        let over = [
+            PathCmd::MoveTo(Point::new(0, 0)),
+            PathCmd::LineTo(Point::new(40, 0)),
+            PathCmd::LineTo(Point::new(80, 0)),
+            PathCmd::LineTo(Point::new(80, 80)),
+            PathCmd::LineTo(Point::new(0, 80)),
+            PathCmd::Close,
+        ];
+        // Its lower edge slants through the clip's own last row: 255 there up to x 40, a part of a pixel after it.
+        let fringe = [
+            PathCmd::MoveTo(Point::new(0, 0)),
+            PathCmd::LineTo(Point::new(80, 0)),
+            PathCmd::LineTo(Point::new(80, 46)),
+            PathCmd::LineTo(Point::new(0, 50)),
+            PathCmd::Close,
+        ];
+        // A hole in the middle, its sides on whole pixels: 0 there, 255 everywhere else — nothing sampled off a corner
+        // or an edge would see it.
+        let notch = [
+            PathCmd::MoveTo(Point::new(0, 0)),
+            PathCmd::LineTo(Point::new(80, 0)),
+            PathCmd::LineTo(Point::new(80, 80)),
+            PathCmd::LineTo(Point::new(0, 80)),
+            PathCmd::Close,
+            PathCmd::MoveTo(Point::new(28, 28)),
+            PathCmd::LineTo(Point::new(40, 28)),
+            PathCmd::LineTo(Point::new(40, 40)),
+            PathCmd::LineTo(Point::new(28, 40)),
+            PathCmd::Close,
+        ];
+        // The same edge slanting past the clip's last row: the part it leaves is outside the clip, where nothing is.
+        let past = [
+            PathCmd::MoveTo(Point::new(0, 0)),
+            PathCmd::LineTo(Point::new(80, 0)),
+            PathCmd::LineTo(Point::new(80, 51)),
+            PathCmd::LineTo(Point::new(0, 55)),
+            PathCmd::Close,
+        ];
+        // A triangle cutting the middle of the clip.
+        let cut = [
+            PathCmd::MoveTo(Point::new(10, 10)),
+            PathCmd::LineTo(Point::new(60, 10)),
+            PathCmd::LineTo(Point::new(10, 60)),
+            PathCmd::Close,
+        ];
+        let mut r = wide(80, 80, 0);
+        r.clear(Color::BLACK).unwrap();
+        let only = |r: &Wide| {
+            let mut masks = r.gpu_masks();
+            let (_, area, coverage, opaque) = masks.next().unwrap();
+            assert!(masks.next().is_none(), "one clip by a mask is open");
+            assert_eq!(coverage.len(), area.w as usize * area.h as usize);
+            (area, opaque)
+        };
+
+        r.save().unwrap();
+        r.clip(clip).unwrap();
+        assert!(r.clip_path(&over).unwrap());
+        assert_eq!(
+            only(&r),
+            (clip, true),
+            "every pixel of the clip's area is left"
+        );
+        r.restore().unwrap();
+
+        let cases: [(&[PathCmd], Rect, bool, &str); 4] = [
+            (
+                &fringe,
+                clip,
+                false,
+                "a part of a pixel in the clip's last row",
+            ),
+            (&notch, clip, false, "a hole in the middle leaves nothing"),
+            (
+                &past,
+                clip,
+                true,
+                "what is part covered lies outside the clip",
+            ),
+            (
+                &cut,
+                Rect::new(10, 10, 38, 38),
+                false,
+                "edges inside the clip",
+            ),
+        ];
+        for (path, area, opaque, why) in cases {
+            r.save().unwrap();
+            r.clip(clip).unwrap();
+            assert!(r.clip_path(path).unwrap());
+            assert_eq!(only(&r), (area, opaque), "{why}");
+            r.restore().unwrap();
+        }
+
+        // Nothing of it inside the clip: no area, and the GPU engine uploads nothing for it.
+        r.save().unwrap();
+        r.clip(Rect::new(0, 0, 8, 8)).unwrap();
+        let far = [
+            PathCmd::MoveTo(Point::new(40, 40)),
+            PathCmd::LineTo(Point::new(70, 40)),
+            PathCmd::LineTo(Point::new(40, 70)),
+            PathCmd::Close,
+        ];
+        assert!(r.clip_path(&far).unwrap());
+        assert!(only(&r).0.is_empty());
+        r.restore().unwrap();
+        assert!(r.gpu_masks().next().is_none(), "the restores closed them");
     }
 
     #[test]

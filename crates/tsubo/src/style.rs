@@ -196,9 +196,8 @@ impl Track {
     }
 
     /// A fixed/fixed `minmax` column. Each bound must be at most 127 pixels; larger values return `None` rather than truncating.
-    /// If `min` exceeds `max`, the minimum wins. Column growth uses the available width in definite grids and intrinsic grids
-    /// without fill tracks. Intrinsic grids consisting only of fixed, fixed/fixed minmax, and fill columns grow minmax columns
-    /// to their fixed maximum before resolving fill contributions. Auto/fill mixtures and row tracks remain unsupported.
+    /// If `min` exceeds `max`, the minimum wins. Column growth uses the available width in definite grids; a grid measured for
+    /// its content gives the column its fixed maximum, as CSS does when there is no definite room to share out.
     #[must_use]
     pub const fn minmax(min: u16, max: u16) -> Option<Self> {
         if min > 127 || max > 127 {

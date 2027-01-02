@@ -1,10 +1,37 @@
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::cast_precision_loss)]
 //! Frame-boundary diagnostics. Run isolated engine processes in alternating order; see ENGINE-COMPARISON.md.
+//!
+//! `profile_gallery` and `profile_clip_fixture` print raw completed-work receipts: one
+//! `ENG03_RAW` line per measured frame in measurement order, one `ENG03_STATS` line per
+//! boundary, and one `ENG03_AGGREGATE` line per corpus total. `support/trace_receipt.rs`
+//! owns that grammar and the rule that decides whether a percentile may be printed: a
+//! complete operator-asserted provenance receipt, an asserted load average no larger than 2,
+//! and at least a thousand observations. Below that the summary says which of the three
+//! withheld it. `ENG03_SOURCE`, `ENG03_BINARY`, `ENG03_MACHINE`, `ENG03_TOOLCHAIN`,
+//! `ENG03_LOAD`, `ENG03_POWER` and `ENG03_THERMAL` are operator assertions, not attestation.
+//!
+//! The stages are host-call intervals, not exclusive GPU time: `record` is `Showcase::frame`,
+//! `submit` is the flush or draw submission, `copy` is the separate presentation copy Sumie
+//! submits, and `completion` is the host-visible wait. No surface or swapchain is involved, so
+//! every identity record says `presentation=absent`: a completed offscreen copy is a copy.
+//!
+//! `ENG03_PRESENT=copy` selects Sumie's separate copy submission; without it Sumie's identity
+//! says `copy=none` and no copy interval is invented. Vello's arm always presents, as the
+//! recorded Vello traces did, and its own copy is appended to its draw encoder, so its identity
+//! says `copy=integrated` whatever `ENG03_PRESENT` holds. The two engines therefore never share
+//! one copy boundary: `ENGINE-COMPARISON.md` matches them separately.
 use fusuma::render::Probe;
 use fusuma::sumie::{Embedded, Frame32};
 use fusuma_gallery::{Msg, Showcase};
-use std::time::Instant;
+use std::time::{Duration, Instant};
 use sumie::gpu::{Gpu, wgpu};
+
+#[path = "support/matched_stats.rs"]
+mod matched_stats;
+#[path = "support/trace_receipt.rs"]
+mod trace_receipt;
+
+use trace_receipt::{Receipt, Stages};
 
 type Cpu = Embedded<Frame32<Vec<u32>>, Vec<u32>>;
 const W: u32 = 1024;
@@ -17,6 +44,266 @@ fn distribution(samples: &mut [u64]) -> (u64, u64) {
         samples[samples.len() / 2],
         samples[samples.len() * 95 / 100],
     )
+}
+
+/// Stages when the presentation copy is its own queue submission (Sumie).
+static COPY_SEPARATE: [(&str, &str); 5] = [
+    ("record", "record_ns"),
+    ("submit", "submit_ns"),
+    ("copy", "copy_ns"),
+    ("completion", "completion_ns"),
+    ("total", "total_ns"),
+];
+
+/// Stages when the engine appends its copy to the draw encoder (Vello's `present`), or when
+/// the case takes no copy at all. No `copy` interval is invented for either.
+static COPY_INTEGRATED: [(&str, &str); 4] = [
+    ("record", "record_ns"),
+    ("submit", "submit_ns"),
+    ("completion", "completion_ns"),
+    ("total", "total_ns"),
+];
+
+/// Stages of the CPU engines: one completed frame, including rasterisation for Sumie and, for
+/// Vello, the lazy completion the probe forces. Both boundaries read one pixel, as before.
+static CPU_FRAME: [(&str, &str); 1] = [("frame", "frame_ns")];
+
+/// The five instants of one measured frame as offsets from its start.
+fn stage_points(start: Instant, ends: [Instant; 4]) -> Option<[Duration; 5]> {
+    let mut points = [Duration::ZERO; 5];
+    for (slot, end) in points[1..].iter_mut().zip(ends) {
+        *slot = end.checked_duration_since(start)?;
+    }
+    Some(points)
+}
+
+/// What one measured case is, as its identity record has to say it.
+struct Machine {
+    mode: &'static str,
+    engine: String,
+    format: String,
+    copy: &'static str,
+    adapter: String,
+    backend: String,
+    driver: String,
+}
+
+impl Machine {
+    /// A CPU engine: no adapter, no device driver and no separate copy target.
+    fn cpu(engine: &str) -> Self {
+        Self {
+            mode: "cpu",
+            engine: engine.to_owned(),
+            format: "rgba8".to_owned(),
+            copy: "none",
+            adapter: "none".to_owned(),
+            backend: "cpu".to_owned(),
+            driver: "none".to_owned(),
+        }
+    }
+
+    /// A device's own description of itself, and what the case draws into.
+    fn gpu(
+        engine: &str,
+        format: wgpu::TextureFormat,
+        copy: &'static str,
+        info: &wgpu::AdapterInfo,
+    ) -> Self {
+        Self {
+            mode: "gpu",
+            engine: engine.to_owned(),
+            format: format!("{format:?}"),
+            copy,
+            adapter: info.name.clone(),
+            backend: format!("{:?}", info.backend),
+            // Metal reports neither string, and a record says `-` for what nobody asserted
+            // rather than printing the space between two empty ones.
+            driver: format!("{} {}", info.driver.trim(), info.driver_info.trim())
+                .trim()
+                .to_owned(),
+        }
+    }
+
+    /// The key a corpus total is filed under: the engine, the mode and how the copy is taken.
+    fn key(&self) -> String {
+        format!("{}/{}/{}", self.engine, self.mode, self.copy)
+    }
+}
+
+/// The fields every raw and summary record of this case repeats.
+fn head(case: &str, machine: &Machine) -> Vec<(&'static str, String)> {
+    vec![
+        ("case", case.to_owned()),
+        ("mode", machine.mode.to_owned()),
+        ("engine", machine.engine.clone()),
+        ("copy", machine.copy.to_owned()),
+    ]
+}
+
+/// The identity record: what is measured, where, and the provenance the operator asserts.
+fn receipt(
+    case: &str,
+    machine: &Machine,
+    stages: &[(&'static str, &'static str)],
+    frames: usize,
+) -> Receipt {
+    Receipt::from_env(
+        "ENG03_IDENTITY",
+        vec![
+            ("case", case.to_owned()),
+            ("mode", machine.mode.to_owned()),
+            ("engine", machine.engine.clone()),
+            ("extent", format!("{W}x{H}")),
+            ("format", machine.format.clone()),
+            ("copy", machine.copy.to_owned()),
+            (
+                "split",
+                stages
+                    .iter()
+                    .map(|(stage, _)| *stage)
+                    .collect::<Vec<_>>()
+                    .join(","),
+            ),
+            ("warm", WARM.to_string()),
+            ("frames", frames.to_string()),
+            ("presentation", "absent".to_owned()),
+            (
+                "profile",
+                if cfg!(debug_assertions) {
+                    "debug"
+                } else {
+                    "release"
+                }
+                .to_owned(),
+            ),
+            (
+                "target",
+                format!("{}-{}", std::env::consts::ARCH, std::env::consts::OS),
+            ),
+            ("adapter", machine.adapter.clone()),
+            ("backend", machine.backend.clone()),
+            ("driver", machine.driver.clone()),
+        ],
+    )
+}
+
+/// Per-boundary totals over the cases one process measured.
+#[derive(Default)]
+struct Totals {
+    cases: std::collections::BTreeMap<String, Vec<Option<[u64; 3]>>>,
+}
+
+impl Totals {
+    fn add(&mut self, key: String, stats: Option<[u64; 3]>) {
+        self.cases.entry(key).or_default().push(stats);
+    }
+
+    /// One sum per key of its per-case p50/p95/p99. A key with one withheld case stays
+    /// withheld: a partial corpus is not a total.
+    fn report(&self) {
+        for (key, cases) in &self.cases {
+            let mut fields = vec![("key", key.clone()), ("cases", cases.len().to_string())];
+            let stats = if cases.iter().all(Option::is_some) {
+                trace_receipt::summed(cases.iter().flatten().copied())
+            } else {
+                None
+            };
+            match stats {
+                Some([p50, p95, p99]) => {
+                    fields.push(("sum_p50_ns", p50.to_string()));
+                    fields.push(("sum_p95_ns", p95.to_string()));
+                    fields.push(("sum_p99_ns", p99.to_string()));
+                }
+                None => {
+                    fields.push(("tails", "withheld".to_owned()));
+                    fields.push(("reason", "case_withheld".to_owned()));
+                }
+            }
+            println!("{}", trace_receipt::record("ENG03_AGGREGATE", &fields));
+        }
+    }
+}
+
+/// Prints one summary record for a boundary and adds its claim to the process totals.
+fn summarize(
+    head: &[(&'static str, String)],
+    key: &str,
+    boundary: &str,
+    samples: &[u64],
+    receipt: &Receipt,
+    totals: &mut Totals,
+) {
+    let stats = matched_stats::percentiles(samples);
+    let claim = trace_receipt::claim(
+        receipt.complete(),
+        trace_receipt::quiet(receipt.load()),
+        stats,
+    );
+    let mut fields = head.to_vec();
+    fields.push(("boundary", boundary.to_owned()));
+    println!(
+        "{}",
+        trace_receipt::summary("ENG03_STATS", &fields, samples.len(), &claim)
+    );
+    totals.add(format!("{key}/{boundary}"), claim.ok());
+}
+
+/// Prints the case's output identity: picture checksum, tree geometry, node count and the
+/// decorations the identity records' `decor` control selected.
+fn result(case: &str, machine: &Machine, hash: u64, s: &Showcase) {
+    let decor = (s.theme().decor.hatch, s.theme().decor.dots);
+    let mut fields = head(case, machine);
+    fields.push(("checksum", format!("{hash:016x}")));
+    fields.push(("geometry", format!("{:016x}", geometry(s))));
+    fields.push(("nodes", s.node_count().to_string()));
+    fields.push(("decor", format!("{},{}", decor.0, decor.1)));
+    println!("{}", trace_receipt::record("ENG03_RESULT", &fields));
+}
+
+/// One case's raw records and per-stage series for one engine and one copy mode.
+struct Trace {
+    head: Vec<(&'static str, String)>,
+    stages: &'static [(&'static str, &'static str)],
+    series: Vec<Vec<u64>>,
+}
+
+impl Trace {
+    /// Prints the identity record and starts one series per stage.
+    fn begin(
+        head: Vec<(&'static str, String)>,
+        stages: &'static [(&'static str, &'static str)],
+        receipt: &Receipt,
+    ) -> Self {
+        println!("{}", receipt.line());
+        Self {
+            head,
+            stages,
+            series: stages.iter().map(|_| Vec::new()).collect(),
+        }
+    }
+
+    /// Records one measured frame: its raw record is printed at once, in measurement order.
+    fn push(&mut self, sample: usize, stages: &Stages) {
+        let mut values = Vec::with_capacity(self.stages.len());
+        for (series, (stage, field)) in self.series.iter_mut().zip(self.stages) {
+            let value = stages
+                .get(stage)
+                .expect("a stage this driver names and measures");
+            values.push((*field, value));
+            series.push(value);
+        }
+        println!(
+            "{}",
+            trace_receipt::raw("ENG03_RAW", &self.head, sample, &values)
+        );
+    }
+
+    /// Prints one summary per stage into `totals`.
+    fn report(&self, key: &str, receipt: &Receipt, totals: &mut Totals) {
+        for (series, (stage, _)) in self.series.iter().zip(self.stages) {
+            summarize(&self.head, key, stage, series, receipt, totals);
+        }
+    }
 }
 
 fn scene(design: u8, page: &str, dark: bool, flat: bool) -> Showcase {
@@ -330,7 +617,14 @@ fn profile_clip_fixture() {
         .unwrap_or(40)
         .max(1);
     let mut g = Gpu::new(W, H).expect("GPU adapter and device required");
+    let info = g.device().adapter_info();
     let shown = present_texture(g.device(), g.texture().format(), W, H);
+    let machine = Machine::gpu("sumie", g.texture().format(), "external", &info);
+    let case_name = format!("clip/{variant}");
+    let stages: &'static [(&'static str, &'static str)] = &COPY_SEPARATE;
+    let id = receipt(&case_name, &machine, stages, frames);
+    let mut trace = Trace::begin(head(&case_name, &machine), stages, &id);
+    let mut totals = Totals::default();
     fixture_background(&mut g);
     if !reopen {
         fixture_clip(&mut g);
@@ -363,12 +657,30 @@ fn profile_clip_fixture() {
         if change {
             g.restore().unwrap();
         }
+        let recorded = Instant::now();
+        g.flush();
+        let submitted = Instant::now();
         present_sumie(&g, &shown);
-        elapsed.push(start.elapsed().as_nanos() as u64);
+        let copied = Instant::now();
         g.device()
             .poll(wgpu::PollType::wait_indefinitely())
             .unwrap();
-        waits.push(start.elapsed().as_nanos() as u64);
+        let completed = Instant::now();
+        let points =
+            stage_points(start, [recorded, submitted, copied, completed]).expect("monotonic clock");
+        trace.push(i, &trace_receipt::stages(points).expect("ordered instants"));
+        elapsed.push(
+            copied
+                .checked_duration_since(start)
+                .expect("monotonic clock")
+                .as_nanos() as u64,
+        );
+        waits.push(
+            completed
+                .checked_duration_since(start)
+                .expect("monotonic clock")
+                .as_nanos() as u64,
+        );
     }
     #[cfg(feature = "gpu-profile")]
     let after = g.trace();
@@ -377,6 +689,8 @@ fn profile_clip_fixture() {
     }
     assert_present_copy(&g, &shown);
     let hash = checksum(&g);
+    trace.report(&machine.key(), &id, &mut totals);
+    totals.report();
     let (median, p95) = distribution(&mut elapsed);
     let (sync, sync95) = distribution(&mut waits);
     println!(
@@ -409,6 +723,7 @@ fn profile_gallery() {
         .max(1);
     let selected = std::env::var("ENG03_CASE").ok();
     let copy_present = std::env::var("ENG03_PRESENT").is_ok_and(|v| v == "copy");
+    let mut totals = Totals::default();
     for (design, page) in [(0, "Data"), (1, "Data"), (1, "Charts"), (1, "List")] {
         for dark in [true, false] {
             for flat in [false, true] {
@@ -421,9 +736,14 @@ fn profile_gallery() {
                 // Fusuma's Data is not a decor control; its pattern toggle still gives a matched control.
                 let mut s = scene(design, page, dark, flat);
                 let decor = (s.theme().decor.hatch, s.theme().decor.dots);
+                let case_name = format!("{design}/{page}/{dark}/{flat}");
                 let mut elapsed = Vec::new();
                 let mut waits = Vec::new();
                 if mode == "cpu" {
+                    let machine = Machine::cpu(&engine);
+                    let id = receipt(&case_name, &machine, &CPU_FRAME, frames);
+                    let line_head = head(&case_name, &machine);
+                    println!("{}", id.line());
                     let n = (W * H) as usize;
                     let mut a: Cpu = Embedded::with_layers(
                         Frame32::new(W as u16, H as u16, vec![0; n]).unwrap(),
@@ -444,6 +764,15 @@ fn profile_gallery() {
                         }
                         let time = start.elapsed().as_nanos() as u64;
                         if i >= WARM {
+                            println!(
+                                "{}",
+                                trace_receipt::raw(
+                                    "ENG03_RAW",
+                                    &line_head,
+                                    i - WARM,
+                                    &[(CPU_FRAME[0].1, time)]
+                                )
+                            );
                             elapsed.push(time);
                         }
                     }
@@ -452,6 +781,15 @@ fn profile_gallery() {
                     } else {
                         checksum(&b)
                     };
+                    summarize(
+                        &line_head,
+                        &machine.key(),
+                        CPU_FRAME[0].0,
+                        &elapsed,
+                        &id,
+                        &mut totals,
+                    );
+                    result(&case_name, &machine, hash, &s);
                     let (median, p95) = distribution(&mut elapsed);
                     println!(
                         "trace {mode} {engine} {design} {page} {dark} {flat} decor={decor:?} median={median} p95={p95} checksum={hash:016x} geometry={:016x} nodes={}",
@@ -460,8 +798,24 @@ fn profile_gallery() {
                     );
                 } else if engine == "sumie" {
                     let mut g = Gpu::new(W, H).expect("GPU adapter and device required");
-                    let shown = copy_present
-                        .then(|| present_texture(g.device(), g.texture().format(), W, H));
+                    let info = g.device().adapter_info();
+                    let format = g.texture().format();
+                    let shown = copy_present.then(|| present_texture(g.device(), format, W, H));
+                    // Sumie submits drawing and then its presentation copy as two queue
+                    // submissions, so a separate copy stage exists only when it copies.
+                    let stages: &'static [(&'static str, &'static str)] = if copy_present {
+                        &COPY_SEPARATE
+                    } else {
+                        &COPY_INTEGRATED
+                    };
+                    let machine = Machine::gpu(
+                        &engine,
+                        format,
+                        if copy_present { "external" } else { "none" },
+                        &info,
+                    );
+                    let id = receipt(&case_name, &machine, stages, frames);
+                    let mut trace = Trace::begin(head(&case_name, &machine), stages, &id);
                     for _ in 0..WARM {
                         s.invalidate();
                         s.frame(&mut g).unwrap();
@@ -478,21 +832,39 @@ fn profile_gallery() {
                     let before = g.trace();
                     #[cfg(feature = "gpu-profile")]
                     let sent = g.sent();
-                    for _ in 0..frames {
+                    for i in 0..frames {
                         s.invalidate();
-                        let start = Instant::now();
+                        let started = Instant::now();
                         s.frame(&mut g).unwrap();
+                        let recorded = Instant::now();
+                        g.flush();
+                        let submitted = Instant::now();
                         if let Some(shown) = &shown {
                             present_sumie(&g, shown);
-                        } else {
-                            g.flush();
                         }
-                        let submit = start.elapsed().as_nanos() as u64;
+                        let copied = Instant::now();
                         g.device()
                             .poll(wgpu::PollType::wait_indefinitely())
                             .unwrap();
-                        elapsed.push(submit);
-                        waits.push(start.elapsed().as_nanos() as u64);
+                        let completed = Instant::now();
+                        let points =
+                            stage_points(started, [recorded, submitted, copied, completed])
+                                .expect("monotonic clock");
+                        trace.push(i, &trace_receipt::stages(points).expect("ordered instants"));
+                        // The legacy line keeps its two original boundaries: every submission
+                        // (drawing and its copy) up to the last submit, and the whole frame.
+                        elapsed.push(
+                            copied
+                                .checked_duration_since(started)
+                                .expect("monotonic clock")
+                                .as_nanos() as u64,
+                        );
+                        waits.push(
+                            completed
+                                .checked_duration_since(started)
+                                .expect("monotonic clock")
+                                .as_nanos() as u64,
+                        );
                     }
                     #[cfg(feature = "gpu-profile")]
                     let after = g.trace();
@@ -516,6 +888,8 @@ fn profile_gallery() {
                         report_scrolls(&s);
                     }
                     let hash = checksum(&g);
+                    trace.report(&machine.key(), &id, &mut totals);
+                    result(&case_name, &machine, hash, &s);
                     let (median, p95) = distribution(&mut elapsed);
                     let (sync, sync95) = distribution(&mut waits);
                     println!(
@@ -558,25 +932,59 @@ fn profile_gallery() {
                     let mut v =
                         vello_oracle::gpu::new(W, H).expect("GPU adapter and device required");
                     v.set_fonts(fusuma_fonts::FontSet::default());
-                    let shown =
-                        v.with_scene(|g| present_texture(g.device(), g.texture().format(), W, H));
-                    let device = v.with_scene(|g| g.device().clone());
+                    let (shown, device, info, format) = v.with_scene(|g| {
+                        (
+                            present_texture(g.device(), g.texture().format(), W, H),
+                            g.device().clone(),
+                            g.device().adapter_info(),
+                            g.texture().format(),
+                        )
+                    });
+                    // This process always presents a full copy, as the recorded Vello traces
+                    // did; `present` appends it to the draw encoder, so there is no interval of
+                    // its own to report and the identity record says `copy=integrated`.
+                    let stages: &'static [(&'static str, &'static str)] = &COPY_INTEGRATED;
+                    let machine = Machine::gpu(&engine, format, "integrated", &info);
+                    let id = receipt(&case_name, &machine, stages, frames);
+                    let mut trace = Trace::begin(head(&case_name, &machine), stages, &id);
                     for i in 0..WARM + frames {
                         s.invalidate();
-                        let start = Instant::now();
+                        let started = Instant::now();
                         s.frame(&mut v).unwrap();
+                        let recorded = Instant::now();
                         v.with_scene(|g| g.present(&shown));
-                        let submit = start.elapsed().as_nanos() as u64;
+                        let submitted = Instant::now();
                         device.poll(wgpu::PollType::wait_indefinitely()).unwrap();
+                        let completed = Instant::now();
                         if i >= WARM {
-                            elapsed.push(submit);
-                            waits.push(start.elapsed().as_nanos() as u64);
+                            // No separate copy interval: the copy instant repeats the submit.
+                            let points =
+                                stage_points(started, [recorded, submitted, submitted, completed])
+                                    .expect("monotonic clock");
+                            trace.push(
+                                i - WARM,
+                                &trace_receipt::stages(points).expect("ordered instants"),
+                            );
+                            elapsed.push(
+                                submitted
+                                    .checked_duration_since(started)
+                                    .expect("monotonic clock")
+                                    .as_nanos() as u64,
+                            );
+                            waits.push(
+                                completed
+                                    .checked_duration_since(started)
+                                    .expect("monotonic clock")
+                                    .as_nanos() as u64,
+                            );
                         }
                     }
                     // Present does not refresh the CPU copy: render once separately for a checksum, outside timings.
                     s.invalidate();
                     s.frame(&mut v).unwrap();
                     let hash = checksum(&v);
+                    trace.report(&machine.key(), &id, &mut totals);
+                    result(&case_name, &machine, hash, &s);
                     let (median, p95) = distribution(&mut elapsed);
                     let (sync, sync95) = distribution(&mut waits);
                     println!(
@@ -588,4 +996,5 @@ fn profile_gallery() {
             }
         }
     }
+    totals.report();
 }

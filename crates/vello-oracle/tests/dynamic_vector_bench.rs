@@ -204,6 +204,142 @@ fn parity(a: &[Color], b: &[Color]) {
     );
 }
 
+// The tolerance above is the only thing between a renderer divergence and a passing parity
+// claim, and every parity run exercises it on images that already pass. These controls build
+// known-bad pairs directly, so no renderer, adapter or timer is involved, and pin each
+// documented budget at its inclusive edge. Images are held in `PIXELS`-sized vectors; `parity`
+// reports the first violated budget, which is what the rejection controls name.
+const PIXELS: usize = W as usize * H as usize;
+
+fn uniform(c: Color) -> Vec<Color> {
+    vec![c; PIXELS]
+}
+
+fn shifted(base: &[Color], dr: u8, dg: u8, db: u8) -> Vec<Color> {
+    base.iter()
+        .map(|p| {
+            Color::rgba(
+                p.r.wrapping_add(dr),
+                p.g.wrapping_add(dg),
+                p.b.wrapping_add(db),
+                p.a,
+            )
+        })
+        .collect()
+}
+
+// One 32-pixel tile, wholly inside tile (0, 0), moved by the given per-channel step.
+fn shifted_tile(base: &[Color], step: u8) -> Vec<Color> {
+    let start = base[0];
+    let mut image = base.to_vec();
+    for y in 0..32 {
+        for x in 0..32 {
+            image[y * W as usize + x] = Color::rgba(
+                start.r.wrapping_add(step),
+                start.g.wrapping_add(step),
+                start.b.wrapping_add(step),
+                start.a,
+            );
+        }
+    }
+    image
+}
+
+#[test]
+fn regression_parity_accepts_exact_and_edge_of_budget_images() {
+    let base = uniform(Color::rgb(20, 32, 54));
+    // Exactly equal images: every budget is met with no divergence at all.
+    parity(&base, &base.clone());
+    // A uniform two-level shift on one channel is a whole-image mean of 2/3 per channel.
+    parity(&base, &shifted(&base, 2, 0, 0));
+    // Exactly 2% of pixels one level over the per-pixel limit: the ratio budget is inclusive.
+    let mut ratio = base.clone();
+    for p in ratio.iter_mut().take(PIXELS / 50) {
+        p.r += 11;
+    }
+    parity(&base, &ratio);
+    // One whole tile at exactly a mean of 16 per channel: the tile budget is inclusive.
+    parity(&base, &shifted_tile(&base, 16));
+}
+
+#[test]
+#[should_panic(expected = "RGB mean >= 2")]
+fn regression_parity_rejects_whole_image_mean_at_budget() {
+    let base = uniform(Color::rgb(20, 32, 54));
+    // A mean of exactly 2 per channel is not below the budget.
+    parity(&base, &shifted(&base, 2, 2, 2));
+}
+
+#[test]
+#[should_panic(expected = "more than 2% pixels differ by >10")]
+fn regression_parity_rejects_pixel_ratio_over_budget() {
+    let base = uniform(Color::rgb(20, 32, 54));
+    let mut many = base.clone();
+    for p in many.iter_mut().take(PIXELS / 50 + 1) {
+        p.r += 11;
+    }
+    parity(&base, &many);
+}
+
+#[test]
+#[should_panic(expected = "tile RGB mean >16")]
+fn regression_parity_rejects_tile_over_budget() {
+    let base = uniform(Color::rgb(20, 32, 54));
+    // One level past the tile budget, still inside the whole-image mean and pixel-ratio budgets.
+    parity(&base, &shifted_tile(&base, 17));
+}
+
+#[test]
+#[should_panic(expected = "alpha at ")]
+fn regression_parity_rejects_non_exact_alpha() {
+    let base = uniform(Color::rgb(20, 32, 54));
+    let mut image = base.clone();
+    image[PIXELS - 1].a = 254;
+    parity(&base, &image);
+}
+
+// The audit requires the first 32 phase checksums to be exactly equal across processes and the
+// streaming phases to be exactly distinct. Pin the renderer-side assumption behind that rule: a
+// renderer that has drawn the whole history and one that draws only the last scene report the
+// same bytes, and the first 32 streaming phases are not collapsed into a repeated image.
+#[test]
+fn regression_fixture_cpu_checksums_are_history_independent_and_distinct() {
+    use std::collections::BTreeSet;
+    for case in CASES {
+        let scenes: Vec<_> = (0..PHASES + 2).map(|i| paths(case, i)).collect();
+        let mut fresh = cpu();
+        draw(&mut fresh, &scenes[PHASES + 1]);
+        let expected = pixels_hash(&image(&fresh));
+        let mut warmed = cpu();
+        for scene in scenes.iter().take(PHASES + 1) {
+            draw(&mut warmed, scene);
+        }
+        draw(&mut warmed, &scenes[PHASES + 1]);
+        assert_eq!(
+            pixels_hash(&image(&warmed)),
+            expected,
+            "{}: rendered bytes depend on the previous frames",
+            case.name()
+        );
+        let mut seen = BTreeSet::new();
+        let mut stream = cpu();
+        for scene in scenes.iter().take(PHASES) {
+            draw(&mut stream, scene);
+            seen.insert(pixels_hash(&image(&stream)));
+        }
+        let distinct = match case.motion {
+            Motion::Stable => 1,
+            Motion::Cycle | Motion::Stream => PHASES,
+        };
+        assert_eq!(
+            seen.len(),
+            distinct,
+            "{}: the first 32 phases have the wrong number of distinct images",
+            case.name()
+        );
+    }
+}
+
 #[test]
 fn regression_dynamic_fixture_changes_geometry_and_keeps_counts() {
     for large in [false, true] {

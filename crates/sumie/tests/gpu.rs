@@ -1374,6 +1374,461 @@ fn regression_styled_gpu_uses_cpu_fallback_when_masks_exceed_gpu_capacity() {
     assert_eq!(g.pixel(0, 8).unwrap().a, 0);
 }
 
+/// A styled stroke is mixed on the GPU from the CPU engine's coverage; a clip stack deeper than the
+/// GPU's mask layers sends the whole stroke to the CPU sprite fallback instead. Both are held to the
+/// CPU engine's own pixels here, over see-through ink. A clip whose coverage is entirely opaque takes
+/// nothing from a clip already inside it, so it must not spend one of the four layers: the same
+/// stroke under eight of those and a narrowing clip still reaches the GPU.
+#[cfg(feature = "gpu-profile")]
+#[test]
+fn regression_styled_stroke_deep_clip_layers_parity_and_accounting() {
+    use fusuma_render::{PathCmd, StrokeCap, StrokeJoin, StrokeStyle};
+
+    // Not a rectangle (a point on an edge, so `as_rect` refuses it) and past every edge of the picture:
+    // whatever clip is open inside it, its coverage is opaque everywhere that clip reaches.
+    let full = [
+        PathCmd::MoveTo(Point::new(0, 0)),
+        PathCmd::LineTo(Point::new(32, 0)),
+        PathCmd::LineTo(Point::new(64, 0)),
+        PathCmd::LineTo(Point::new(64, 64)),
+        PathCmd::LineTo(Point::new(0, 64)),
+        PathCmd::Close,
+    ];
+    // A triangle whose lower edge cuts the clip: it narrows with real partial coverage.
+    let cut = [
+        PathCmd::MoveTo(Point::new(2, 2)),
+        PathCmd::LineTo(Point::new(62, 2)),
+        PathCmd::LineTo(Point::new(62, 50)),
+        PathCmd::LineTo(Point::new(2, 62)),
+        PathCmd::Close,
+    ];
+    let stroke = [
+        PathCmd::MoveTo(Point::new(6, 12)),
+        PathCmd::LineTo(Point::new(58, 12)),
+        PathCmd::LineTo(Point::new(58, 52)),
+    ];
+
+    fn scene<R: Renderer>(
+        r: &mut R,
+        full: &[PathCmd],
+        cut: &[PathCmd],
+        stroke: &[PathCmd],
+        redundant: usize,
+        narrowing: usize,
+    ) where
+        R::Error: core::fmt::Debug,
+    {
+        r.clear(Color::BLACK).unwrap();
+        r.fill_rect(Rect::new(0, 0, 64, 64), 0, Color::rgba(30, 80, 140, 160))
+            .unwrap();
+        r.save().unwrap();
+        r.clip(Rect::new(8, 8, 48, 44)).unwrap();
+        for _ in 0..redundant {
+            assert!(r.clip_path(full).unwrap());
+        }
+        for _ in 0..narrowing {
+            assert!(r.clip_path(cut).unwrap());
+        }
+        let style = StrokeStyle::new(5)
+            .with_cap(StrokeCap::Square)
+            .with_join(StrokeJoin::Round)
+            .with_dash(&[7, 3], 2);
+        assert!(
+            r.stroke_path_styled(stroke, &style, Color::rgba(240, 60, 30, 190))
+                .unwrap()
+        );
+        r.restore().unwrap();
+    }
+
+    // The mean and largest difference of the two pictures, quiet where `apart` names each pixel.
+    let spread = |a: &dyn Probe, b: &dyn Probe| {
+        let (mut sum, mut most, mut at) = (0u64, 0u8, (0, 0));
+        for y in 0..64 {
+            for x in 0..64 {
+                let (p, q) = (a.pixel(x, y).unwrap(), b.pixel(x, y).unwrap());
+                for (u, v) in [(p.r, q.r), (p.g, q.g), (p.b, q.b), (p.a, q.a)] {
+                    let d = u.abs_diff(v);
+                    sum += u64::from(d);
+                    if d > most {
+                        (most, at) = (d, (x, y));
+                    }
+                }
+            }
+        }
+        (sum as f64 / (64.0 * 64.0 * 4.0), most, at)
+    };
+
+    let Some(mut g) = gpu(64, 64) else { return };
+    let mut c = cpu_twin(64, 64);
+    // The masks that narrow, which is what the GPU's layers are spent on.
+    for (redundant, narrowing, on_gpu) in [
+        (0, 1, true),
+        (0, 4, true),
+        (0, 5, false),
+        (2, 1, true),
+        (8, 1, true),
+        (8, 0, true),
+        (8, 5, false),
+    ] {
+        g.flush();
+        let before = g.trace();
+        scene(&mut g, &full, &cut, &stroke, redundant, narrowing);
+        scene(&mut c, &full, &cut, &stroke, redundant, narrowing);
+        g.flush();
+        let after = g.trace();
+        let staged = after.staged_pixels - before.staged_pixels;
+        if on_gpu {
+            assert_eq!(
+                staged, 0,
+                "{redundant} opaque and {narrowing} narrowing clip masks must mix on the GPU"
+            );
+            assert_eq!(
+                after.clip_depth_fallbacks, before.clip_depth_fallbacks,
+                "{redundant} opaque and {narrowing} narrowing clip masks must not decline"
+            );
+        } else {
+            assert!(
+                staged > 0,
+                "{redundant} opaque and {narrowing} narrowing clip masks are deeper than the GPU holds"
+            );
+            assert!(
+                after.clip_depth_fallbacks > before.clip_depth_fallbacks,
+                "{redundant} opaque and {narrowing} narrowing clip masks must be counted as declined"
+            );
+        }
+        let (mean, most, at) = apart(&g, &c, 64, 64);
+        same(most, mean, at);
+        // Outside the rectangular clip nothing is drawn, on either engine.
+        let clip = Rect::new(8, 8, 48, 44);
+        for (x, y) in [(0, 0), (7, 30), (60, 30), (30, 63), (63, 63)] {
+            assert!(!clip.contains(Point::new(x, y)));
+            assert_eq!(
+                g.pixel(x, y),
+                c.pixel(x, y),
+                "({x}, {y}) {redundant} redundant, {narrowing} narrowing"
+            );
+        }
+    }
+
+    // The narrowing mask lands in layer zero, past the ones left out; reopened with the same
+    // coverage it is the snapshot's, without another upload.
+    scene(&mut g, &full, &cut, &stroke, 8, 1);
+    g.flush();
+    let reopened = g.trace();
+    scene(&mut g, &full, &cut, &stroke, 8, 1);
+    scene(&mut c, &full, &cut, &stroke, 8, 1);
+    g.flush();
+    assert_eq!(
+        g.trace().clip_uploads,
+        reopened.clip_uploads,
+        "the same coverage behind opaque masks is layer zero's own"
+    );
+    let (mean, most, at) = apart(&g, &c, 64, 64);
+    same(most, mean, at);
+
+    // Cross the four-layer capacity inside one retained frame, with nothing flushed between the
+    // draws: the strokes under four masks or fewer mix on the GPU, the one under five narrowing
+    // masks is the CPU engine's and goes on as a sprite, and the ones after it mix again — in draw
+    // order, or the see-through strokes would differ.
+    scene(&mut g, &full, &cut, &stroke, 0, 4);
+    scene(&mut c, &full, &cut, &stroke, 0, 4);
+    let frame = |r: &mut dyn Renderer<Error = _>, depth: usize| {
+        r.save().unwrap();
+        for _ in 0..depth {
+            assert!(r.clip_path(&cut).unwrap());
+        }
+        let style = StrokeStyle::new(6)
+            .with_cap(StrokeCap::Butt)
+            .with_join(StrokeJoin::Bevel)
+            .with_dash(&[5, 4], 0);
+        assert!(
+            r.stroke_path_styled(&stroke, &style, Color::rgba(40, 220, 90, 210))
+                .unwrap()
+        );
+        r.restore().unwrap();
+    };
+    g.flush();
+    let before = g.trace();
+    for depth in [4usize, 5, 4, 2, 0] {
+        frame(&mut g, depth);
+        frame(&mut c, depth);
+    }
+    g.flush();
+    let after = g.trace();
+    assert!(
+        after.staged_pixels > before.staged_pixels,
+        "the five-mask stroke is the CPU engine's"
+    );
+    assert_eq!(
+        after.clip_depth_fallbacks - before.clip_depth_fallbacks,
+        1,
+        "one stroke crossed the layers"
+    );
+    let (mean, most, at) = apart(&g, &c, 64, 64);
+    same(most, mean, at);
+    assert_ne!(g.pixel(30, 12), Some(Color::BLACK), "the strokes show");
+    assert_eq!(g.pixel(0, 30), c.pixel(0, 30), "outside the clip");
+
+    // The same clips over the other draws: a box, a picture and text take the CPU fallback together
+    // when the layers are exceeded, and every pixel of them is still the CPU engine's.
+    let rgba = [
+        230u8, 90, 20, 200, 10, 200, 90, 255, 30, 60, 240, 120, 250, 250, 40, 255,
+    ];
+    let image = fusuma_render::Image::new(2, 2, &rgba).unwrap();
+    let mixed = |r: &mut dyn Renderer<Error = _>, depth: usize| {
+        r.save().unwrap();
+        for _ in 0..depth {
+            assert!(r.clip_path(&cut).unwrap());
+        }
+        r.fill_rect(Rect::new(12, 14, 34, 18), 3, Color::rgba(120, 220, 60, 170))
+            .unwrap();
+        r.draw_image_in(&image, Rect::new(20, 20, 9, 7)).unwrap();
+        r.draw_text(
+            "deep clip",
+            Point::new(14, 22),
+            &fusuma_render::TextStyle::new(9, Color::rgba(250, 240, 30, 210)),
+        )
+        .unwrap();
+        r.restore().unwrap();
+    };
+    for depth in [1usize, 4, 5] {
+        g.flush();
+        let before = g.trace();
+        mixed(&mut g, depth);
+        mixed(&mut c, depth);
+        g.flush();
+        let after = g.trace();
+        if depth > 4 {
+            assert!(
+                after.staged_pixels > before.staged_pixels,
+                "a box, a picture and text over five masks are the CPU engine's"
+            );
+            assert!(after.clip_depth_fallbacks > before.clip_depth_fallbacks);
+        } else {
+            assert_eq!(after.staged_pixels, before.staged_pixels, "depth {depth}");
+            assert_eq!(after.clip_depth_fallbacks, before.clip_depth_fallbacks);
+        }
+        let (mean, most, at) = if depth > 4 {
+            spread(&g, &c)
+        } else {
+            apart(&g, &c, 64, 64)
+        };
+        if depth > 4 {
+            // The CPU engine's own pixels, mixed as a sprite over what the GPU already drew: a
+            // coverage edge can round a level differently from the CPU's direct blend (README,
+            // "Styled strokes"). Measured at most one level here; the GPU-drawn depths above are
+            // the CPU engine's to the bit.
+            assert!(
+                most <= 1 && mean < 0.05,
+                "mean {mean} most {most} at {at:?}"
+            );
+        } else {
+            same(most, mean, at);
+        }
+        assert_eq!(g.pixel(30, 30), c.pixel(30, 30), "depth {depth}");
+        assert_ne!(g.pixel(30, 30), Some(Color::BLACK), "depth {depth} drew");
+    }
+}
+
+/// Whether a clip by a mask is opaque over all of its area is settled where its bytes are written, not read again on
+/// every draw: this holds the GPU engine to the CPU engine's own pixels under opaque masks anywhere in the stack (first,
+/// in the middle, last, eight of them), with the draws translated, and wants a mask that is opaque but for a hole in the
+/// middle or a part of a pixel at the clip's own edge still to take a layer of its own.
+#[cfg(feature = "gpu-profile")]
+#[test]
+fn regression_opaque_mask_classification_order_translation_and_fringe_parity() {
+    use fusuma_render::PathCmd;
+
+    // The rectangle every mask below is opened inside.
+    let clip = Rect::new(8, 8, 48, 44);
+    // All of it, and past it: opaque everywhere the clip reaches. Its point on an edge keeps it from being read as a
+    // rectangle, which would be a clip by a rectangle and no mask at all.
+    let whole = [
+        PathCmd::MoveTo(Point::new(0, 0)),
+        PathCmd::LineTo(Point::new(32, 0)),
+        PathCmd::LineTo(Point::new(64, 0)),
+        PathCmd::LineTo(Point::new(64, 64)),
+        PathCmd::LineTo(Point::new(0, 64)),
+        PathCmd::Close,
+    ];
+    // The same, its lower edge slanting out of the clip: the part of a pixel it leaves lies where nothing is drawn.
+    let past = [
+        PathCmd::MoveTo(Point::new(0, 0)),
+        PathCmd::LineTo(Point::new(64, 0)),
+        PathCmd::LineTo(Point::new(64, 54)),
+        PathCmd::LineTo(Point::new(0, 58)),
+        PathCmd::Close,
+    ];
+    // A triangle whose lower edge cuts through the clip: it narrows with partial coverage across it.
+    let cut = [
+        PathCmd::MoveTo(Point::new(2, 2)),
+        PathCmd::LineTo(Point::new(62, 2)),
+        PathCmd::LineTo(Point::new(62, 50)),
+        PathCmd::LineTo(Point::new(2, 62)),
+        PathCmd::Close,
+    ];
+    // 255 in every pixel of the clip but the row on its own bottom edge, where the edge leaves a part: the one place a
+    // reading that stops early, or looks at corners or edges, would get it wrong.
+    let fringe = [
+        PathCmd::MoveTo(Point::new(0, 0)),
+        PathCmd::LineTo(Point::new(64, 0)),
+        PathCmd::LineTo(Point::new(64, 50)),
+        PathCmd::LineTo(Point::new(0, 56)),
+        PathCmd::Close,
+    ];
+    // 255 everywhere but a hole in the middle of the clip, on whole pixels: not a part anywhere, and still not opaque.
+    let hole = [
+        PathCmd::MoveTo(Point::new(0, 0)),
+        PathCmd::LineTo(Point::new(64, 0)),
+        PathCmd::LineTo(Point::new(64, 64)),
+        PathCmd::LineTo(Point::new(0, 64)),
+        PathCmd::Close,
+        PathCmd::MoveTo(Point::new(28, 28)),
+        PathCmd::LineTo(Point::new(40, 28)),
+        PathCmd::LineTo(Point::new(40, 40)),
+        PathCmd::LineTo(Point::new(28, 40)),
+        PathCmd::Close,
+    ];
+    let masks: [(&[PathCmd], bool); 5] = [
+        (&whole, true),
+        (&cut, false),
+        (&fringe, false),
+        (&hole, false),
+        (&past, true),
+    ];
+    let (whole, cut, fringe, hole, past) = (0usize, 1, 2, 3, 4);
+
+    // The draws under the clips: see-through ink, a picture and text, all of it translated, so a mask's place and the
+    // place of what it clips are not both at zero.
+    fn scene<R: Renderer>(r: &mut R, masks: &[(&[PathCmd], bool)], plan: &[usize])
+    where
+        R::Error: core::fmt::Debug,
+    {
+        use fusuma_render::{Image, TextStyle};
+        let rgba = [
+            230u8, 90, 20, 200, 10, 200, 90, 255, 30, 60, 240, 120, 250, 250, 40, 255,
+        ];
+        let image = Image::new(2, 2, &rgba).unwrap();
+        r.clear(Color::BLACK).unwrap();
+        r.fill_rect(Rect::new(0, 0, 64, 64), 0, Color::rgba(30, 80, 140, 160))
+            .unwrap();
+        r.save().unwrap();
+        r.clip(Rect::new(8, 8, 48, 44)).unwrap();
+        for &k in plan {
+            assert!(r.clip_path(masks[k].0).unwrap());
+        }
+        r.translate(3, 2).unwrap();
+        r.fill_rect(Rect::new(12, 14, 34, 18), 3, Color::rgba(120, 220, 60, 170))
+            .unwrap();
+        r.draw_image_in(&image, Rect::new(20, 20, 12, 10)).unwrap();
+        r.draw_text(
+            "mask",
+            Point::new(14, 22),
+            &TextStyle::new(9, Color::rgba(250, 240, 30, 210)),
+        )
+        .unwrap();
+        r.restore().unwrap();
+    }
+
+    let Some(mut g) = gpu(64, 64) else { return };
+    let mut c = cpu_twin(64, 64);
+    let plans: [&[usize]; 12] = [
+        &[whole],
+        &[cut, whole],
+        // Three masks only: none is left out, so the opaque one takes a layer, where it must multiply by 255 and
+        // nothing else.
+        &[cut, whole, cut],
+        &[whole, cut, cut, cut, cut],
+        &[cut, whole, cut, cut, cut],
+        &[cut, cut, cut, cut, whole],
+        &[cut, past, cut, cut, cut],
+        &[whole, whole, whole, whole, whole, whole, whole, whole, cut],
+        &[whole, cut, cut, cut, cut, cut],
+        &[cut, fringe, cut, cut, cut],
+        &[cut, hole, cut, cut, cut],
+        &[fringe, fringe, fringe, fringe, fringe],
+    ];
+    for plan in plans {
+        // What narrows is what the layers are spent on: everything else is a layer that would take nothing.
+        let narrowing = plan.iter().filter(|k| !masks[**k].1).count();
+        let mixes = narrowing <= 4;
+        g.flush();
+        let before = g.trace();
+        scene(&mut g, &masks, plan);
+        scene(&mut c, &masks, plan);
+        g.flush();
+        let after = g.trace();
+        let staged = after.staged_pixels - before.staged_pixels;
+        let declined = after.clip_depth_fallbacks - before.clip_depth_fallbacks;
+        let why = format!("{plan:?}");
+        if mixes {
+            // What narrows is what the four layers are spent on, so this reaches the GPU and is its pixels exactly.
+            assert_eq!(staged, 0, "{why} must mix on the GPU");
+            assert_eq!(declined, 0, "{why} must not decline");
+            let (mean, most, at) = apart(&g, &c, 64, 64);
+            same(most, mean, at);
+        } else {
+            // Past the four layers: the CPU engine draws, and the counters say so. Were an opaque mask classified as
+            // narrowing, or a mask that narrows classified as opaque, the count and the pixels would both be wrong.
+            assert!(staged > 0, "{why} is past the four layers");
+            assert!(declined > 0, "{why} must be counted as declined");
+            let (mean, most, at) = apart(&g, &c, 64, 64);
+            // The CPU engine's own pixels, mixed as a sprite over what the GPU drew: text and a picture over
+            // see-through ink round a level or two differently from the CPU's direct blend (README, "Styled
+            // strokes"); measured at most 2 levels and a mean of 0.006 in this scene. A layer holding the wrong mask
+            // is not that: it takes whole pixels tens of levels away.
+            assert!(
+                most <= 2 && mean < 0.02,
+                "{why}: mean {mean} most {most} at {at:?}"
+            );
+        }
+        // Nothing outside the clip, and something inside it: the masks were opened and did their work.
+        for (x, y) in [(0, 0), (60, 30), (30, 63)] {
+            assert!(!clip.contains(Point::new(x, y)));
+            assert_eq!(g.pixel(x, y), c.pixel(x, y), "({x}, {y}) {why}");
+        }
+        assert_ne!(g.pixel(30, 30), Some(Color::BLACK), "{why} drew");
+    }
+
+    // In one retained frame, nothing flushed between the draws: two masks first, both on the GPU — the opaque one too,
+    // as there are no more than four — then five, the opaque one left out, so a layer that held it has to take a mask
+    // that narrows. The order the layers hold them in is what keeps the see-through draws apart.
+    scene(&mut g, &masks, &[cut, whole]);
+    scene(&mut c, &masks, &[cut, whole]);
+    for plan in [
+        &[cut, whole, cut, cut, cut][..],
+        &[cut, whole][..],
+        &[whole][..],
+    ] {
+        scene(&mut g, &masks, plan);
+        scene(&mut c, &masks, plan);
+    }
+    g.flush();
+    let (mean, most, at) = apart(&g, &c, 64, 64);
+    same(most, mean, at);
+
+    // The same coverage behind eight opaque masks is layer zero's own: no upload at all, and the pixels are the CPU
+    // engine's. One mask narrows, so one layer is all the GPU needs and the snapshot's bytes are what it holds.
+    let deep = [whole, whole, whole, whole, whole, whole, whole, whole, cut];
+    scene(&mut g, &masks, &deep);
+    g.flush();
+    let settled = g.trace();
+    for _ in 0..3 {
+        scene(&mut g, &masks, &deep);
+    }
+    g.flush();
+    assert_eq!(
+        g.trace().clip_uploads,
+        settled.clip_uploads,
+        "the same coverage in layer zero is the snapshot's, opaque masks or not"
+    );
+    for _ in 0..4 {
+        scene(&mut c, &masks, &deep);
+    }
+    let (mean, most, at) = apart(&g, &c, 64, 64);
+    same(most, mean, at);
+}
+
 /// Pictures by every sampling and extend, at their own size, larger and smaller, over the clip's edge, inside a
 /// rounded clip and a clip by a path.
 fn pictures<R: Renderer>(r: &mut R)

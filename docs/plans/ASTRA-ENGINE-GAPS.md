@@ -22,6 +22,29 @@ this plan does not require an evidence handoff.
   completed-frame p50/p95/p99, and track retained repaint damage alongside pixel correctness.
   Profile and fix demonstrated losses and GPU fallbacks before considering broader changes.
 
+## Closure pass after `2cedf343`
+
+- **CSS-01/02 and part of CSS-03:** generalized compact intrinsic grid sizing.
+  [Per-ID triage](ASTRA-CSS-TRIAGE.md) separates this slice from extended tracks,
+  logical axes and other open semantics. [Q18](Q18-BROWSER-GRID.md) adds five
+  named-track fixtures; toolkit and Taffy agreement is not itself browser evidence.
+- **PERF-01:** the oracle preserves icon-font selection and editing geometry when
+  explicit typography is supplied; tests hold em, tracking and editing across five text faces.
+- **PERF-02/05:** `engine_trace` emits ordered `ENG03_RAW` samples, `ENG03_IDENTITY`,
+  `ENG03_STATS` and checksum/geometry results. Sumie splits record, submit, copy and
+  completion; Vello's integrated copy is marked as such. No surface presentation or
+  quiet-host comparison is established by these receipts.
+- **PERF-03/04:** [Cyberdeck List attribution](PERF-03-CYBERDECK-LIST-CPU.md) isolates
+  hatch work without qualifying a speedup; [dynamic vector controls](DYNAMIC-VECTOR-BENCH.md)
+  exercise parity-budget boundaries. Matched timing remains open.
+- **PERF-06:** retained ink correctness exercised; qualified stage and damage measurements remain open.
+- **PERF-07:** Sumie classifies opaque clip masks once and can omit them when deep stacks
+  exceed hardware mask slots. Truly narrowing stacks still fall back. GPU profile counters
+  distinguish depth declines from staged pixels; exact GPU-path and bounded fallback pixel
+  checks cover order and clip restoration.
+- **Sweep oracle:** arbitrary starts now use an actual rotated sweep in the Vello reference,
+  checked against independent angular samples; CPU evidence does not qualify GPU timing.
+
 ## Reported baseline and limits
 
 - Astra's typography recheck reports 105 targeted passes, 3 ignored and 0 failures; 25

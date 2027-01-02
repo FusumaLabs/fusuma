@@ -1,0 +1,42 @@
+   Compiling fusuma-ui v0.4.0 (/private/tmp/fusuma-gap-review/crates/fusuma-ui)
+    Finished `release` profile [optimized] target(s) in 10.39s
+     Running tests/gap_probe.rs (target/release/build/fusuma-ui/fe40a73758c933ef/out/gap_probe-fe40a73758c933ef)
+
+running 1 test
+168: 0 10 0 vs 0 11 0
+168: 10 10 0 vs 11 10 0
+168: 20 10 0 vs 21 11 0
+168: 30 10 0 vs 32 10 0
+168: 40 10 0 vs 42 11 0
+168: 50 10 0 vs 53 10 0
+168: 60 10 0 vs 63 11 0
+168: 70 10 0 vs 74 10 0
+168: 80 11 0 vs 84 11 0
+168: 91 11 0 vs 95 10 0
+168: 102 11 0 vs 105 11 0
+168: 113 11 0 vs 116 10 0
+168: 124 11 0 vs 126 11 0
+168: 135 11 0 vs 137 10 0
+168: 146 11 0 vs 147 11 0
+168: 157 11 0 vs 158 10 0
+160: 0 10 0 vs 0 10 0
+160: 10 10 0 vs 10 10 0
+160: 20 10 0 vs 20 10 0
+160: 30 10 0 vs 30 10 0
+160: 40 10 0 vs 40 10 0
+160: 50 10 0 vs 50 10 0
+160: 60 10 0 vs 60 10 0
+160: 70 10 0 vs 70 10 0
+160: 80 10 0 vs 80 10 0
+160: 90 10 0 vs 90 10 0
+160: 100 10 0 vs 100 10 0
+160: 110 10 0 vs 110 10 0
+160: 120 10 0 vs 120 10 0
+160: 130 10 0 vs 130 10 0
+160: 140 10 0 vs 140 10 0
+160: 150 10 0 vs 150 10 0
+120: 0 40 40 vs 0 40 100
+test edges ... ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+

@@ -13,18 +13,23 @@ def synthetic [m: record] {
 def 'test grid browser: cases are generated but not captured' [] {
     let m = (manifest $MANIFEST)
     let g = (generated $m)
-    assert equal ($m.cases | length) 18
-    assert ($g.tsv | str contains "partial_weighted\t20\t2\t1\t80\t0\t0\t0\t2\t0\t0\t0\t0\t0\t0\t0\t0\n")
-    assert ($g.tsv | str contains "full_auto_tail\t20\t1\t1\t90\t2\t0\t0\t3\t1\t0\t0\t0\t0\t0\t0\t0\n")
-    assert ($g.tsv | str contains "logical_asymmetric_ltr\t20\t2\t1\t70\t3\t2\t9\t3\t0\t1\t0\t0\t0\t0\t0\t0\n")
-    assert ($g.tsv | str contains "auto_row_percent_height\t100\t1\t1\t20\t0\t0\t0\t1\t1\t0\t50\t40\t0\t0\t0\t0\n")
+    assert equal ($m.cases | length) 23
+    assert ($g.tsv | str contains "partial_weighted\t20\t2\t1\t80\t0\t0\t0\t2\t0\t0\t0\t0\t0\t0\t0\t0\t-\n")
+    assert ($g.tsv | str contains "full_auto_tail\t20\t1\t1\t90\t2\t0\t0\t3\t1\t0\t0\t0\t0\t0\t0\t0\t-\n")
+    assert ($g.tsv | str contains "logical_asymmetric_ltr\t20\t2\t1\t70\t3\t2\t9\t3\t0\t1\t0\t0\t0\t0\t0\t0\t-\n")
+    assert ($g.tsv | str contains "auto_row_percent_height\t100\t1\t1\t20\t0\t0\t0\t1\t1\t0\t50\t40\t0\t0\t0\t0\t-\n")
+    assert ($g.tsv | str contains "span_across_auto_and_bounded\t0\t0\t0\t90\t0\t0\t0\t2\t0\t0\t0\t0\t10\t0\t0\t1\tauto|minmax:20:100|fill:1\n")
+    assert ($g.tsv | str contains "spans_across_mixed_four_tracks\t0\t0\t0\t60\t0\t0\t0\t2\t0\t0\t0\t0\t40\t0\t0\t2\tauto|minmax:20:100|fill:1|fill:1\n")
     assert ($g.html | str contains 'height:`${c.percent_height}%`')
     assert ($g.html | str contains 'height:`${c.intrinsic_height}px`')
     assert ($g.html | str contains 'direction:ltr;writing-mode:horizontal-tb')
     assert ($g.html | str contains 'child.style.marginInlineStart=')
     assert ($g.html | str contains 'child.style.marginInlineEnd=')
     assert ($g.html | str contains 'minmax(0,')
-    assert ($g.tsv | str contains "offset_single_then_span\t20\t2\t1\t30\t2\t0\t0\t1\t0\t0\t0\t0\t90\t2\t1\t2\n")
+    assert ($g.html | str contains "kind==='fill'")
+    assert ($g.html | str contains "`minmax(${a}px, ${b}px)`")
+    assert ($g.html | str contains 'c.tracks.map(track).join')
+    assert ($g.tsv | str contains "offset_single_then_span\t20\t2\t1\t30\t2\t0\t0\t1\t0\t0\t0\t0\t90\t2\t1\t2\t-\n")
     assert ($g.html | str contains 'gridColumn:`span ${c.second.span}`')
     assert (not ($g.html | str contains '__CASES__'))
     assert error {|| capture $MANIFEST $OLD }
@@ -52,6 +57,32 @@ def 'test grid browser: span and auto inputs are bounded and emitted' [] {
     assert error {|| validate-manifest ($m | update cases.14.second.child_width 256) }
     assert error {|| validate-manifest ($m | update cases.14.second {|row| $row | reject margin_left }) }
     assert error {|| validate-manifest ($m | upsert cases.13.second $m.cases.14.second) }
+}
+def 'test grid browser: named tracks are bounded and emitted' [] {
+    let m = (manifest $MANIFEST)
+    # Column 18 is the first named-track case: three columns, a span of two.
+    assert equal ($m.cases.18.id) 'span_across_auto_and_bounded'
+    assert error {|| validate-manifest ($m | update cases.18.tracks.0 'bogus:1') }
+    assert error {|| validate-manifest ($m | update cases.18.tracks.0 'fill:0') }
+    assert error {|| validate-manifest ($m | update cases.18.tracks.0 'fixed:300') }
+    assert error {|| validate-manifest ($m | update cases.18.tracks.0 'minmax:100:20') }
+    assert error {|| validate-manifest ($m | update cases.18.tracks.0 'minmax:20:200') }
+    assert error {|| validate-manifest ($m | update cases.18.tracks.0 'minmax:20') }
+    assert error {|| validate-manifest ($m | update cases.18.tracks.0 4) }
+    assert error {|| validate-manifest ($m | update cases.18 {|row| $row | upsert tracks ['auto'] }) }
+    assert error {|| validate-manifest ($m | update cases.18 {|row| $row | upsert tracks ['auto' 'minmax:20:100' 'fill:1' 'fill:1' 'fill:1'] }) }
+    assert error {|| validate-manifest ($m | update cases.18 {|row| $row | upsert tracks 'auto|minmax:20:100' }) }
+    assert error {|| validate-manifest ($m | update cases.18.span 4) }
+    assert error {|| validate-manifest ($m | update cases.18.second.span 4) }
+    # A named-track case takes neither the three-column spelling nor the percent-height mode.
+    assert error {|| validate-manifest ($m | update cases.18 {|row| $row | upsert fixed 20 }) }
+    assert error {|| validate-manifest ($m | update cases.18 {|row| $row | upsert last_auto 0 }) }
+    assert error {|| validate-manifest ($m | update cases.18 {|row| $row | upsert percent_height 50 | upsert intrinsic_height 40 }) }
+    # The legacy spelling still needs all of its own fields.
+    assert error {|| validate-manifest ($m | update cases.0 {|row| $row | reject fr2 }) }
+    assert error {|| validate-manifest ($m | update cases.0 {|row| $row | upsert tracks ['auto' 'auto'] }) }
+    # Four columns are named one by one, and a span of four covers them all.
+    assert equal ((validate-manifest ($m | update cases.21.span 4)).cases.21.span) 4
 }
 def 'test grid browser: comparator rejects stale inputs and mismatched walks' [] {
     let m = (manifest $MANIFEST); let tsv = (generated $m).tsv; let b = (synthetic $m)

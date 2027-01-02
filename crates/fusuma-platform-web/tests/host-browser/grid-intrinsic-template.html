@@ -13,7 +13,10 @@ for(const c of cases){
   const root=document.createElement('div'); root.className='fixture';
   const grid=document.createElement('div'); grid.className='grid';
   const last=c.last_auto ? 'auto' : `minmax(0, ${c.fr2}fr)`;
-  grid.style.gridTemplateColumns=c.percent_height ? `${c.fixed}px` : `${c.fixed}px minmax(0, ${c.fr1}fr) ${last}`;
+  // A named-track case spells every column: auto, fixed px, fixed minmax px, or a fraction.
+  const track=(t)=>{const [kind,a,b]=t.split(':');return kind==='fixed'?`${a}px`:kind==='auto'?'auto':kind==='fill'?`minmax(0, ${a}fr)`:`minmax(${a}px, ${b}px)`};
+  const columns=c.tracks ? c.tracks.map(track).join(' ') : `${c.fixed}px minmax(0, ${c.fr1}fr) ${last}`;
+  grid.style.gridTemplateColumns=c.percent_height ? `${c.fixed}px` : columns;
   if(c.percent_height){ grid.style.width=`${c.fixed}px`; grid.style.flexShrink='0'; }
   grid.style.gap=`${c.gap}px`;
   const child=document.createElement('div'); child.className='child';

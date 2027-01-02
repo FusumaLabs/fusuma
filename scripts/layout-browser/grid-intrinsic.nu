@@ -5,6 +5,32 @@ const DIR = (path self | path dirname)
 const TEMPLATE = ($DIR | path join '..' '..' 'crates' 'fusuma-platform-web' 'tests' 'host-browser' 'grid-intrinsic-template.html')
 
 def fail [s: string] { error make {msg: $'UNVERIFIED: ($s)'} }
+
+# The columns a case names one by one: `auto`, `fixed:<px>`, `minmax:<min>:<max>`
+# or `fill:<fr>`. A named-track case has no `fixed`/`fr1`/`fr2`/`last_auto`; those
+# only spell a three-column grid whose second and third columns are fractions.
+const TRACK_SPEC = '^(?:auto|fixed:(?:[0-9]|[1-9][0-9]{0,2})|minmax:(?:[0-9]|[1-9][0-9]{0,2}):(?:[0-9]|[1-9][0-9]{0,2})|fill:[1-9][0-9]{0,2})$'
+const NAMED_FIELDS = [child_width gap id margin_left margin_right span tracks]
+const LEGACY_FIELDS = [child_width fixed fr1 fr2 gap id last_auto margin_left margin_right span]
+const OPTIONAL_FIELDS = [intrinsic_height logical percent_height second]
+
+export def validate-tracks [tracks: any] {
+    if (($tracks | describe) !~ '^list') or ($tracks | length) < 2 or ($tracks | length) > 4 { fail 'invalid tracks' }
+    for t in $tracks {
+        if (($t | describe) != 'string') or ($t !~ $TRACK_SPEC) { fail 'invalid track spec' }
+        let parts = ($t | split row ':')
+        if $parts.0 == 'minmax' {
+            let low = ($parts.1 | into int)
+            let high = ($parts.2 | into int)
+            # The compact track packs each bound in seven bits, and the minimum wins above the maximum.
+            if $low > 127 or $high > 127 or $low > $high { fail 'invalid track bounds' }
+        } else if $parts.0 == 'fixed' {
+            if ($parts.1 | into int) > 255 { fail 'invalid track bounds' }
+        } else if $parts.0 == 'fill' {
+            if ($parts.1 | into int) > 255 { fail 'invalid track bounds' }
+        }
+    }
+}
 export def manifest [path: path] {
     validate-manifest (open $path)
 }
@@ -13,14 +39,22 @@ export def validate-manifest [m: record] {
     mut ids = []
     for c in $m.cases {
         let fields = ($c | columns | sort)
-        if $fields != [child_width fixed fr1 fr2 gap id last_auto margin_left margin_right span] and $fields != [child_width fixed fr1 fr2 gap id last_auto logical margin_left margin_right span] and $fields != [child_width fixed fr1 fr2 gap id intrinsic_height last_auto margin_left margin_right percent_height span] and $fields != [child_width fixed fr1 fr2 gap id last_auto margin_left margin_right second span] { fail 'case fields' }
+        let named = ('tracks' in $fields)
+        let required = (if $named { $NAMED_FIELDS } else { $LEGACY_FIELDS })
+        if not (($required | all {|k| $k in $fields })) or not (($fields | all {|k| $k in ($required | append $OPTIONAL_FIELDS) })) { fail 'case fields' }
+        let columns = (if $named { $c.tracks | length } else { 3 })
+        if $named {
+            validate-tracks $c.tracks
+            # The percentage-height mode is a single fixed column with no other input.
+            if 'percent_height' in $fields { fail 'case fields' }
+        }
         if 'second' in $fields {
             if (($c.second | describe) !~ '^record') or (($c.second | columns | sort) != [child_width margin_left margin_right span]) { fail 'second child fields' }
             for key in [child_width margin_left margin_right] {
                 let n = ($c.second | get $key)
                 if (($n | describe) != 'int') or $n < 0 or $n > 255 { fail $'invalid second ($key)' }
             }
-            if (($c.second.span | describe) != 'int') or $c.second.span < 1 or $c.second.span > 3 { fail 'invalid second span' }
+            if (($c.second.span | describe) != 'int') or $c.second.span < 1 or $c.second.span > $columns { fail 'invalid second span' }
         }
         if 'percent_height' in $fields {
             for key in [percent_height intrinsic_height] {
@@ -28,24 +62,25 @@ export def validate-manifest [m: record] {
                 if (($n | describe) != 'int') or $n < 1 or $n > 100 { fail $'invalid ($key)' }
             }
             # This mode is a single fixed column with one in-flow child and no margin/gap.
-            if $c.span != 1 or $c.last_auto != 1 or $c.gap != 0 or $c.margin_left != 0 or $c.margin_right != 0 { fail 'invalid auto-row case' }
+            if $c.span != 1 or $c.last_auto != 1 or $c.gap != 0 or $c.margin_left != 0 or $c.margin_right != 0 or ('second' in $fields) { fail 'invalid auto-row case' }
         }
         let logical = ($c | get -o logical | default 0)
         if (($logical | describe) != 'int') or ($logical not-in [0 1]) { fail 'invalid logical selector' }
         if (($c.id | describe) != 'string') or ($c.id !~ '^[a-z][a-z0-9_]*$') or ($c.id in $ids) { fail 'case id' }
         $ids = ($ids | append $c.id)
-        for key in [fixed fr1 fr2 child_width gap margin_left margin_right] {
+        let numbers = (if $named { [child_width gap margin_left margin_right] } else { [fixed fr1 fr2 child_width gap margin_left margin_right] })
+        for key in $numbers {
             let n = ($c | get $key)
             if (($n | describe) != 'int') or $n < 0 or $n > 255 { fail $'invalid ($key)' }
         }
-        if $c.fr1 == 0 or $c.fr2 == 0 { fail 'zero fraction' }
-        if (($c.span | describe) != 'int') or $c.span < 1 or $c.span > 3 { fail 'invalid span' }
-        if (($c.last_auto | describe) != 'int') or ($c.last_auto not-in [0 1]) { fail 'invalid auto selector' }
+        if not $named and ($c.fr1 == 0 or $c.fr2 == 0) { fail 'zero fraction' }
+        if (($c.span | describe) != 'int') or $c.span < 1 or $c.span > $columns { fail 'invalid span' }
+        if not $named and ((($c.last_auto | describe) != 'int') or ($c.last_auto not-in [0 1])) { fail 'invalid auto selector' }
     }
     $m
 }
 export def generated [m: record] {
-    let lines = ($m.cases | each {|c| [$c.id $c.fixed $c.fr1 $c.fr2 $c.child_width $c.gap $c.margin_left $c.margin_right $c.span $c.last_auto ($c | get -o logical | default 0) ($c | get -o percent_height | default 0) ($c | get -o intrinsic_height | default 0) ($c | get -o second.child_width | default 0) ($c | get -o second.margin_left | default 0) ($c | get -o second.margin_right | default 0) ($c | get -o second.span | default 0)] | each {|x| $x | into string } | str join "\t" })
+    let lines = ($m.cases | each {|c| [$c.id ($c | get -o fixed | default 0) ($c | get -o fr1 | default 0) ($c | get -o fr2 | default 0) $c.child_width $c.gap $c.margin_left $c.margin_right $c.span ($c | get -o last_auto | default 0) ($c | get -o logical | default 0) ($c | get -o percent_height | default 0) ($c | get -o intrinsic_height | default 0) ($c | get -o second.child_width | default 0) ($c | get -o second.margin_left | default 0) ($c | get -o second.margin_right | default 0) ($c | get -o second.span | default 0) (if 'tracks' in ($c | columns) { $c.tracks | str join '|' } else { '-' })] | each {|x| $x | into string } | str join "\t" })
     let tsv = (($lines | str join "\n") + "\n")
     let cases = ($m.cases | to json -r | str replace -a '<' '\u003c')
     let html = (open --raw $TEMPLATE | str replace '__CASES__' $cases)
