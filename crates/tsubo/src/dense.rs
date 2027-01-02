@@ -572,6 +572,285 @@ mod tests {
         }
     }
 
+    /// How many hints a dense grid needs before they are worth anything: one for every footprint in play, and for
+    /// footprints that do not contain one another there is nothing in between.
+    ///
+    /// A search may only start past a row it can prove has failed, and a past place proves one only for footprints
+    /// that contain it: a wider child fits wherever a narrower one did not, never the other way round. So one entry
+    /// per footprint is a bound, and keeping one fewer leaves every search where it was. Measured here at 400
+    /// children, every fifth of them against a shorter slice: four mutually incomparable shapes cost 2,991 row
+    /// visits in five columns once four entries are kept, against 33,952 with what the packer keeps today and
+    /// 53,440 with three; a nested family of three reaches its 663 with three entries and 895 with two, so nested
+    /// footprints give partial credit where incomparable ones give none. Eight entries hold every frontier this
+    /// test reaches; eight of them packed into a `u32` each take 32 of the 36 bytes `floor`, `older` and `previous`
+    /// take (see `docs/plans/engine-residency/README.md`, "Rejected four-floor experiment").
+    #[test]
+    fn incomparable_footprints_need_one_retained_entry_each() {
+        const CHILDREN: usize = 400;
+        const ROWS: usize = CHILDREN * 6 + 8;
+
+        /// A place a search reached, and the footprint that reached it.
+        #[derive(Clone, Copy)]
+        struct Entry {
+            span: usize,
+            rows: usize,
+            row: usize,
+        }
+
+        /// A retained set of past places. A footprint's bound is the furthest row any entry *contained in it*
+        /// reached: occupancy only grows, so a child fits where a smaller one (not wider, not taller) did not, and
+        /// a place proves nothing about a footprint that neither contains nor is contained in it. `cap` entries
+        /// live, the oldest evicted first.
+        struct Retained {
+            entries: [Option<Entry>; 8],
+            cap: usize,
+            visits: usize,
+            evicted: usize,
+        }
+
+        impl Retained {
+            fn new(cap: usize) -> Self {
+                assert!(cap > 0 && cap <= 8, "a set of {cap} entries");
+                Self {
+                    entries: [None; 8],
+                    cap,
+                    visits: 0,
+                    evicted: 0,
+                }
+            }
+
+            fn bound(&self, span: usize, rows: usize) -> usize {
+                self.entries
+                    .iter()
+                    .flatten()
+                    .filter(|e| e.span <= span && e.rows <= rows)
+                    .map(|e| e.row)
+                    .max()
+                    .unwrap_or(0)
+            }
+
+            fn record(&mut self, span: usize, rows: usize, row: usize) {
+                // The set stays the frontier: an entry that already bounds this footprint means the place adds
+                // nothing, and an entry this place bounds at least as far keeps no entry of its own. The rest keep
+                // their order, oldest first.
+                let mut kept = 0;
+                for at in 0..self.entries.len() {
+                    let Some(entry) = self.entries[at] else {
+                        continue;
+                    };
+                    if entry.span <= span && entry.rows <= rows && entry.row >= row {
+                        return;
+                    }
+                    if !(span <= entry.span && rows <= entry.rows && row >= entry.row) {
+                        self.entries[kept] = Some(entry);
+                        kept += 1;
+                    }
+                }
+                for slot in &mut self.entries[kept..] {
+                    *slot = None;
+                }
+                if kept == self.cap {
+                    self.evicted += 1;
+                    self.entries.copy_within(1..kept, 0);
+                    kept -= 1;
+                }
+                self.entries[kept] = Some(Entry { span, rows, row });
+            }
+
+            fn count(&mut self, start: usize, row: usize) {
+                assert!(
+                    start <= row,
+                    "a bound of {start} is past the place at {row}"
+                );
+                self.visits += row - start + 1;
+            }
+        }
+
+        /// The first place from the top left in a grid that holds `capacity` rows: one flag a cell, taken as the
+        /// place is found. The packer's own answers are held to this, so the visit counts below compare hints and
+        /// not placements, with the short slices the caller lends included.
+        fn first_fit(
+            occupied: &mut [std::vec::Vec<bool>],
+            cols: usize,
+            span: usize,
+            rows: usize,
+            capacity: usize,
+        ) -> Option<usize> {
+            let span = span.clamp(1, cols);
+            let rows = rows.max(1);
+            let last = capacity.checked_sub(rows)?;
+            for row in 0..=last {
+                'cols: for col in 0..=cols - span {
+                    for line in &occupied[row..row + rows] {
+                        if line[col..col + span].iter().any(|&used| used) {
+                            continue 'cols;
+                        }
+                    }
+                    for line in &mut occupied[row..row + rows] {
+                        line[col..col + span].fill(true);
+                    }
+                    return Some(row);
+                }
+            }
+            None
+        }
+
+        /// Whether the footprint fits at `row` as the grid stands, without taking it: a row a bound skips must
+        /// fail this, or the bound is past a place that was free.
+        fn fits(
+            occupied: &[std::vec::Vec<bool>],
+            cols: usize,
+            span: usize,
+            rows: usize,
+            row: usize,
+        ) -> bool {
+            let span = span.clamp(1, cols);
+            let rows = rows.max(1);
+            let Some(lines) = occupied.get(row..row + rows) else {
+                return false;
+            };
+            (0..=cols - span).any(|col| {
+                lines
+                    .iter()
+                    .all(|line| line[col..col + span].iter().all(|&used| !used))
+            })
+        }
+
+        /// A grid to fill: its columns, the footprints cycled through it, how many retained entries reach the
+        /// ideal, and whether those footprints are mutually incomparable. Only for an incomparable set does one
+        /// entry fewer give nothing back, a nested footprint being still partly covered by the ones containing it.
+        struct Case {
+            cols: u8,
+            shapes: &'static [(u32, u32)],
+            needed: usize,
+            incomparable: bool,
+        }
+
+        let sets = [
+            Case {
+                cols: 5,
+                shapes: &[(4, 2), (3, 3), (2, 4), (1, 5)],
+                needed: 4,
+                incomparable: true,
+            },
+            Case {
+                cols: 9,
+                shapes: &[(4, 2), (3, 3), (2, 4), (1, 5)],
+                needed: 4,
+                incomparable: true,
+            },
+            Case {
+                cols: 5,
+                shapes: &[(3, 2), (2, 3), (1, 4)],
+                needed: 3,
+                incomparable: true,
+            },
+            Case {
+                cols: 9,
+                shapes: &[(3, 2), (2, 3), (1, 4)],
+                needed: 3,
+                incomparable: true,
+            },
+            Case {
+                cols: 9,
+                shapes: &[(1, 2), (1, 3), (1, 4)],
+                needed: 3,
+                incomparable: false,
+            },
+        ];
+        for Case {
+            cols,
+            shapes,
+            needed,
+            incomparable,
+        } in sets
+        {
+            let cols = usize::from(cols);
+            let stride = if cols > 8 { 2 } else { 1 };
+            let mut bytes = std::vec![0u8; ROWS * 2];
+            let mut packer = Packer::new(cols as u8, &mut bytes[..ROWS * stride]);
+            let mut occupied = std::vec![std::vec![false; 16]; ROWS];
+            let mut any = Retained::new(8);
+            let mut enough = Retained::new(needed);
+            let mut short = (needed > 1).then(|| Retained::new(needed - 1));
+            let mut production = 0;
+            // The three seeds the incomparable profiles use: one column short of a row, a whole row, and a tall
+            // child that no row above can hold.
+            let seeds = [(cols as u32 - 1, 1), (cols as u32, 1), (1, 6)];
+            let workload = seeds
+                .iter()
+                .copied()
+                .chain((0..CHILDREN).map(|i| shapes[i % shapes.len()]));
+            for (index, (span, rows)) in workload.enumerate() {
+                // Every fifth child sees a shorter slice: the row a search starts at must not follow the scratch's
+                // length, and a search that fails retains nothing.
+                let capacity = if index >= seeds.len() && index % 5 == 0 {
+                    (index * 7) % ROWS
+                } else {
+                    ROWS
+                };
+                let expected =
+                    first_fit(&mut occupied, cols, span as usize, rows as usize, capacity);
+                let from = packer.from;
+                let taken = packer
+                    .blocked
+                    .get(span.clamp(1, cols as u32) as usize - 1)
+                    .copied()
+                    .unwrap_or(0) as usize;
+                let before = packer.visited;
+                let actual = packer.place(&mut bytes[..capacity * stride], span, rows);
+                production += packer.visited - before;
+                assert_eq!(
+                    actual.map(|(row, _)| row as usize),
+                    expected,
+                    "{cols} columns, child {index}, {span} by {rows}, {capacity} rows"
+                );
+                let Some(row) = expected else {
+                    continue;
+                };
+                let base = from.max(taken);
+                for model in [Some(&mut any), Some(&mut enough), short.as_mut()]
+                    .into_iter()
+                    .flatten()
+                {
+                    let start = base.max(model.bound(span as usize, rows as usize));
+                    model.count(start, row);
+                    // Occupancy only grows, so a start may only skip rows that have failed: a bound that
+                    // reaches past a row the footprint still fits in would move the child.
+                    assert!(
+                        start == 0
+                            || !fits(&occupied, cols, span as usize, rows as usize, start - 1),
+                        "{cols} columns: {span} by {rows} starts at {start} over a row it fits in"
+                    );
+                    model.record(span as usize, rows as usize, row);
+                }
+            }
+            std::println!(
+                "{cols} columns, {} shapes: {production} row visits now, {} with {needed} entries, {} with one \
+                 fewer",
+                shapes.len(),
+                enough.visits,
+                short.as_ref().map_or(0, |short| short.visits)
+            );
+            assert_eq!(
+                any.evicted, 0,
+                "{cols} columns: eight entries must hold the whole frontier"
+            );
+            assert_eq!(
+                enough.visits, any.visits,
+                "{cols} columns: {needed} entries must reach the ideal"
+            );
+            if let (Some(short), true) = (&short, incomparable) {
+                assert!(
+                    short.visits >= 8 * any.visits,
+                    "{cols} columns: one entry fewer costs {}, the ideal is {}",
+                    short.visits,
+                    any.visits
+                );
+            }
+        }
+    }
+
     #[test]
     fn incomparable_floor_evictions_match_independent_oracle_with_short_scratch() {
         const ROWS: usize = 512;

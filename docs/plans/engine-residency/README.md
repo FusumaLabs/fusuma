@@ -39,6 +39,22 @@ The test-only `sumie/tests/effect_motion_harness.rs` unions per-item old/new dam
 
 ## Rejected four-floor experiment
 
-Three or four mutually incomparable footprints defeat the shared lower bound. On a quiet M4 Pro (one-minute load 1.62–1.80, AC), [ABBA](dense.txt) at 6,400 placements showed ~16.27 ms → 0.098 ms for three shapes in four columns and ~94.27 ms → 0.188 ms for four in nine. But small 1×1 items in four columns went from 26–28 to 37–40 µs. `Packer` grew 80→104 bytes on M4 and 76→96 bytes on thumbv6m. No bound for five shapes. Only oracle/visit controls ship; do not promote the patch by default.
+Three or four mutually incomparable footprints defeat the shared lower bound. On a quiet M4 Pro (one-minute load 1.62–1.80, AC), [ABBA](dense.txt) at 6,400 placements showed ~16.27 ms → 0.098 ms for three shapes in four columns and ~94.27 ms → 0.188 ms for four in nine. But small 1×1 items in four columns went from 26–28 to 37–40 µs. `Packer` grew 80→104 bytes on M4 and 76→96 bytes on thumbv6m. No bound for five shapes (the measurement below bounds it). Only oracle/visit controls ship; do not promote the patch by default.
 
 To reproduce, use a disposable checkout of `e009c261` and an absolute path to this evidence folder. Replace `FILE` in `f8-dense-bench-v2.rs` with the absolute path to `crates/tsubo/src/dense.rs`, compile with `rustc --edition 2024 -O`, then apply `f8-dense-prototype.patch` there and compile a separate executable. Run old/new/new/old and compare checksums. The synthetic harness reports sorted indices 5 and 9 of ten samples, not a population tail estimate. Do not apply the historical patch on top of current controls.
+
+### How many hints it takes, and why four is not a number to pick
+
+Row visits count search work, not total placement cost or latency. A past place may only start a search past rows it proves failed, and a place proves a failure only for footprints that *contain* it (if a smaller footprint cannot fit at a row, neither can a containing footprint). In this model, one entry per incomparable footprint recovers every shape-specific hint. That is not a lower bound for other indexing schemes. The claims below are pinned by `incomparable_footprints_need_one_retained_entry_each` (`cargo test -p tsubo --lib dense -- --nocapture`: 400 children, every fifth against a shorter slice, the packer's answers held to an independent first fit). The table and the two sweeps come from a throwaway release harness over the same workloads at 1,600 children, not kept in the tree.
+
+| Workload (three seeds, 1,600 children) | Rows today | One entry per footprint | Model capacity |
+|---|---:|---:|---:|
+| four incomparable `4×2 3×3 2×4 1×5`, 5 columns | 540,811 | 12,266 | 4 |
+| the same, 9 columns | 1,247,780 | 7,824 | 4 |
+| three incomparable `3×2 2×3 1×4`, 5 columns | 475,285 | 6,940 | 3 |
+| the same, 9 columns | 797,040 | 4,583 | 3 |
+| eight incomparable in a chain, 9 columns | 2,170,767 | 336,024 | 7 |
+
+One entry fewer gives nothing back: 1,072,678 visits for the four-shape set in five columns, at or above what the packer keeps today. Over 200 random incomparable sets (k = 2..7 shapes, 4..15 columns, 600 children) k entries reach the unbounded ideal in 200 of 200 and k−1 costs 26,472,993 against 31,721,544 today, worse than today in 78 of 200. Nested footprints do give partial credit: `1×2 1×3 1×4` reaches its 663 with three entries and 895 with two. In a separate sweep of 200 cases with 9–14 incomparable footprints, eight entries cost 98,564,221 visits versus 102,444,416 today and 4,080,233 unbounded. This shows loss of most of the potential gain, not a guarantee against regressions.
+
+A candidate packing fits within the measured object sizes: `Packer` measures 80 bytes on the Mac and 76 on thumbv6m, of which `floor`, `older` and `previous` take 36. Packed entries (`span` 4 bits, `height` 8, `row` 20, one `u32` each) measure 80 / 72 for eight and 80 / 76 for nine — the same size off-chip, 4 bytes smaller on the chip. Such a swap is not applied here: it reaches the ideal for up to eight footprints in play and no further, it needs one-row children to skip the entry list to keep the small-item placement this section rejected the patch for, its answers are unchanged by construction (any start row is a lower bound, so first fit is untouched), and the workspace gate was not run. These visit counts describe the tested hint model. They establish neither an asymptotic bound nor a speedup.
