@@ -1,0 +1,403 @@
+diff --git a/crates/tsubo/src/dense.rs b/crates/tsubo/src/dense.rs
+index 9765606a..50473063 100644
+--- a/crates/tsubo/src/dense.rs
++++ b/crates/tsubo/src/dense.rs
+@@ -8,0 +9,6 @@
++//! The search does not always start at the top. Occupancy only grows, so a place proves that no footprint containing it fits
++//! before it, and a bounded set of such places is kept. Incomparable footprints prove nothing about one another, so the set
++//! needs one entry per footprint in play; a footprint or a row the packed fields cannot hold is not kept, never truncated
++//! into a wider bound. A one-row child of a grid of up to eight columns skips the set: it has a width-specific prefix below,
++//! and with it the search of a small item stays exactly what it was before the set existed.
++//!
+@@ -11,0 +18,48 @@
++/// How many places are retained: one per footprint in play recovers every shape-specific bound.
++const HINTS: usize = 8;
++
++/// A place a search reached and the footprint that reached it, packed into one word: the columns it spans (5 bits), the rows
++/// it covers (8 bits) and the row it was placed at (19 bits). A word of zero is an empty slot.
++///
++/// A field that does not fit is not packed and the place is not retained: a truncated width or height would claim a bound for
++/// a footprint that was never rejected, while a truncated row is only a weaker bound. Occupancy only grows, so a kept place
++/// may be stale or inapplicable; that only costs scans.
++#[derive(Clone, Copy, Debug, PartialEq, Eq)]
++struct Hint(u32);
++
++impl Hint {
++    /// Columns, 1 to 31: a dense grid has at most 16.
++    const SPAN_BITS: u32 = 5;
++    /// Rows, 1 to 255: a child of the toolkit covers at most 15.
++    const ROWS_BITS: u32 = 8;
++    /// The row, 0 to `ROW_MAX`; a longer grid retains no place.
++    const ROW_BITS: u32 = 32 - Self::SPAN_BITS - Self::ROWS_BITS;
++    const SPAN_MAX: u32 = (1u32 << Self::SPAN_BITS) - 1;
++    const ROWS_MAX: u32 = (1u32 << Self::ROWS_BITS) - 1;
++    const ROW_MAX: u32 = (1u32 << Self::ROW_BITS) - 1;
++    /// An empty slot: a span is at least one, so no place packs to zero.
++    const EMPTY: Self = Self(0);
++
++    fn pack(span: u32, rows: u32, row: u32) -> Option<Self> {
++        let fits = (1..=Self::SPAN_MAX).contains(&span)
++            && (1..=Self::ROWS_MAX).contains(&rows)
++            && row <= Self::ROW_MAX;
++        // Packing is a shift and an or, so an eager value costs nothing and cannot overflow.
++        fits.then_some(Self(
++            span | (rows << Self::SPAN_BITS) | (row << (Self::SPAN_BITS + Self::ROWS_BITS)),
++        ))
++    }
++
++    fn span(self) -> u32 {
++        self.0 & Self::SPAN_MAX
++    }
++
++    fn rows(self) -> u32 {
++        (self.0 >> Self::SPAN_BITS) & Self::ROWS_MAX
++    }
++
++    fn row(self) -> u32 {
++        self.0 >> (Self::SPAN_BITS + Self::ROWS_BITS)
++    }
++}
++
+@@ -22,8 +76,4 @@ pub struct Packer {
+-    // A placed footprint could not fit before its row. Since occupancy only
+-    // grows, no footprint containing it can fit before that row either. This
+-    // single bounded hint may be stale or inapplicable; that only costs scans.
+-    floor: (u32, u32, u32),
+-    // Two exact footprints retain first-fit lower bounds. Eviction loses only a hint.
+-    older: (u32, u32, u32),
+-    // Occupancy only grows: no identical footprint can start before its previous first-fit row.
+-    previous: (u32, u32, u32),
++    /// The places kept, packed (`Hint`), oldest first with the empty slots at the end. A place bounds every footprint that
++    /// contains it, so in place of the single shared bound a set of them covers incomparable footprints; eviction loses
++    /// only a hint, and the search stays the first-fit scan it was.
++    hints: [Hint; HINTS],
+@@ -47,3 +97 @@ impl Packer {
+-            floor: (0, 0, 0),
+-            older: (0, 0, 0),
+-            previous: (0, 0, 0),
++            hints: [Hint::EMPTY; HINTS],
+@@ -65,9 +113,4 @@ impl Packer {
+-        let mut r = self.from.max(self.blocked[span - 1] as usize);
+-        let mut blocked = r;
+-        if rows > 1 && (self.previous.0, self.previous.1) == (span as u32, rows as u32) {
+-            r = r.max(self.previous.2 as usize);
+-        } else if rows > 1 && (self.older.0, self.older.1) == (span as u32, rows as u32) {
+-            r = r.max(self.older.2 as usize);
+-        } else if rows > 1 && self.floor.0 <= span as u32 && self.floor.1 <= rows as u32 {
+-            r = r.max(self.floor.2 as usize);
+-        }
++        let mut r = self.start_narrow(span, rows);
++        // The prefix only moves past rows this search rejected for a one-row child of this width: a tall child's failure
++        // says nothing about a shorter one's first fit.
++        let mut blocked = self.from.max(self.blocked[span - 1] as usize);
+@@ -114,5 +157,30 @@ impl Packer {
+-    // Matching rows may be retried, not skipped: there can be another opening
+-    // to the right in that row. Occupancy must not be cleared between calls.
+-    fn remember(&mut self, span: u32, rows: u32, row: u32) {
+-        if (self.previous.0, self.previous.1) != (span, rows) {
+-            self.older = self.previous;
++    // The row a search for `span` by `rows` begins at, both already clamped to the grid. A one-row child of a narrow
++    // grid takes only the width-specific prefix: it is the common child of a dense grid, and a set of places is not
++    // consulted for it, so its search is exactly what it was before the set existed.
++    fn start_narrow(&self, span: usize, rows: usize) -> usize {
++        let r = self.from.max(self.blocked[span - 1] as usize);
++        if rows > 1 {
++            r.max(self.bound(span as u32, rows as u32))
++        } else {
++            r
++        }
++    }
++
++    // The wide path has no width prefix, so repeated wide rows are only cheap through a kept place: it is consulted for
++    // every child, one row or several.
++    fn start_wide(&self, span: usize, rows: usize) -> usize {
++        self.from.max(self.bound(span as u32, rows as u32))
++    }
++
++    // The furthest row any kept place contained in this footprint reached, or zero. A place proves the rows before it
++    // failed for every footprint that contains it (if the smaller one has no room, neither has the larger), so the
++    // furthest of those is a bound a search may start at; it may be retried, never skipped past the place itself.
++    fn bound(&self, span: u32, rows: u32) -> usize {
++        let mut row = 0;
++        for hint in &self.hints {
++            if *hint == Hint::EMPTY {
++                break;
++            }
++            if hint.span() <= span && hint.rows() <= rows {
++                row = row.max(hint.row() as usize);
++            }
+@@ -120,4 +188,24 @@ impl Packer {
+-        self.previous = (span, rows, row);
+-        // Rejecting a smaller footprint also excludes every containing one.
+-        if self.floor.0 == 0 || (span <= self.floor.0 && rows <= self.floor.1) {
+-            self.floor = self.previous;
++        row
++    }
++
++    // Retain the place reached for `span` by `rows`. The set stays a frontier: a kept place that already bounds this
++    // footprint makes the new one add nothing, and a kept place this one contains and reaches at least as far keeps no
++    // entry of its own. The rest keep their order, oldest first; a full set evicts its oldest place, which loses only a
++    // hint. Matching rows may be retried, not skipped: there can be another opening to the right in that row.
++    fn remember(&mut self, span: u32, rows: u32, row: u32) {
++        let Some(place) = Hint::pack(span, rows, row) else {
++            return;
++        };
++        let mut kept = 0;
++        for at in 0..HINTS {
++            let hint = self.hints[at];
++            if hint == Hint::EMPTY {
++                break;
++            }
++            if hint.span() <= span && hint.rows() <= rows && hint.row() >= row {
++                return;
++            }
++            if !(span <= hint.span() && rows <= hint.rows() && row >= hint.row()) {
++                self.hints[kept] = hint;
++                kept += 1;
++            }
+@@ -124,0 +213,8 @@ impl Packer {
++        self.hints[kept..].fill(Hint::EMPTY);
++        let slot = if kept == HINTS {
++            self.hints.copy_within(1..kept, 0);
++            HINTS - 1
++        } else {
++            kept
++        };
++        self.hints[slot] = place;
+@@ -134,8 +230 @@ impl Packer {
+-        let mut row = self.from;
+-        if (self.previous.0, self.previous.1) == (span as u32, rows as u32) {
+-            row = row.max(self.previous.2 as usize);
+-        } else if (self.older.0, self.older.1) == (span as u32, rows as u32) {
+-            row = row.max(self.older.2 as usize);
+-        } else if self.floor.0 <= span as u32 && self.floor.1 <= rows as u32 {
+-            row = row.max(self.floor.2 as usize);
+-        }
++        let mut row = self.start_wide(span, rows);
+@@ -350,3 +439 @@ mod tests {
+-                        assert_eq!(packer.previous, snapshot.previous);
+-                        assert_eq!(packer.older, snapshot.older);
+-                        assert_eq!(packer.floor, snapshot.floor);
++                        assert_eq!(packer.hints, snapshot.hints);
+@@ -422,3 +509 @@ mod tests {
+-                        assert_eq!(p.previous, snapshot.previous);
+-                        assert_eq!(p.older, snapshot.older);
+-                        assert_eq!(p.floor, snapshot.floor);
++                        assert_eq!(p.hints, snapshot.hints);
+@@ -574,0 +660,24 @@ mod tests {
++    #[test]
++    fn profile_eight_incomparable_footprints_reach_the_kept_capacity() {
++        const ITEMS: usize = 1600;
++        for cols in [8u8, 9] {
++            let mut taken = [0; ITEMS * 12 + 16];
++            let mut p = Packer::new(cols, &mut taken);
++            // Two seeds that leave holes a same-shape child cannot use, then eight mutually incomparable
++            // footprints: widening one makes it shorter, so no kept place proves anything about another.
++            assert_eq!(p.place(&mut taken, u32::from(cols) - 1, 1), Some((0, 0)));
++            assert_eq!(p.place(&mut taken, u32::from(cols), 1), Some((1, 0)));
++            let before = p.visited;
++            for i in 0..ITEMS {
++                let k = (i % 8) as u32;
++                assert!(p.place(&mut taken, k + 1, 9 - k).is_some());
++            }
++            let visits = p.visited - before;
++            std::println!("{cols} columns: {visits} visits for {ITEMS} eight-shape items");
++            assert!(visits >= ITEMS);
++            assert_eq!(p.hints.iter().filter(|h| **h != Hint::EMPTY).count(), HINTS);
++            assert_frontier(&p);
++            assert_eq!(p.place(&mut taken, 1, 1), Some((0, u32::from(cols) - 1)));
++        }
++    }
++
+@@ -582,5 +691,4 @@ mod tests {
+-    /// visits in five columns once four entries are kept, against 33,952 with what the packer keeps today and
+-    /// 53,440 with three; a nested family of three reaches its 663 with three entries and 895 with two, so nested
+-    /// footprints give partial credit where incomparable ones give none. Eight entries hold every frontier this
+-    /// test reaches; eight of them packed into a `u32` each take 32 of the 36 bytes `floor`, `older` and `previous`
+-    /// take (see `docs/plans/engine-residency/README.md`, "Rejected four-floor experiment").
++    /// visits in five columns with four entries kept, and 76,802 with three; a nested family of three reaches its
++    /// 663 with three entries and 895 with two, so nested footprints give partial credit where incomparable ones
++    /// give none. Eight entries hold every frontier this test reaches, and that is what `Packer` keeps, one `u32`
++    /// each: with them the production packer costs 3,003 and 1,907 visits on the same two sets.
+@@ -901,3 +1009 @@ mod tests {
+-                        assert_eq!(p.floor, snapshot.floor);
+-                        assert_eq!(p.previous, snapshot.previous);
+-                        assert_eq!(p.older, snapshot.older);
++                        assert_eq!(p.hints, snapshot.hints);
+@@ -927 +1033,26 @@ mod tests {
+-    fn a_third_footprint_evicts_only_a_hint() {
++    fn a_ninth_footprint_evicts_only_the_oldest_hint() {
++        let mut taken = [0; 16];
++        let mut p = Packer::new(9, &mut taken);
++        // Nine footprints that are mutually incomparable: widening one makes it shorter.
++        let shapes = [
++            (1, 9),
++            (2, 8),
++            (3, 7),
++            (4, 6),
++            (5, 5),
++            (6, 4),
++            (7, 3),
++            (8, 2),
++            (9, 1),
++        ];
++        for (at, &(span, rows)) in shapes.iter().enumerate() {
++            p.remember(span, rows, 10 * at as u32);
++            assert_frontier(&p);
++        }
++        assert_eq!(p.hints.iter().filter(|h| **h != Hint::EMPTY).count(), HINTS);
++        // The oldest place went, and the ones that reached further stayed.
++        assert_eq!(p.bound(1, 9), 0);
++        assert_eq!(p.bound(2, 8), 10);
++        assert_eq!(p.bound(5, 5), 40);
++        assert_eq!(p.bound(9, 1), 80);
++        // Eviction does not prevent backfilling an earlier one-row hole.
+@@ -929,8 +1059,0 @@ mod tests {
+-            let mut taken = [0; 128];
+-            let mut p = Packer::new(cols, &mut taken);
+-            for rows in [2, 3, 4, 2, 3, 4] {
+-                assert!(p.place(&mut taken, 1, rows).is_some());
+-                assert_eq!((p.previous.0, p.previous.1), (1, rows));
+-                assert_ne!((p.older.0, p.older.1), (1, rows));
+-            }
+-            // Eviction does not prevent backfilling an earlier one-row hole.
+@@ -951,0 +1075,82 @@ mod tests {
++    // The kept places are one frontier, oldest first, with no holes and no place kept twice: `bound` stops at the
++    // first empty slot, and a copy left behind by a shift would be counted as another footprint's bound.
++    fn assert_frontier(p: &Packer) {
++        let first_empty = p
++            .hints
++            .iter()
++            .position(|h| *h == Hint::EMPTY)
++            .unwrap_or(HINTS);
++        assert!(
++            p.hints[first_empty..].iter().all(|h| *h == Hint::EMPTY),
++            "an empty slot before a filled one"
++        );
++        for at in 0..first_empty {
++            assert!(
++                !p.hints[..at].contains(&p.hints[at]),
++                "the place at {at} is kept twice"
++            );
++        }
++    }
++
++    #[test]
++    fn a_retained_place_bounds_only_footprints_that_contain_it() {
++        let mut taken = [0; 16];
++        let mut p = Packer::new(9, &mut taken);
++        p.remember(3, 2, 7);
++        // Wider or taller contains it: a child fits where a smaller one did not.
++        assert_eq!(p.bound(3, 2), 7);
++        assert_eq!(p.bound(4, 2), 7);
++        assert_eq!(p.bound(3, 3), 7);
++        assert_eq!(p.bound(9, 9), 7);
++        // Narrower or shorter does not: nothing is known about a footprint it does not fit in.
++        assert_eq!(p.bound(2, 2), 0);
++        assert_eq!(p.bound(3, 1), 0);
++        assert_eq!(p.bound(1, 1), 0);
++    }
++
++    #[test]
++    fn an_unrepresentable_place_is_not_retained() {
++        let mut taken = [0; 16];
++        let mut p = Packer::new(9, &mut taken);
++        p.remember(1, 1, 0);
++        assert_eq!(p.hints[0], Hint::pack(1, 1, 0).unwrap());
++        let snapshot = p.hints;
++        // A height, a row or a span the packed fields cannot hold is dropped, not truncated into a wider bound.
++        p.remember(1, Hint::ROWS_MAX + 1, 5);
++        p.remember(1, 1, Hint::ROW_MAX + 1);
++        p.remember(Hint::SPAN_MAX + 1, 1, 5);
++        p.remember(u32::MAX, u32::MAX, u32::MAX);
++        assert_eq!(p.hints, snapshot);
++        let packed = Hint::pack(1, Hint::ROWS_MAX, Hint::ROW_MAX).unwrap();
++        assert_eq!(
++            (packed.span(), packed.rows(), packed.row()),
++            (1, Hint::ROWS_MAX, Hint::ROW_MAX),
++            "the fields keep their whole range"
++        );
++        // A representable place still lands next to the one kept.
++        p.remember(2, 2, 3);
++        assert_eq!(p.hints[1], Hint::pack(2, 2, 3).unwrap());
++        assert_frontier(&p);
++    }
++
++    #[test]
++    fn a_one_row_child_of_a_narrow_grid_never_looks_at_the_kept_places() {
++        let mut taken = [0; 24];
++        let mut p = Packer::new(3, &mut taken);
++        assert_eq!(p.place(&mut taken, 1, 4), Some((0, 0)));
++        assert_ne!(p.hints[0], Hint::EMPTY);
++        // A place that would move the child if it were consulted.
++        p.remember(1, 1, 9);
++        assert_eq!(p.bound(1, 1), 9);
++        assert_eq!(p.start_narrow(1, 1), 0);
++        let kept = p.hints;
++        assert_eq!(p.place(&mut taken, 1, 1), Some((0, 1)));
++        assert_eq!(
++            p.hints, kept,
++            "a one-row child does not touch the kept places"
++        );
++        // The set is consulted once the child covers rows, and a wider one is bounded by it too.
++        assert_eq!(p.start_narrow(1, 4), 9);
++        assert_eq!(p.start_narrow(2, 2), 9);
++    }
++
+@@ -954 +1159 @@ mod tests {
+-    fn regression_dense_footprint_hint_matches_both_dimensions_after_eviction() {
++    fn regression_dense_footprint_hint_matches_independent_first_fit() {
+@@ -960,4 +1164,0 @@ mod tests {
+-            let mut older_hit = false;
+-            let mut width_only_collision = false;
+-            let mut height_only_collision = false;
+-            let mut eviction_then_revisit = false;
+@@ -970 +1170,0 @@ mod tests {
+-                let mut evicted = None;
+@@ -989,3 +1189,5 @@ mod tests {
+-                    let current = (span as u32, height as u32);
+-                    let previous = (p.previous.0, p.previous.1);
+-                    let older = (p.older.0, p.older.1);
++                    let start = if cols > 8 {
++                        p.start_wide(span, height)
++                    } else {
++                        p.start_narrow(span, height)
++                    };
+@@ -995,9 +1197,7 @@ mod tests {
+-                    assert_eq!(p.place(taken, current.0, current.1), expected);
+-                    if expected.is_some() {
+-                        older_hit |= older == current && previous != current;
+-                        width_only_collision |= previous.0 == current.0 && previous.1 != current.1;
+-                        height_only_collision |= previous.1 == current.1 && previous.0 != current.0;
+-                        eviction_then_revisit |= evicted == Some(current);
+-                        if previous != current && older != current && older.0 != 0 {
+-                            evicted = Some(older);
+-                        }
++                    assert_eq!(p.place(taken, span as u32, height as u32), expected);
++                    if let Some((row, _)) = expected {
++                        // A search may only start at a row it can prove has failed: never past the place.
++                        assert!(
++                            start <= row as usize,
++                            "cols={cols}, {span} by {height}: a start of {start} is past {row}"
++                        );
+@@ -1005,3 +1205 @@ mod tests {
+-                        assert_eq!(p.previous, before.previous);
+-                        assert_eq!(p.older, before.older);
+-                        assert_eq!(p.floor, before.floor);
++                        assert_eq!(p.hints, before.hints);
+@@ -1011,0 +1210 @@ mod tests {
++                    assert_frontier(&p);
+@@ -1024,13 +1222,0 @@ mod tests {
+-            assert!(older_hit, "older footprint reached: {cols} columns");
+-            assert!(
+-                width_only_collision,
+-                "same width, different height: {cols} columns"
+-            );
+-            assert!(
+-                height_only_collision,
+-                "same height, different width: {cols} columns"
+-            );
+-            assert!(
+-                eviction_then_revisit,
+-                "evicted footprint revisited: {cols} columns"
+-            );

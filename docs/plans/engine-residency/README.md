@@ -47,6 +47,10 @@ Three or four mutually incomparable footprints defeat the shared lower bound. On
 
 To reproduce, use a disposable checkout of `e009c261` and an absolute path to this evidence folder. Replace `FILE` in `f8-dense-bench-v2.rs` with the absolute path to `crates/tsubo/src/dense.rs`, compile with `rustc --edition 2024 -O`, then apply `f8-dense-prototype.patch` there and compile a separate executable. Run old/new/new/old and compare checksums. The synthetic harness reports sorted indices 5 and 9 of ten samples, not a population tail estimate. Do not apply the historical patch on top of current controls.
 
+### Packed hints: unshipped prototype
+
+[Patch and reproduction receipt](packed-hints/README.md) pin an eight-entry packed frontier to `2cedf343`. Across 36 matched 6,400-item pairs, the placement checksums agreed and the three-, four-, and eight-shape fixtures visited far fewer rows; 1×1 and single-footprint 1×3 visit counts were unchanged. `Packer` stayed at 80 bytes on the host and shrank from 76 to 72 on thumbv6m. That does not prove unchanged common-case throughput: the wide one-row path scans the frontier, and the host was too busy for quiet timing. Apply the patch only in a disposable worktree; it is not enabled in Tsubo.
+
 ### How many hints it takes, and why four is not a number to pick
 
 Row visits count search work, not total placement cost or latency. A past place may only start a search past rows it proves failed, and a place proves a failure only for footprints that *contain* it (if a smaller footprint cannot fit at a row, neither can a containing footprint). In this model, one entry per incomparable footprint recovers every shape-specific hint. That is not a lower bound for other indexing schemes. The claims below are pinned by `incomparable_footprints_need_one_retained_entry_each` (`cargo test -p tsubo --lib dense -- --nocapture`: 400 children, every fifth against a shorter slice, the packer's answers held to an independent first fit). The table and the two sweeps come from a throwaway release harness over the same workloads at 1,600 children, not kept in the tree.
